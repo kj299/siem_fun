@@ -835,10 +835,11 @@ class NginxWithCoreRuleSet(_CoreRuleSetCases, _EngineCase, unittest.TestCase):
 
 # Akamai has no engine to load, so W-AGT-004 and W-AGT-008 are read by a stand-in of the match
 # conditions they use: '*' is any run of characters and '?' exactly one, valueCase false folds
-# case, and an argument condition named '*' reads every argument. One assumption the rule's own
-# shape makes is written down rather than hidden: filenameMatch reads the last path segment without
-# its extension, which extensionMatch reads (otherwise the two conditions of W-AGT-008 could
-# never both hold). Each case is (rule, request, should it match).
+# case, and an argument condition named '*' reads every argument. One point was not confirmed from
+# Akamai's documentation: whether filenameMatch reads the last path segment with or without its
+# extension (Delivery Manager's football.* example suggests with). W-AGT-008 lists each value bare
+# and with .* so that it matches under either reading, and every case runs under both readings
+# (FILENAME_READINGS). Each case is (rule, request, should it match).
 AKAMAI_CASES = [
     ("W-AGT-004a", dict(path="/_i6084_probe_missing"), True),
     ("W-AGT-004a", dict(path="/status/liveness_probe_missing"), False),
@@ -870,7 +871,14 @@ def akamai_wildcard(pattern, value, case=False):
     return re.fullmatch(rx, value, re.S | (0 if case else re.I)) is not None
 
 
-def akamai_condition(cond, req):
+FILENAME_READINGS = ("without extension", "with extension")
+# Under the with-extension reading a bare value also takes a short name and its extension ('?'
+# matches the dot: i1????? fits i18.php), so a two-digit name the rule otherwise leaves out alerts.
+# Accepted for an alert-only rule and named in the rule description and waf/README.md.
+READING_EXCEPTIONS = {("W-AGT-008", "/i18.php", "with extension"): True}
+
+
+def akamai_condition(cond, req, reading="without extension"):
     from urllib.parse import parse_qsl, unquote
     path = unquote(req["path"])
     segment = path.rsplit("/", 1)[-1]
@@ -886,7 +894,7 @@ def akamai_condition(cond, req):
     elif kind == "pathMatch":
         values = [path]
     elif kind == "filenameMatch":
-        values = [stem]
+        values = [stem if reading == "without extension" else segment]
     elif kind == "extensionMatch":
         values = [ext]
     else:
@@ -908,15 +916,18 @@ class AkamaiStandInTests(unittest.TestCase):
         doc = json.loads((WAF / "akamai-custom-rules.json").read_text())
         cls.rules = {e["rule"]["name"].split(" ")[0]: e["rule"] for e in doc["customRules"]}
 
-    def matches(self, key, req):
+    def matches(self, key, req, reading="without extension"):
         rule = self.rules[key]
         self.assertEqual(rule["operation"], "AND", key)
-        return all(akamai_condition(c, req) for c in rule["conditions"])
+        return all(akamai_condition(c, req, reading) for c in rule["conditions"])
 
     def test_each_case(self):
-        for key, req, want in AKAMAI_CASES:
-            with self.subTest(rule=key, req=req):
-                self.assertEqual(self.matches(key, req), want)
+        # Under both readings of filenameMatch, since which one Akamai uses was not confirmed.
+        for reading in FILENAME_READINGS:
+            for key, req, want in AKAMAI_CASES:
+                with self.subTest(rule=key, req=req, reading=reading):
+                    want = READING_EXCEPTIONS.get((key, req["path"], reading), want)
+                    self.assertEqual(self.matches(key, req, reading), want)
 
     def test_the_ssrf_canary_is_read_wherever_the_other_platforms_read_it(self):
         # ModSecurity reads it in REQUEST_URI, ARGS and the body, F5 in the URI and the body; the
@@ -928,10 +939,14 @@ class AkamaiStandInTests(unittest.TestCase):
 
     def test_the_task_artifact_name_starts_with_a_digit(self):
         # '?' is any character, so the values i??? to i??????? matched index.php and install.php.
+        # Each bare value is paired with the same value and .* (the filename may include the
+        # extension; see FILENAME_READINGS).
         values = self.rules["W-AGT-008"]["conditions"][0]["value"]
-        self.assertEqual(len(values), 50)
+        self.assertEqual(len(values), 100)
         for v in values:
-            self.assertRegex(v, r"^i[0-9]\?{2,6}$")
+            self.assertRegex(v, r"^i[0-9]\?{2,6}(\.\*)?$")
+        bare = [v for v in values if not v.endswith(".*")]
+        self.assertEqual(sorted(v + ".*" for v in bare), sorted(v for v in values if v.endswith(".*")))
 
 
 class IRuleLogicTests(unittest.TestCase):
