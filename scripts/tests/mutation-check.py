@@ -899,6 +899,8 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, '"ld.gold","*-linux-gnu-*","make",', '"ld.gold","make",'),
     ("hunts (KQL): the H-AGT-056 sudo test misses sudo -u root vi again",
      HUNTS, 'sudo(?:\\s+-[A-Za-z]*[CDghpRrTtUu]\\s+\\S+|\\s+-\\S+)*\\s+', 'sudo(?:\\s+-\\S+)*\\s+'),
+    ("waf (Akamai): W-AGT-008 bare and .* values no longer pair up (the with-extension reading)",
+     AKAMAI, '"i4??.*",', '"i4??.x",'),
     ("waf (Akamai): W-AGT-008 no longer matches i18n.php, which the README names as accepted",
      AKAMAI, '"i1??",', '"i10?",'),
 ]
