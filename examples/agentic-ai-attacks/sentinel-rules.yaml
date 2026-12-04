@@ -877,7 +877,8 @@ id: ea089344-be25-57b8-be85-32fae7e361cd
 name: R-D-AGT-016 Agentic intrusion - server calling an out-of-band callback service
 description: 'A server reaching webhook.site or dnslog.cn: GTIG saw ARTEX agents post command output to 491 rotating webhook.site URLs; Hunt.io found a dnslog.cn callback on actor infrastructure; FBI FLASH-20261113-001
   reports agents querying api.db-ip.com to geolocate a victim. Unit 42 (2026-11-24) saw a web shell fetched from a paste site, and Wiz''s Black October list has collection
-  scripts on paste.rs, a Cloudflare quick tunnel and an sslip.io name used as attacker endpoints. Legitimate services: alert from servers only, never a blocklist. Build and test servers use all of these,
+  scripts on paste.rs, a Cloudflare quick tunnel and an sslip.io name used as attacker endpoints. Microsoft (2026-12-01) saw curl
+  post files from Linux servers to ntfy.sh, a public notification service, with --data-binary @. Legitimate services: alert from servers only, never a blocklist. Build and test servers use all of these,
   and some platform tooling gives cluster ingress sslip.io names: exclude those devices. Status: needs_validation.'
 severity: Medium
 status: Available
@@ -901,7 +902,7 @@ query: |
   DeviceNetworkEvents
   | where TimeGenerated > ago(15m)
   | where RemoteUrl has "webhook.site" or RemoteUrl has "dnslog.cn" or RemoteUrl has "api.db-ip.com" or RemoteUrl has "pastebin.com" or RemoteUrl has "paste.rs" or RemoteUrl has "trycloudflare.com"
-       or RemoteUrl has "sslip.io"
+       or RemoteUrl has "sslip.io" or RemoteUrl has "ntfy.sh"
   | join kind=inner servers on DeviceId
   | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Connections = count(), Urls = make_set(RemoteUrl, 10),
               Processes = make_set(InitiatingProcessCommandLine, 5) by DeviceName

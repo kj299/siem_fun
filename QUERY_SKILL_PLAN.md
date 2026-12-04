@@ -1153,7 +1153,23 @@ published no addresses, which went beyond the only text read); neither is
 something a fixture asks about, so they were not sent back to a model, and the
 validator's NOTICE names the file until the next scheduled run clears it.
 
-Nine fixture defects and two skill-content gaps across eighteen runs. Both gaps
+Nineteenth run, 2026-12-04, by subagents, because agentic-ai-attacks.md
+changed: a section on the reports of 2026-11-28 to 2026-12-04 (CISA's
+advisory, Microsoft's CyberStrikeAI ISP intrusion, Elastic's source review,
+huntback, Tracebit and NebuSec), hunts H-AGT-064 to H-AGT-066 named, two
+technique rows added and eight others' evidence counted. Fixtures 1 to 7 and
+11 to 21 re-run from rebuilt inputs, one fresh subagent each, given the same
+system text the API runner builds: 18 of 18 on the first grading. Fixtures 8
+to 10 load skills whose files did not change and were not re-run. No answer
+drew on the new section; no fixture asks about it, so this run shows the
+addition displaced nothing, not that a model uses it well. Before the run, a
+reading of Microsoft's page against the new section found the draft had named
+H-AGT-065 as one of Microsoft's five hunting queries and left out the fifth
+(a burst of 20 distinct commands a minute under PHP, Java or Node.js); the
+section now maps that burst to H-AGT-036 and says what H-AGT-036 does not
+read. The run graded the corrected text.
+
+Nine fixture defects and two skill-content gaps across nineteen runs. Both gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
 hunt. Nothing on the list of uncovered items remains; what a fixture still

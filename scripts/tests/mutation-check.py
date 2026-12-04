@@ -903,6 +903,20 @@ ASSET_MUTS = [
      AKAMAI, '"i4??.*",', '"i4??.x",'),
     ("waf (Akamai): W-AGT-008 no longer matches i18n.php, which the README names as accepted",
      AKAMAI, '"i1??",', '"i10?",'),
+    ("hunts: a term dropped from the Splunk side of H-AGT-064",
+     SPLUNK_HUNTS, ' OR Processes.process="*petitpotam*"', ''),
+    ("hunts: H-AGT-065 groups by a hash that can be empty",
+     SPLUNK_HUNTS, 'key = if(file_hash="none", "name:" . lower(file_name), file_hash)', 'key = file_hash'),
+    ("hunts (KQL): H-AGT-065 reads file events without their action",
+     HUNTS, '| where ActionType in ("FileCreated", "FileModified", "FileRenamed") and FileName endswith ".php"', '| where FileName endswith ".php"'),
+    ("hunts: a writer dropped from the Splunk side of H-AGT-065",
+     SPLUNK_HUNTS, '("httpd","apache2","nginx","lighttpd","java","node")', '("httpd","apache2","nginx","lighttpd","java")'),
+    ("hunts: a client family dropped from the Splunk side of H-AGT-066",
+     SPLUNK_HUNTS, ' OR Web.http_user_agent="norma*"', ''),
+    ("hunts: a threshold changed on the Splunk side of H-AGT-066",
+     SPLUNK_HUNTS, "| where families >= 3 AND requests >= 20", "| where families >= 2 AND requests >= 20"),
+    ("rules: a service on the Sentinel side of R-D-AGT-016 only",
+     SAVED_SEARCHES, ' OR DNS.query="ntfy.sh") by DNS.src', ') by DNS.src'),
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)
