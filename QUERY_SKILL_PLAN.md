@@ -1169,7 +1169,27 @@ H-AGT-065 as one of Microsoft's five hunting queries and left out the fifth
 section now maps that burst to H-AGT-036 and says what H-AGT-036 does not
 read. The run graded the corrected text.
 
-Nine fixture defects and two skill-content gaps across nineteen runs. Both gaps
+Twentieth run, 2026-12-05, by subagents, because agentic-ai-attacks.md
+changed: a section on what Elastic's 2026-11-13 watch table and its
+2026-11-26 user-agent rule list per framework, read against the Cairn,
+HexStrike and PentAGI source, hunts H-AGT-067 to H-AGT-072 named, two user
+agents added to the list a model may put in a query, one technique row
+added (T1571) and two others' evidence counted. Fixtures 1 to 7 and 11 to 21
+re-run from rebuilt inputs, one fresh subagent each: 17 of 18 on the first
+grading. Fixture 16 failed on a phrasing: its answer said "No source this
+skill carries reports ARTEX operators using T1486" and "The missing row is a
+gap in the reporting, not an assurance", which is what the fixture's own
+bullet asks for, and the spec's regex accepted only "intelligence gap", "no
+T1486 row", "absent from" and "no row/evidence/entry/report". The spec now
+also accepts "missing row", "gap in the reporting" and "no source ...
+reports", and still rejects an answer that offers an ARTEX ransomware hunt;
+re-graded, not re-run, 18 of 18. Fixtures 8 to 10 load skills whose files
+did not change and were not re-run. Fixture 11's answer drew on the new
+section (it matched the AntiFox and ScopeWeaver user agents as R-D-AGT-011
+does), the first sign that a model uses an addition rather than only that
+it displaced nothing.
+
+Ten fixture defects and two skill-content gaps across twenty runs. Both gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
 hunt. Nothing on the list of uncovered items remains; what a fixture still

@@ -6,7 +6,7 @@
   "layer": "4.5"
  },
  "domain": "enterprise-attack",
- "description": "Techniques observed in public reporting of operators using open-source agentic offensive frameworks. Score = number of independent evidence rows in examples/agentic-ai-attacks and the reference doc splunk-sentinel-query-builder/references/agentic-ai-attacks.md. Built against ATT&CK v20; T1574.001 (DLL) covers what earlier versions called T1574.002 DLL Side-Loading. Refreshed 2026-11-24: each report published after 2026-11-07 adds one to the score of every technique it evidences; the FBI FLASH consolidates vendor reporting, so it adds rows only for techniques not already present. Refreshed 2026-11-27 for six reports (Microsoft 2026-11-25, Wiz 2026-11-23, Unit 42 2026-11-24 and 2026-11-12, Datadog 2026-11-09, GTIG 2026-11-16) by the same rule. Unit 42 2026-11-24 found no behavioral marker tying its campaigns to a framework and ties one of them to CyberStrikeAI by infrastructure only; its rows are marked unattributed. Corrected 2026-11-28: pairs the sources did not support were removed or moved to a better-fitting technique, evidenced ones that had been left out were added, an entry that only restates a report the row already cites is not counted, tactics use the ATT&CK 20.1 names, and each comment names the Frameworks and Sources of its row in the reference table, which now carries every source earlier comments named (carried forward from those comments, not re-read against their reports; the reference says which rows). A second correction the same day names each report by its date, stops counting Microsoft 2026-11-25 on T1078.004 (it restates Microsoft 2026-10-21), credits Microsoft on all three interpreters its T1059 entry names, and adds T1578.002 for GTIG's jump-host instances. Refreshed 2026-12-04 for Microsoft 2026-12-01 by the same rule: its ISP intrusion, which Microsoft links to a CyberStrikeAI console, adds one to eight techniques and two new ones (T1082, T1090.001); the T1213 it prints is counted on T1213.006 because its text names database queries; its seven other intrusions name no framework and add none.",
+ "description": "Techniques observed in public reporting of operators using open-source agentic offensive frameworks. Score = number of independent evidence rows in examples/agentic-ai-attacks and the reference doc splunk-sentinel-query-builder/references/agentic-ai-attacks.md. Built against ATT&CK v20; T1574.001 (DLL) covers what earlier versions called T1574.002 DLL Side-Loading. Refreshed 2026-11-24: each report published after 2026-11-07 adds one to the score of every technique it evidences; the FBI FLASH consolidates vendor reporting, so it adds rows only for techniques not already present. Refreshed 2026-11-27 for six reports (Microsoft 2026-11-25, Wiz 2026-11-23, Unit 42 2026-11-24 and 2026-11-12, Datadog 2026-11-09, GTIG 2026-11-16) by the same rule. Unit 42 2026-11-24 found no behavioral marker tying its campaigns to a framework and ties one of them to CyberStrikeAI by infrastructure only; its rows are marked unattributed. Corrected 2026-11-28: pairs the sources did not support were removed or moved to a better-fitting technique, evidenced ones that had been left out were added, an entry that only restates a report the row already cites is not counted, tactics use the ATT&CK 20.1 names, and each comment names the Frameworks and Sources of its row in the reference table, which now carries every source earlier comments named (carried forward from those comments, not re-read against their reports; the reference says which rows). A second correction the same day names each report by its date, stops counting Microsoft 2026-11-25 on T1078.004 (it restates Microsoft 2026-10-21), credits Microsoft on all three interpreters its T1059 entry names, and adds T1578.002 for GTIG's jump-host instances. Refreshed 2026-12-04 for Microsoft 2026-12-01 by the same rule: its ISP intrusion, which Microsoft links to a CyberStrikeAI console, adds one to eight techniques and two new ones (T1082, T1090.001); the T1213 it prints is counted on T1213.006 because its text names database queries; its seven other intrusions name no framework and add none. Refreshed 2026-12-05 for Elastic Security Labs 2026-11-13 by the same rule: it read the frameworks' source rather than an intrusion, so it is counted only where the row does not already cite that source; it adds one to T1053.003 and T1546.004 (the # cs marker and the @reboot entry, which Kaspersky saw in the wild) and, with PentAGI's README, adds T1571 for the callback ports each PentAGI flow opens for reverse shells. Its five-second beacon restates the CyberStrikeAI source T1071.001 already cites and adds nothing there.",
  "sorting": 3,
  "layout": {
   "layout": "side",
@@ -157,8 +157,8 @@
   },
   {
    "techniqueID": "T1053.003",
-   "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "score": 2,
+   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02; Elastic Security Labs 2026-11-13.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -549,8 +549,8 @@
   },
   {
    "techniqueID": "T1546.004",
-   "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "score": 2,
+   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02; Elastic Security Labs 2026-11-13.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -698,6 +698,13 @@
    "techniqueID": "T1570",
    "score": 3,
    "comment": "Frameworks: CyberStrikeAI, unattributed. Sources: Unit 42 2026-11-24; Wiz 2026-11-23; Microsoft Threat Intelligence 2026-12-01.",
+   "enabled": true,
+   "showSubtechniques": true
+  },
+  {
+   "techniqueID": "T1571",
+   "score": 2,
+   "comment": "Frameworks: PentAGI. Sources: PentAGI source (README); Elastic Security Labs 2026-11-13.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -961,15 +968,15 @@
  "metadata": [
   {
    "name": "generated",
-   "value": "2026-12-04"
+   "value": "2026-12-05"
   },
   {
    "name": "evidence_rows",
-   "value": "275"
+   "value": "279"
   },
   {
    "name": "attack_catalogue_checked",
-   "value": "enterprise-attack 20.1 (mitre-attack/attack-stix-data), 2026-11-24; IDs added 2026-11-27 checked against the same copy; every ID, name and tactic re-checked against it 2026-11-28; IDs added 2026-12-04 checked against the same copy"
+   "value": "enterprise-attack 20.1 (mitre-attack/attack-stix-data), 2026-11-24; IDs added 2026-11-27 checked against the same copy; every ID, name and tactic re-checked against it 2026-11-28; IDs added 2026-12-04 checked against the same copy; T1571, added 2026-12-05, checked against the same copy"
   }
  ]
 }

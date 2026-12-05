@@ -917,6 +917,23 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, "| where families >= 3 AND requests >= 20", "| where families >= 2 AND requests >= 20"),
     ("rules: a service on the Sentinel side of R-D-AGT-016 only",
      SAVED_SEARCHES, ' OR DNS.query="ntfy.sh") by DNS.src', ') by DNS.src'),
+    # Added 2026-12-05: H-AGT-067 to H-AGT-072 and the R-D-AGT-011 user agents.
+    ("hunts: the Splunk base search of H-AGT-067 no longer admits one half of the Cairn signal",
+     SPLUNK_HUNTS, ' OR Processes.process="*cairn dispatch*"', ''),
+    ("hunts (KQL): a term dropped from one H-AGT-067 signal",
+     HUNTS, '"--dangerously-skip-permissions" and cmd contains "--session-id"', '"--dangerously-skip-permissions"'),
+    ("hunts: a tool dropped from the Splunk health-check sweep of H-AGT-068",
+     SPLUNK_HUNTS, '"smbmap","evil-winrm") | stats dc(probed)', '"smbmap") | stats dc(probed)'),
+    ("hunts: H-AGT-069 on Splunk stops excluding carrier-grade NAT",
+     SPLUNK_HUNTS, ' OR cidrmatch("100.64.0.0/10", dest)', ''),
+    ("hunts: the .bashrc marker dropped from the Splunk side of H-AGT-070",
+     SPLUNK_HUNTS, ' OR like(cmd, "%# cs%")', ''),
+    ("hunts: an internal range dropped from the Splunk side of H-AGT-071",
+     SPLUNK_HUNTS, ' OR cidrmatch("192.168.0.0/16", src) \\', ' \\'),
+    ("hunts: a framework family dropped from the Splunk side of H-AGT-072",
+     SPLUNK_HUNTS, 'like(ua, "%antifox%"), "AntiFox", ', ''),
+    ("rules: a user agent on the Splunk side of R-D-AGT-011 only",
+     SENTINEL_RULES, ' or HttpUserAgent contains "(Compatible Exploit)"', ''),
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)
@@ -1002,6 +1019,10 @@ FUNCTION_MUTS = [
      lambda: _edit_layer(lambda l: l["techniques"][0].update(comment=l["techniques"][0]["comment"] + " x"))),
     ("layer: a score above the sources its row names",
      lambda: _edit_layer(_score_above_its_sources)),
+    # The two platforms still agree, so only the check against iocs.csv sees it.
+    ("rules: an alert-on-inbound user agent dropped from R-D-AGT-011 on both platforms",
+     lambda: edit(SAVED_SEARCHES, ' OR Web.http_user_agent="*antifox*"', '')
+     and edit(SENTINEL_RULES, ' or HttpUserAgent contains "antifox"', '')),
 ]
 for label, breaker in FUNCTION_MUTS:
     function_mutation(label, breaker, grader_suite)

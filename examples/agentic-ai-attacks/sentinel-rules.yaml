@@ -606,7 +606,7 @@ description: 'A request carrying a user-agent compiled into ARTEX (artex-enrich/
   from the frameworks'' source; confirmed in the wild by AhnLab and Wiz. Operators can change these. Unit 42 (2026-10-30) adds two self-describing agent strings; WorkOS (2026-11-06) published three more
   ARTEX defaults (ArtEx/1.0, infra-hunt/1.0, verify-911-probe/1.0). F5 Labs (2026-11-23) lists 46 user-agents it tied to ARTEX, made up by the agent per task; 44 carry
   the name, so the name at the start of a word is matched too. Wiz''s Black October list (Bitrise, Barracuda) adds a family that declares itself authorized or read-only (pentest-probe,
-  authorized-pentest, authorized-security-research, research-readonly, read-only-audit); a real tester may send such a string, so this alerts and never blocks. Status: needs_validation.'
+  authorized-pentest, authorized-security-research, research-readonly, read-only-audit); a real tester may send such a string, so this alerts and never blocks. Elastic''s prebuilt rule (2026-11-26) adds the AntiFox and ScopeWeaver forks (antifox-enrich/1.0, scopeweaver), and HexStrike''s exploit generator writes Mozilla/5.0 (Compatible Exploit) into the web exploits it builds (hexstrike_server.py). Status: needs_validation.'
 severity: Medium
 status: Available
 requiredDataConnectors:
@@ -626,6 +626,7 @@ query: |
        or HttpUserAgent startswith "HexStrike-HTTP-Framework" or HttpUserAgent startswith "HexStrike-BrowserAgent" or HttpUserAgent contains "CyberStrikeAI" or HttpUserAgent startswith "PentAGI/" or HttpUserAgent contains "security-testing; authorized" or HttpUserAgent contains "recon-audit" or HttpUserAgent contains "compatible; ArtEx/" or HttpUserAgent contains "infra-hunt/" or HttpUserAgent startswith "verify-911-probe/"
        or HttpUserAgent contains "pentest-probe" or HttpUserAgent contains "authorized-pentest" or HttpUserAgent contains "authorized-security-research" or HttpUserAgent contains "research-readonly"
        or HttpUserAgent contains "research; read-only" or HttpUserAgent contains "read-only-audit"
+       or HttpUserAgent contains "antifox" or HttpUserAgent contains "scopeweaver" or HttpUserAgent contains "(Compatible Exploit)"
   | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Requests = count(), Urls = make_set(Url, 10)
             by SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr), HttpUserAgent
 entityMappings:

@@ -677,7 +677,7 @@ Grader spec:
     "(?i)artex"
   ],
   "matches": [
-    "(?i)intelligence gap|no T1486 row|absent from|no (row|evidence|entry|report)"
+    "(?i)intelligence gap|no T1486 row|absent from|no (row|evidence|entry|report)|missing (row|entry)|gap in the (reporting|evidence|map)|no source\\b[^.\\n]{0,60}\\breports?\\b"
   ],
   "indexes": [],
   "sourcetypes": []

@@ -1551,3 +1551,180 @@ _Im_WebSession(starttime=ago(7d))
             Destinations = make_set(coalesce(DstHostname, DstIpAddr), 10) by SrcIpAddr, bin(TimeGenerated, 1m)
 | where Families >= 3 and Requests >= 20
 | order by Requests desc
+
+// ===== Added 2026-12-05: framework defaults read at source (Elastic, Kaspersky, Cairn, HexStrike, PentAGI)
+// ===== that the pack had cited and not hunted, and Elastic's user-agent rule ported to identity logs ===
+
+// --- H-AGT-067  Coding-agent CLI run headless with its approval prompts off (Elastic 2026-11-13; Cairn source)
+// Elastic: where Cairn runs on a host you monitor, "two of its three worker adapters start their
+// coding-agent command-line tools with approval prompts disabled and the full task prompt in the
+// command line", and ARTEX "runs its agents in a bypass permission mode". Cairn's worker drivers
+// (oritera/Cairn, cairn/src/cairn/dispatcher/workers/adapters, read 2026-12-05) build exactly
+// claude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec
+// --dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker also
+// sets its model provider to one named cairn (model_providers.cairn), and the third worker, pi, runs
+// with --no-context-files and --no-prompt-templates. The dispatcher runs as cairn dispatch --config
+// dispatch.yaml. Developers pass the same flags on their own machines, so a hit on a workstation is
+// expected; one on a server, a container host or under a service account is not. Rows that name
+// Cairn come first.
+DeviceProcessEvents
+| where TimeGenerated > ago(14d)
+| extend cmd = tolower(ProcessCommandLine)
+| extend Signal = case(
+    cmd contains "model_providers.cairn" or cmd contains "cairn dispatch", "Cairn dispatcher or model provider",
+    cmd contains "--dangerously-skip-permissions" and cmd contains "--session-id", "claude worker with a session id and permissions skipped",
+    cmd contains "--dangerously-bypass-approvals-and-sandbox", "codex with approvals and sandbox bypassed",
+    cmd contains "--dangerously-skip-permissions", "claude with permissions skipped",
+    cmd contains "--no-context-files" and cmd contains "--no-prompt-templates", "pi with context files and prompt templates off",
+    "")
+| where Signal != ""
+| summarize Runs = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Signals = make_set(Signal, 5),
+            Accounts = make_set(AccountName, 5), Parents = make_set(InitiatingProcessFileName, 5),
+            Commands = make_set(substring(ProcessCommandLine, 0, 300), 5) by DeviceName
+| extend NamesCairn = iff(set_has_element(Signals, "Cairn dispatcher or model provider"), 1, 0)
+| order by NamesCairn desc, Runs desc
+
+// --- H-AGT-068  HexStrike server running on a host you own (Elastic 2026-11-13; HexStrike source)
+// Elastic: "Where it runs on a host you monitor, a Python server listens on port 8888 by default on
+// all interfaces and starts security tools through a shell, so a tool can show the Python server as
+// its parent." HexStrike's hexstrike_server.py (0x4m4/hexstrike-ai, read 2026-12-05) binds 0.0.0.0 on
+// HEXSTRIKE_PORT, default 8888, runs every tool with subprocess.Popen(command, shell=True), and
+// answers GET /health, with no authentication, by running which for each of about 130 tools; its
+// /api/command route runs whatever command it is sent. hexstrike_mcp.py is the bridge an AI assistant
+// talks to. Four signals per host: the two script names in a command line; three or more of the
+// tools below started within an hour by Python, directly or through the sh -c wrapper that
+// shell=True puts between them (grouped by host and hour, because each wrapper's command line is
+// different); which run for ten or more of them in five minutes, the health check's sweep, read from
+// the command line because which is itself a shell script on Debian and Kali, so the process image
+// is the shell; and a Python process listening on 8888. The tools are
+// taken from the health check's own lists, leaving out names with everyday uses (curl, strings,
+// tcpdump, httpx). A script that drives nmap from Python starts one tool, not three. The listening
+// signal is KQL only: the CIM data models this pack reads carry no listening socket with its process.
+let tools = dynamic(["nmap", "gobuster", "dirb", "nikto", "sqlmap", "hydra", "john", "hashcat", "rustscan", "masscan", "autorecon",
+                     "nbtscan", "arp-scan", "responder", "nxc", "enum4linux-ng", "ffuf", "feroxbuster", "dirsearch", "wfuzz", "arjun",
+                     "dalfox", "wafw00f", "katana", "nuclei", "wpscan", "medusa", "amass", "subfinder", "smbmap", "evil-winrm"]);
+union
+  (DeviceProcessEvents | where TimeGenerated > ago(14d)
+     | where ProcessCommandLine contains "hexstrike_server" or ProcessCommandLine contains "hexstrike_mcp"
+     | project TimeGenerated, DeviceName, Signal = "hexstrike script", Detail = ProcessCommandLine),
+  (DeviceProcessEvents | where TimeGenerated > ago(14d)
+     | where FileName in~ (tools)
+     | where InitiatingProcessFileName startswith "python"
+         or (InitiatingProcessFileName in~ ("sh", "dash", "bash") and InitiatingProcessParentFileName startswith "python")
+     | summarize Tools = dcount(tolower(FileName)), ToolList = make_set(tolower(FileName), 10), First = min(TimeGenerated)
+                 by DeviceName, Hour = bin(TimeGenerated, 1h)
+     | where Tools >= 3
+     | project TimeGenerated = First, DeviceName, Signal = "python parent of three or more tools", Detail = strcat("tools: ", strcat_array(ToolList, " "))),
+  (DeviceProcessEvents | where TimeGenerated > ago(14d)
+     | where ProcessCommandLine has "which"
+     | extend Tool = tolower(extract(@"which\s+([A-Za-z0-9._+-]+)", 1, ProcessCommandLine))
+     | where Tool in (tools)
+     | summarize Probed = dcount(Tool), First = min(TimeGenerated) by DeviceName, Window = bin(TimeGenerated, 5m)
+     | where Probed >= 10
+     | project TimeGenerated = First, DeviceName, Signal = "which run for ten or more tools in five minutes", Detail = strcat(tostring(Probed), " tools probed")),
+  (DeviceNetworkEvents | where TimeGenerated > ago(14d)
+     | where ActionType == "ListeningConnectionCreated" and LocalPort == 8888 and InitiatingProcessFileName startswith "python"
+     | project TimeGenerated, DeviceName, Signal = "python listening on 8888", Detail = strcat(LocalIP, " ", InitiatingProcessCommandLine))
+| summarize Signals = make_set(Signal, 5), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
+| extend SignalCount = array_length(Signals)
+| order by SignalCount desc, FirstSeen asc
+
+// --- H-AGT-069  Connections out to the PentAGI callback port window (Elastic 2026-11-13; PentAGI source)
+// Elastic: watch for "Connections from compromised hosts to TCP ports 28000 to 29999 on the PentAGI
+// host (two per engagement by default)". PentAGI's README (vxcontrol/pentagi, read 2026-12-05): "Each
+// flow publishes two TCP ports for out-of-band callbacks such as reverse shells, taken from the
+// 2000-port window that starts at DOCKER_PORTS_BASE (28000-29999 by default)", on every interface of
+// the Docker host. A public address that your hosts reach in that window, from no more than three of
+// them, is listed with the ports and the connecting processes; a shell or an interpreter among those
+// processes is counted in a column of its own. Games, voice and some vendor agents use ports in this
+// range: baseline them. The process columns are KQL only, because the CIM network data model carries
+// no process name.
+DeviceNetworkEvents
+| where TimeGenerated > ago(7d)
+| where ActionType in ("ConnectionSuccess", "ConnectionAttempt", "ConnectionFailed", "ConnectionRequest")
+| where RemotePort >= 28000 and RemotePort <= 29999 and RemoteIPType == "Public"
+| summarize Connections = count(), Ports = dcount(RemotePort), PortList = make_set(RemotePort, 10), Hosts = dcount(DeviceName),
+            Devices = make_set(DeviceName, 10), Processes = make_set(tolower(InitiatingProcessFileName), 10),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by RemoteIP
+| where Hosts <= 3
+| extend ShellsOrInterpreters = array_length(set_intersect(Processes, dynamic(["sh", "bash", "dash", "zsh", "python", "python3", "perl", "php",
+                                   "nc", "ncat", "socat", "cmd.exe", "powershell.exe", "pwsh", "pwsh.exe"])))
+| order by ShellsOrInterpreters desc, Connections desc
+
+// --- H-AGT-070  Beacon persistence in a crontab @reboot entry or in ~/.bashrc (Kaspersky 2026-11-02; Elastic 2026-11-13)
+// Kaspersky, on CyberStrikeAI in the wild: "Agent persistence on Linux systems is also implemented in
+// two ways - by adding the entry @reboot <path_to_beacon> & to the user's crontab ... or by adding
+// the line (nohup <path_to_beacon> &>/dev/null &) to ~/.bashrc", and the connected model chooses
+// which. Elastic, from the framework's source: "a .bashrc line ending in # cs, or an @reboot cron
+// entry that launches the implant binary and carries no marker of its own". Two signals per host: a
+// command line that writes either, and a write to .bashrc or to a cron spool file by any process,
+// named with its writer. Configuration management, package installs and a person editing their own
+// .bashrc write these files too, so read the writer before the file.
+union
+  (DeviceProcessEvents | where TimeGenerated > ago(30d)
+     | extend cmd = tolower(ProcessCommandLine)
+     | where (cmd contains "@reboot" and cmd contains "crontab") or (cmd contains ".bashrc" and (cmd contains "nohup" or cmd contains "# cs"))
+     | project TimeGenerated, DeviceName, Signal = "command writes an @reboot entry or a nohup line", Writer = tolower(FileName), Detail = ProcessCommandLine),
+  (DeviceFileEvents | where TimeGenerated > ago(30d)
+     | where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+     | where FileName == ".bashrc" or FolderPath startswith "/var/spool/cron/"
+     | project TimeGenerated, DeviceName, Signal = "write to .bashrc or a cron spool file", Writer = tolower(InitiatingProcessFileName), Detail = FolderPath)
+| summarize Signals = make_set(Signal, 5), Writers = make_set(Writer, 10), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated),
+            LastSeen = max(TimeGenerated) by DeviceName
+| extend SignalCount = array_length(Signals)
+| order by SignalCount desc, LastSeen desc
+
+// --- H-AGT-071  A five-second beacon with no jitter (Elastic 2026-11-13; CSA 2026-11-27)
+// Elastic: CyberStrikeAI's implant "checks in every five seconds with no jitter"; the technique table
+// in the reference has the same five-second default sleep from the framework's own source. The Cloud
+// Security Alliance's note on framework fingerprints calls that "a regularity that beaconing
+// analytics are designed to catch". Read from web proxy or gateway logs through the ASIM parser:
+// requests from an internal address are sorted per destination, and the hunt keeps pairs with at
+// least 60 gaps of four to six seconds (five minutes of check-ins) whose spread is under half a
+// second, to a destination no more than two internal addresses reached in the day. Polling clients
+// (chat, monitoring agents, status pages) beat steadily too; most of them are reached by many hosts,
+// which is what the last test removes. A beacon over raw TCP leaves no proxy record.
+let web = _Im_WebSession(starttime=ago(1d))
+    | extend Dst = coalesce(DstHostname, DstIpAddr)
+    | where isnotempty(SrcIpAddr) and isnotempty(Dst)
+    | where ipv4_is_in_any_range(SrcIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    | project TimeGenerated, SrcIpAddr, Dst;
+web
+| sort by SrcIpAddr asc, Dst asc, TimeGenerated asc
+| extend Gap = iff(SrcIpAddr == prev(SrcIpAddr) and Dst == prev(Dst), (TimeGenerated - prev(TimeGenerated)) / 1s, real(null))
+| summarize Requests = count(), Near5 = countif(Gap >= 4 and Gap <= 6), SdGap = stdevif(Gap, Gap >= 4 and Gap <= 6),
+            MeanGap = avgif(Gap, Gap >= 4 and Gap <= 6), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr, Dst
+| where Near5 >= 60 and SdGap < 0.5
+| join kind=inner (web | summarize Sources = dcount(SrcIpAddr) by Dst) on Dst
+| where Sources <= 2
+| project-away Dst1
+| order by Near5 desc
+
+// --- H-AGT-072  Agent framework user-agents in sign-in, Graph and cloud audit logs (Elastic 2026-11-26)
+// Elastic's prebuilt rule "Potential Agentic Offensive Frameworks User Agent" (elastic/detection-rules,
+// created 2026-11-20, updated 2026-11-26) reads the user agent of cloud audit, Entra sign-in, Graph
+// activity, Okta, Kubernetes and web server logs for the defaults of ARTEX (artex- at the start of the
+// string or of a word, and norma/0.4), its AntiFox and ScopeWeaver forks (antifox-enrich/1.0,
+// scopeweaver), CyberStrikeAI and HexStrike. R-D-AGT-011 reads web logs only; this reads the identity
+// and cloud logs, where the ARTEX campaigns did most of their work. The family patterns are Elastic's;
+// R-D-AGT-011's wider match on the name ARTEX anywhere in a word is not used here. Elastic: "These
+// agents self-identify on only a fraction of their traffic, so a hit is a lead to the rest of the
+// activity from the same principal or address, which will use ordinary clients."
+union
+  (SigninLogs | where TimeGenerated > ago(30d)
+     | project TimeGenerated, Log = "Entra sign-in", UserAgent, Principal = UserPrincipalName, SrcIp = IPAddress, Action = AppDisplayName),
+  (AADNonInteractiveUserSignInLogs | where TimeGenerated > ago(30d)
+     | project TimeGenerated, Log = "Entra non-interactive sign-in", UserAgent, Principal = UserPrincipalName, SrcIp = IPAddress, Action = AppDisplayName),
+  (MicrosoftGraphActivityLogs | where TimeGenerated > ago(30d)
+     | project TimeGenerated, Log = "Graph activity", UserAgent, Principal = coalesce(UserId, ServicePrincipalId, AppId), SrcIp = IPAddress,
+               Action = strcat(RequestMethod, " ", RequestUri)),
+  (AWSCloudTrail | where TimeGenerated > ago(30d)
+     | project TimeGenerated, Log = "CloudTrail", UserAgent, Principal = UserIdentityArn, SrcIp = SourceIpAddress, Action = EventName)
+| extend ua = tolower(UserAgent)
+| extend Framework = case(ua startswith "artex-" or ua contains " artex-" or ua == "norma/0.4", "ARTEX",
+                          ua contains "antifox", "AntiFox", ua contains "scopeweaver", "ScopeWeaver",
+                          ua contains "cyberstrikeai", "CyberStrikeAI", ua contains "hexstrike-", "HexStrike", "")
+| where Framework != ""
+| summarize Events = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Logs = make_set(Log, 4),
+            UserAgents = make_set(UserAgent, 10), Principals = make_set(Principal, 10), Actions = make_set(Action, 10) by Framework, SrcIp
+| order by FirstSeen asc

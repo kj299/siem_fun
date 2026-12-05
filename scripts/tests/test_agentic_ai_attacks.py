@@ -1024,6 +1024,137 @@ class TwinHuntTests(unittest.TestCase):
         self.assertEqual(len(ranges), 13)
         self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", src\)', s)), ranges)
 
+    # Added 2026-12-05: H-AGT-067 to H-AGT-072.
+
+    @staticmethod
+    def _case_terms(text, var, pattern):
+        """Literal arguments of `var <op> "..."` (KQL) or like(var, "...") (SPL), lower-cased."""
+        return {v.lower() for v in re.findall(re.escape(var) + pattern, text)}
+
+    def test_the_signals_of_h_agt_067_are_the_same_and_the_base_search_admits_each(self):
+        k, s = self.kql["H-AGT-067"], self.spl["H-AGT-067"]
+        kql_terms = self._case_terms(k, "cmd", r' contains "([^"]+)"')
+        self.assertEqual(len(kql_terms), 7)
+        self.assertEqual({v.strip("%") for v in self._case_terms(s, "like(cmd", r', "(%[^"%]+%)"\)')}, kql_terms)
+        self.assertEqual(set(re.findall(r'cmd contains "[^"]+", "([^"]+)"', k)),
+                         set(re.findall(r'like\(cmd, "%[^"%]+%"\), "([^"]+)"', s)))
+        # tstats can only return what its where clause admits: a branch joined by "or" needs every
+        # term there, a branch joined by "and" needs one of them.
+        base = {v.lower() for v in re.findall(r'Processes\.process="\*([^"*]+)\*"', s)}
+        branches = re.findall(r'^\s+(cmd contains .*?), "[^"]+",\s*$', k, re.M)
+        self.assertEqual(len(branches), 5)
+        for b in branches:
+            terms = {v.lower() for v in re.findall(r'contains "([^"]+)"', b)}
+            if " or " in b:
+                self.assertLessEqual(terms, base, b)
+            else:
+                self.assertTrue(terms & base, b)
+
+    def test_the_tools_and_scripts_of_h_agt_068_are_the_same(self):
+        k, s = self.kql["H-AGT-068"], self.spl["H-AGT-068"]
+        tools = {v.lower() for v in re.findall(r'"([^"]+)"', re.search(r"let tools = dynamic\(\[(.*?)\]\);", k, re.S).group(1))}
+        self.assertEqual(len(tools), 31)
+        self.assertEqual(self._in_list(s, "Processes.process_name"), tools)
+        self.assertEqual({v.lower() for v in re.findall(r'"([^"]+)"', re.search(r"where in\(probed, ([^)]*)\)", s).group(1))}, tools)
+        # Names with everyday uses are left out on purpose (the hunt's header says which).
+        self.assertFalse(tools & {"curl", "wget", "strings", "tcpdump", "httpx", "python", "git"})
+        self.assertEqual(set(re.findall(r'ProcessCommandLine contains "(hexstrike_\w+)"', k)),
+                         set(re.findall(r'Processes\.process="\*(hexstrike_\w+)\*"', s)))
+        self.assertIn("LocalPort == 8888", k)
+
+    def test_the_port_window_of_h_agt_069_excludes_the_ranges_h_agt_066_does(self):
+        k, s = self.kql["H-AGT-069"], self.spl["H-AGT-069"]
+        self.assertIn('RemoteIPType == "Public"', k)
+        ranges = set(re.findall(r'cidrmatch\("([^"]+)", src\)', self.spl["H-AGT-066"]))
+        self.assertEqual(len(ranges), 13)
+        self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", dest\)', s)), ranges)
+        # The tstats prefilter must admit the whole window before the numeric test narrows it.
+        self.assertIn("(All_Traffic.dest_port=28* OR All_Traffic.dest_port=29*)", s)
+
+    def test_the_persistence_terms_of_h_agt_070_are_the_same(self):
+        k, s = self.kql["H-AGT-070"], self.spl["H-AGT-070"]
+        kql_terms = self._case_terms(k, "cmd", r' contains "([^"]+)"')
+        self.assertEqual(kql_terms, {"@reboot", "crontab", ".bashrc", "nohup", "# cs"})
+        self.assertEqual({v.strip("%") for v in self._case_terms(s, "like(cmd", r', "(%[^"%]+%)"\)')}, kql_terms)
+        self.assertIn('FileName == ".bashrc" or FolderPath startswith "/var/spool/cron/"', k)
+        self.assertIn('(Filesystem.file_name=".bashrc" OR Filesystem.file_path="/var/spool/cron/*")', s)
+
+    def test_the_internal_ranges_of_h_agt_071_are_the_same(self):
+        k, s = self.kql["H-AGT-071"], self.spl["H-AGT-071"]
+        kql_ranges = set(re.findall(r'"(\d+\.\d+\.\d+\.\d+/\d+)"', re.search(r"ipv4_is_in_any_range\(SrcIpAddr, ([^)]*)\)", k).group(1)))
+        self.assertEqual(len(kql_ranges), 3)
+        self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", src\)', s)), kql_ranges)
+
+    def test_the_families_of_h_agt_072_are_elastics_and_the_same(self):
+        k, s = self.kql["H-AGT-072"], self.spl["H-AGT-072"]
+        kql = ({("startswith", v) for v in re.findall(r'ua startswith "([^"]+)"', k)}
+               | {("contains", v) for v in re.findall(r'ua contains "([^"]+)"', k)}
+               | {("equals", v) for v in re.findall(r'ua == "([^"]+)"', k)})
+        spl = ({("startswith", v) for v in re.findall(r'like\(ua, "([^"%]+)%"\)', s)}
+               | {("contains", v) for v in re.findall(r'like\(ua, "%([^"%]+)%"\)', s)}
+               | {("equals", v) for v in re.findall(r'ua="([^"]+)"', s)})
+        self.assertEqual(len(kql), 7)
+        self.assertEqual(spl, kql)
+        families = {"ARTEX", "AntiFox", "ScopeWeaver", "CyberStrikeAI", "HexStrike"}
+        k_case = re.search(r"Framework = case\((.*?), \"\"\)", k, re.S).group(1)
+        s_case = re.search(r"framework = case\((.*)", s).group(1)
+        self.assertEqual(set(re.findall(r'"\)?, "([A-Z]\w+)"', k_case)), families)
+        self.assertEqual(set(re.findall(r'"\)?, "([A-Z]\w+)"', s_case)), families)
+        # The raw search narrows on terms before the case statement runs, so each pattern needs one.
+        terms = re.search(r"\) \(([a-z]+(?: OR [a-z]+)+)\)", s).group(1).split(" OR ")
+        for _, v in kql:
+            self.assertTrue(any(t in v for t in terms), v)
+
+
+class UserAgentRuleTests(unittest.TestCase):
+    """R-D-AGT-011 is the scheduled user-agent rule, written twice. A user agent added to iocs.csv
+    for alerting reached the WAF lists through the WAF tests and could still be missing from the
+    rule on either platform, which nothing compared."""
+
+    @classmethod
+    def setUpClass(cls):
+        spl = (ASSETS / "splunk-savedsearches.conf").read_text()
+        kql = (ASSETS / "sentinel-rules.yaml").read_text()
+        cls.s = re.search(r"^\[R-D-AGT-011 .*?(?=^\[|\Z)", spl, re.S | re.M).group(0)
+        cls.k = re.search(r"^name: R-D-AGT-011 .*?(?=^---$|\Z)", kql, re.S | re.M).group(0)
+        cls.spl_patterns = re.findall(r'Web\.http_user_agent="([^"]+)"', cls.s)
+        cls.kql_patterns = {(op, v.lower()) for op, v in re.findall(r'HttpUserAgent (contains|startswith) "([^"]+)"', cls.k)}
+        cls.name_rule = re.compile(r"(^|[^a-z])artex($|[^a-z]|probe|bot)")
+        with open(IOCS, newline="") as fh:
+            cls.rows = list(csv.DictReader(fh))
+
+    def _splunk_matches(self, ua):
+        ua = ua.lower()
+        hit = any(re.fullmatch(".*".join(map(re.escape, p.lower().split("*"))), ua, re.S) for p in self.spl_patterns)
+        # The rule's where clause keeps an artex hit only when the name rule also matches.
+        return hit and ("artex" not in ua or bool(self.name_rule.search(ua)))
+
+    def _sentinel_matches(self, ua):
+        ua = ua.lower()
+        return bool(self.name_rule.search(ua)) or any(
+            ua.startswith(v) if op == "startswith" else v in ua for op, v in self.kql_patterns)
+
+    def test_the_two_platforms_carry_the_same_patterns(self):
+        spl = {("contains" if p.startswith("*") else "startswith", p.strip("*").lower()) for p in self.spl_patterns}
+        # The ARTEX name rule is a regex in KQL and a wildcard plus a match() in SPL.
+        self.assertEqual(spl - {("contains", "artex")}, self.kql_patterns)
+        self.assertIn('match(lower(http_user_agent), "(^|[^a-z])artex($|[^a-z]|probe|bot)")', self.s)
+        self.assertIn('matches regex @"(?i)(^|[^a-z])artex($|[^a-z]|probe|bot)"', self.k)
+
+    def test_every_inbound_user_agent_the_file_says_to_alert_on_is_matched_on_both(self):
+        # ffuf's default is low confidence and generic, and is left to the WAF's alert list.
+        inbound = [r["value"] for r in self.rows if r["type"] == "user_agent"
+                   and r["action"].startswith("alert on inbound") and r["confidence"] != "low"]
+        self.assertGreater(len(inbound), 20)
+        for ua in inbound:
+            self.assertTrue(self._splunk_matches(ua), f"Splunk R-D-AGT-011 misses {ua!r}")
+            self.assertTrue(self._sentinel_matches(ua), f"Sentinel R-D-AGT-011 misses {ua!r}")
+
+    def test_the_name_rule_still_refuses_lookalike_products(self):
+        for ua in ("ArtExpo/3.2 CFNetwork/1410.0.3", "SmartExchange/2.1"):
+            self.assertFalse(self._splunk_matches(ua), ua)
+            self.assertFalse(self._sentinel_matches(ua), ua)
+
 
 class RuleThresholdTests(unittest.TestCase):
     """The Splunk saved searches and the Sentinel rules of the same number are one rule written
