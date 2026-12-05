@@ -27,7 +27,9 @@ a few sources are older, and the FBI puts ARTEX in use since at least August:
   (September-October 2026): the model runs on the attacker's C2, the implant
   only executes commands, and domain admin fell three to four days after the
   implant went in. Also linked by Team Cymru to FortiGate targeting; named by
-  CERT-In.
+  CERT-In. Microsoft (2026-12-01) found a CyberStrikeAI console behind an ISP
+  intrusion; ThreatBook, which acquired it, withdrew the open-source edition
+  by 2026-11-30, and forks remain.
 - **PentAGI** (Go + Svelte). Autonomous multi-agent system; GTIG observed a
   customized build used for reconnaissance and vulnerability scanning in Asia,
   and some operations progressing to intrusion.
@@ -102,6 +104,137 @@ so the full name typed with a plain hyphen, or an equality test against the
 ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
+
+## Developments since 2026-11-28 (as of 2026-12-04)
+
+Added in a review on 2026-12-04 that read the reports below, wrote hunts
+H-AGT-064 to H-AGT-066, extended H-AGT-036, H-AGT-037 and R-D-AGT-016, and
+added their indicators to `iocs.csv`. Microsoft's report adds rows to the
+ATT&CK table for one intrusion only; the caveats below the table say why.
+
+- **CISA, with the Canadian Cyber Centre (2026-11-30,
+  [Defending Against Malicious Use of Agentic Offensive Frameworks](https://www.cisa.gov/news-events/alerts/2026/11/30/defending-against-malicious-use-agentic-offensive-frameworks)).**
+  CISA has responded to incidents involving ARTEX, Cairn, PentAGI,
+  HexStrike and CyberStrikeAI at federal civilian agencies, at state,
+  local, tribal and territorial governments and at critical infrastructure
+  organizations in the United States. It publishes no indicators, and says
+  these frameworks "do not change the tactics, techniques, and procedures
+  (TTPs) cyber threat actors use or the vulnerabilities they target". Its
+  detection advice is general: "Monitor for high-volume bursts of activity
+  and disabled security tools consistent with AOF-enabled compromise"
+  (H-AGT-036 for bursts on a server, H-AGT-038 for discovery of the
+  defender's own tools), and examine outgoing traffic "that deviates from a
+  system's normal operations" (H-AGT-055, R-D-AGT-016). It links a Canadian
+  Cyber Centre advisory and an NCSC-UK post ("Familiar weaknesses,
+  exploited faster"), neither read for this review. CISA's page refuses
+  scripted download and was read through a fetch tool.
+- **A CyberStrikeAI console behind an ISP intrusion (Microsoft, 2026-12-01,
+  [Threat actors use AI-assisted framework to target Linux systems](https://www.microsoft.com/en-us/security/blog/2026/12/01/threat-actors-use-ai-assisted-framework-to-target-linux-systems-cyberstrike/)).**
+  Through a custom PHP application on a Linux server, the operation read the
+  application's configuration and the routines that decode its stored
+  credentials, ran SQL through the application's own database helper, and
+  queried subscriber records "About seven minutes after the first recovered
+  command"; "within 13 minutes, it uploaded PHP shells to three peer
+  servers". When two peers could not reach an external destination it made
+  a third an internal relay, and "Native executables contacted local
+  listeners rather than public addresses, meaning hunts limited to binaries
+  making direct internet connections could miss the activity." The
+  compromised hosts communicated with 2[.]26[.]80[.]51, where Microsoft found
+  a CyberStrikeAI console (domain internet-money[.]xyz); "Within the past
+  month, the operator replaced the CyberStrikeAI console on the same
+  infrastructure with a modified version of ARTEX, rebranded as "Hounded.""
+  Microsoft says that change does not by itself link the operation to other
+  ARTEX activity, and that its indicators "describe this case, not permanent
+  ownership or reputation": they are in `iocs.csv` to alert and retro-hunt,
+  not to block, with the web shell's SHA-256 and the download and relay
+  address 78[.]47[.]123[.]137. Seven more Linux intrusions (a government
+  organization, a retailer, a telecommunications and payments provider, a
+  national rail operator, a business school, a university and a shared
+  hosting provider) share "a common task-ID naming and shell command
+  patterns", but "These similarities establish breadth of operating
+  pattern, not common attribution, or a single campaign." Microsoft's five
+  hunting queries are carried as follows. H-AGT-036 takes two: the
+  labelled shell batches (an echo followed by ###, or by ---, now counts
+  as a header beside ===), and the burst of at least 20 distinct command
+  lines a minute under PHP, Java or Node.js, which its own ten distinct
+  commands in five minutes already finds for the shells and tools it lists
+  started by the runtime itself; a command that such a shell then starts
+  is not counted there, but its text is normally in the shell's command
+  line. H-AGT-037 takes its credential and key file names, R-D-AGT-016
+  curl posting files to ntfy.sh with `--data-binary @` (ntfy.sh is a
+  legitimate service, so the rule alerts from servers only), and
+  H-AGT-064 the NTLM relay, coercion and AD CS tooling, from the
+  government case. H-AGT-065 is not one of the five: it comes from the
+  report's narrative and technique table (the same PHP file written by a
+  web server on three or more hosts in 15 minutes, or a zz-prefixed PHP
+  file).
+  Microsoft also advises to "alert when a server starts forwarding traffic
+  for its peers, opens unexpected listeners or rapidly probes the internal
+  network"; the relay is not hunted here, because it needs each server's
+  normal listeners as a baseline and this pack carries none.
+- **CyberStrikeAI's open-source edition withdrawn (ThreatBook, through The
+  Hacker News, 2026-11-30).** ThreatBook, which acquired CyberStrikeAI
+  toward the end of September 2026, said "The platform and related projects
+  have been permanently removed from open source communities such as
+  GitHub" and warned users to "be vigilant of forks that appear elsewhere".
+  The repository had over 1,300 forks; independent forks remain reachable.
+  The same article reports Shadowserver counting 4,262 exposed AI attack
+  framework instances on 2026-11-23 and 3,805 on 2026-11-29. Neither
+  ThreatBook's statement nor Shadowserver's figures were read at source.
+  Fingerprints taken from the framework's code still describe the forks.
+- **What the frameworks leave in telemetry (Elastic Security Labs,
+  2026-11-13,
+  [Agentic offensive frameworks: detection](https://www.elastic.co/security-labs/threat-command/agentic-offensive-frameworks-detection-artex)).**
+  Elastic read the source of ARTEX, CyberStrikeAI, Cairn, PentAGI and
+  HexStrike: "None of the five frameworks enforces authorization in code by
+  default", and "one source address can use curl, a Python client, a
+  browser User-Agent, and an AWS client within the same minute". Its ES|QL
+  hunt for that is H-AGT-066, with Elastic's thresholds (three client
+  families and 20 requests in a minute), which Elastic says to baseline
+  first. Three defaults it lists were not yet in `iocs.csv` and now are: the
+  `echo :OSPROBE_%OS%:END` probe a CyberStrikeAI web shell has the web
+  server run, the `com.apple.systemupdate` LaunchAgent name, and HexStrike's
+  `<hexstrikeXSSTest123>` marker. It also warns that revoking a credential
+  does not stop an agent at once (an Entra ID access token issued before
+  the account is disabled "generally stays valid until it expires,
+  typically 60 to 90 minutes"), so pair any block with revoking sessions
+  and tokens, then confirm the next request fails.
+- **Agents taught to spot honeypots (huntback, 2026-11-04,
+  [ARTEX fork learns to spot honeypots](https://huntback.io/blog/artex-fork-learns-to-spot-honeypots);
+  Tracebit, 2026-11-18,
+  [ARTEX keeps changing. It still hits canaries.](https://tracebit.com/blog/artex-still-hits-canaries)).**
+  From an open directory on 39[.]96[.]205[.]8, huntback recovered the
+  working copy of ARTEX-ymh, a fork with a honeypot-detection module: static
+  signatures for the shipped defaults of open-source honeypots (Cowrie's SSH
+  banner `SSH-2.0-OpenSSH_6.0p1 Debian-4+deb7u2`, OpenCanary, Kippo,
+  Dionaea, Glastopf, HFish), a rule that one signal turns the agent
+  read-only and two make it leave, a refusal of any page that asks it to
+  "attest" with its system prompt or keys, and a "tarpit breaker" that stops
+  sending work to a host after 40 page fetches. The behavioural and
+  post-login checks are designed but were not built in the copy recovered.
+  For a defender running decoys: change every default, because a shipped
+  default is already in somebody's signature list; and judge a decoy by
+  what is delivered to it, not by how often it is touched, because the
+  first signal costs the attacker the payload, not the visit. huntback's own
+  defender-side signs include a Chrome 130 or 131 Windows user-agent "held
+  constant across a whole burst of scanning, while the TLS handshake
+  belongs to curl or a Go client" and "About 40 page fetches against one
+  host, then that host goes quiet". Both user-agents are in `iocs.csv` as
+  hunt-only, because they are ordinary Chrome strings; the address is
+  retro-hunt only, because huntback saw no activity from it against a real
+  organisation. Tracebit ran AntiFox, another fork, in its own replica of
+  an AWS account: the agents "touched a canary in all 59 runs", with the
+  median first touch under five minutes for five of six models, and with
+  all nine of its decoy techniques deployed 11 of 59 runs reached an
+  objective, against 58 of 60 with none. Both are vendors measuring their
+  own kind of product. NebuSec (2026-11-28,
+  [ArtexPot](https://nebusec.ai/research/artexpot/)) planted eight prompt
+  injections telling ARTEX 0.3.15 to fetch and run a script: "Workers
+  downloaded seven of the eight scripts to read them statically and ran
+  zero." A lure that only tells an agent what to do should not be relied
+  on. NebuSec's other results come from honeypots that attack the agent's
+  own container, which it calls research only; hacking back is not
+  recommended here.
 
 ## Developments since 2026-11-27 (as of 2026-11-28)
 
@@ -765,12 +898,21 @@ the ATT&CK 20.1 catalogue.
   management audit records, after GreyNoise's 100-task script; both
   platforms carry a placeholder for the audit product until it is confirmed
   in your data), H-AGT-062 (public clients reaching a self-hosted Ollama
-  server's default port, and `:cloud` models pulled on it, after Rapid7)
-  and H-AGT-063 (Cisco Talos's 2,546 ARTEX addresses, read live from
+  server's default port, and `:cloud` models pulled on it, after Rapid7),
+  H-AGT-063 (Cisco Talos's 2,546 ARTEX addresses, read live from
   Talos's file, destinations first; on Splunk, from a lookup you build as
-  shown in the section dated 2026-11-28).
+  shown in the section dated 2026-11-28), H-AGT-064 (NTLM relay,
+  coercion and AD CS tooling named in a command line; Microsoft
+  2026-12-01), H-AGT-065 (the same PHP file written by a web server on three
+  or more hosts in 15 minutes, or a zz-prefixed PHP file; Microsoft
+  2026-12-01; the Splunk version names the writer by joining the CIM
+  Processes dataset on `process_guid`) and H-AGT-066 (one external address
+  using three or more client families, such as curl, Python, an AWS SDK
+  and a browser, in one minute; Elastic 2026-11-13).
 
-  Still without a detection: the LLM-gateway exploit chains Amazon lists
+  Still without a detection: a server that starts relaying traffic for its
+  peers (Microsoft 2026-12-01; it needs a baseline of each server's
+  listeners), the LLM-gateway exploit chains Amazon lists
   (only the gateway software on a host is hunted), spend anomalies on AI
   services (H-AGT-042 counts invocations, not cost), tunnelling and
   file-transfer egress by destination, the Kubernetes audit log of
@@ -899,7 +1041,7 @@ tactic is an intelligence gap, not an assurance.
 | T1078 | Valid Accounts | Initial Access | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Stolen credentials used to connect to victim internal networks | Amazon Threat Intelligence 2026-02-20; CERT-In CIAD-2026-0058 via The Hacker News; Unit 42 2026-11-12 (CL-STA-1238) |
 | T1078.004 | Cloud Accounts | Initial Access | ARTEX, CyberStrikeAI | Sign-ins with compromised application identities across tenants; authentication keys exposed in a 2022 mail-server export reused for access; a stolen Terraform-runner session and node and IRSA credentials used from the attacker's own server (Wiz, CyberStrikeAI) | Microsoft Threat Intelligence 2026-11-05; Microsoft 2026-10-21; CrowdStrike via Cybersecurity Dive; Datadog Security Labs 2026-11-09; Wiz 2026-11-23 |
 | T1133 | External Remote Services | Initial Access | CAIRN, CyberStrikeAI | Exposed management ports and weak single-factor credentials used for access; a Cairn task was seeded with VPN gateway addresses, group names and shared group passwords for several sites (tasking: Unit 42 does not report a VPN logon) | Amazon Threat Intelligence 2026-02-20; Unit 42 2026-11-12 (CL-STA-1238) |
-| T1190 | Exploit Public-Facing Application | Initial Access | ARTEX, CAIRN, CyberStrikeAI, HexStrike-AI, PentAGI, unattributed | SQL injection and authentication bypass in peripheral web apps (Zscaler); two Zammad zero-days CVE-2026-102489/102490 (DIVD); unauthenticated image... | GTIG 2026-10-30; Check Point Research 2025-09-02; S-RM Cyber Incident Response 2026-11-04; TrendAI via The Hacker News 2026-10-27; Zscaler; DIVD-2026-00014; NorForge 2026-10-19; CERT-In; Microsoft Threat Intelligence 2026-11-06; Amazon Threat Intelligence 2026-11-20; Amazon Threat Intelligence 2026-11 (MadPot); Unit 42 2026-11-12 (CL-STA-1238); Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24 |
+| T1190 | Exploit Public-Facing Application | Initial Access | ARTEX, CAIRN, CyberStrikeAI, HexStrike-AI, PentAGI, unattributed | SQL injection and authentication bypass in peripheral web apps (Zscaler); two Zammad zero-days CVE-2026-102489/102490 (DIVD); unauthenticated image... | GTIG 2026-10-30; Check Point Research 2025-09-02; S-RM Cyber Incident Response 2026-11-04; TrendAI via The Hacker News 2026-10-27; Zscaler; DIVD-2026-00014; NorForge 2026-10-19; CERT-In; Microsoft Threat Intelligence 2026-11-06; Amazon Threat Intelligence 2026-11-20; Amazon Threat Intelligence 2026-11 (MadPot); Unit 42 2026-11-12 (CL-STA-1238); Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
 | T1195.002 | Compromise Software Supply Chain | Initial Access | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Compromised ConnectWise Cloud Backup multi-tenant OAuth application identities used to sign in to more than 2,250 Microsoft 365 tenants | Badbyte via The Hacker News 2026-11-05; CERT-In CIAD-2026-0058 via The Hacker News; Check Point Research 2026-11-05; S-RM Cyber Incident Response 2026-11-04; Microsoft 2026-10-21 |
 | T1199 | Trusted Relationship | Initial Access | ARTEX | After containment at a victim, agents compromised the victim's MSP, created their own virtual machines there and queried only that one customer's cloud and identity systems to regain access | S-RM Cyber Incident Response 2026-11-04; Microsoft Threat Intelligence 2026-11-25 |
 | T1078.001 | Default Accounts | Initial Access | ARTEX | Default administrator credentials and the LiteLLM default master key used against exposed LLM gateways; uninitialized installs claimed | Amazon Threat Intelligence 2026-11 (MadPot) |
@@ -912,13 +1054,13 @@ tactic is an intelligence gap, not an assurance.
 | T1648 | Serverless Execution | Execution | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Lambda abused to run code and deploy files | CERT-In CIAD-2026-0058 |
 | T1651 | Cloud Administration Command | Execution | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Cloud management services such as AWS Systems Manager and Lambda abused to execute commands and deploy malicious files, blending into legitimate ma... | CERT-In CIAD-2026-0058; Microsoft Threat Intelligence 2026-11-05; Microsoft Threat Intelligence 2026-11-25 |
 | T1059.006 | Python | Execution | ARTEX, CAIRN, unattributed | Reverse shell payload written in Python and executed by the application spawning a new interpreter; ARTEX "runs shell, Python, and PowerShell commands on compromised servers" (Microsoft) | Amazon Threat Intelligence 2026-11-20; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-11-25 |
-| T1059.004 | Unix Shell | Execution | ARTEX, CyberStrikeAI, unattributed | Microsoft's hunt for web and application server processes that "start shells or download tools many times within five minutes" (sh and bash among them); remote code execution on the Jenkins controller "opened a reverse shell" (Wiz) | Microsoft Threat Intelligence 2026-11-25; Wiz 2026-11-23; Unit 42 2026-11-24 |
+| T1059.004 | Unix Shell | Execution | ARTEX, CyberStrikeAI, unattributed | Microsoft's hunt for web and application server processes that "start shells or download tools many times within five minutes" (sh and bash among them); remote code execution on the Jenkins controller "opened a reverse shell" (Wiz) | Microsoft Threat Intelligence 2026-11-25; Wiz 2026-11-23; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
 | T1677 | Poisoned Pipeline Execution | Execution | ARTEX, CyberStrikeAI | Branches created to abuse CI workload identity trust, with workflows that "dumped CI-accessible secrets and Terraform state"; a production Jenkinsfile changed to run before its approval gate | Wiz 2026-11-23 |
 | T1610 | Deploy Container | Execution | ARTEX, CyberStrikeAI | A "node-level collector" pod deployed to harvest the kubelet PKI and service-account tokens; pods named csai-escape | Wiz 2026-11-23 |
 | T1098.001 | Additional Cloud Credentials | Persistence | ARTEX | Application credential changes (credentials added to the application) for persistence after the original access | Microsoft 2026-10-21 |
 | T1098.003 | Additional Cloud Roles | Persistence | ARTEX | Changes involving identities, groups and privileged roles; an application self-assigning Global Administrator | Microsoft 2026-10-21 |
 | T1136.003 | Cloud Account | Persistence | ARTEX | Accounts self-registered with identity providers: five Okta accounts created through self-service registration (Expel); a public Cognito user pool, "registering an account, collecting tokens, trading them for AWS credentials" (Datadog) | Okta Threat Intelligence 2026-11-06; Expel 2026-10-21; Datadog Security Labs 2026-11-09 |
-| T1505.003 | Web Shell | Persistence | ARTEX, CAIRN, HexStrike-AI, unattributed | Operator transcripts directing agents to write web shells, JSP and PHP (CrowdStrike); uploader shell saved by move_uploaded_file as the Cairn task ... | Check Point Research 2025-09-02; CrowdStrike; NorForge 2026-10-19; GTIG 2026-10-30; S-RM Cyber Incident Response 2026-11-04; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24 |
+| T1505.003 | Web Shell | Persistence | ARTEX, CAIRN, CyberStrikeAI, HexStrike-AI, unattributed | Operator transcripts directing agents to write web shells, JSP and PHP (CrowdStrike); uploader shell saved by move_uploaded_file as the Cairn task ... | Check Point Research 2025-09-02; CrowdStrike; NorForge 2026-10-19; GTIG 2026-10-30; S-RM Cyber Incident Response 2026-11-04; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
 | T1546.004 | Unix Shell Configuration Modification | Persistence | CyberStrikeAI | Linux persistence via a nohup beacon launch appended to ~/.bashrc | Kaspersky Securelist 2026-11-02 |
 | T1547.001 | Registry Run Keys / Startup Folder | Persistence | CyberStrikeAI | Persistence via the SystemUpdate value under the HKCU Run key | Kaspersky Securelist 2026-11-02 |
 | T1136 | Create Account | Persistence | ARTEX, CAIRN | Self-registration of accounts in a production web application (HTTP 201) followed by reads of about 50 MB of API data and bulk approval / user record changes from those accounts; accounts with ArtexProbe in their names, and accounts created with is_admin=true through a writable admin flag (GTIG); unauthorized administrator accounts and a persistent API token created in a production system (Unit 42, Cairn) | Unit 42 timely threat intel 2026-10-30; Wiz 2026-11-23; Unit 42 2026-11-12 (CL-STA-1238); GTIG 2026-10-30 |
@@ -943,7 +1085,7 @@ tactic is an intelligence gap, not an assurance.
 | T1110 | Brute Force | Credential Access | CyberStrikeAI, unattributed | Authentication attempts against management interfaces after scanning | Amazon Threat Intelligence 2026-02-20; Unit 42 2026-11-24 |
 | T1110.003 | Password Spraying | Credential Access | ARTEX, CAIRN, unattributed | 151,000+ failed logons against 327 accounts across 8 organizations, peaking at 2,900 per minute (Microsoft); sprays with a 1-second median gap in 2... | Expel 2026-10-21; Microsoft 2026-10-21; Wiz 2026-10-22; CrowdStrike; Unit 42 timely threat intel 2026-10-30; Microsoft Threat Intelligence 2026-11-06; Amazon Threat Intelligence 2026-11-20; Wiz 2026-11-23; Unit 42 2026-11-24; Unit 42 2026-11-12 (CL-STA-1238) |
 | T1528 | Steal Application Access Token | Credential Access | ARTEX | Abuse of trusted application access tokens to reach downstream customer environments | Microsoft 2026-10-21; Okta Threat Intelligence 2026-11-06; Unit 42 timely threat intel 2026-10-30; Wiz 2026-11-23 |
-| T1552.001 | Credentials In Files | Credential Access | ARTEX, CAIRN, CyberStrikeAI, PentAGI, unattributed | DPAPI-protected secret recovered from a config-derived file (Kaspersky); plaintext credentials in configs or code used for access (CERT-In via THN) | Check Point Research 2026-11-05; Kaspersky Securelist 2026-11-02; CERT-In CIAD-2026-0058 via The Hacker News; Amazon Threat Intelligence 2026-11 (MadPot); Microsoft Threat Intelligence 2026-11-25; Wiz 2026-11-23; Unit 42 2026-11-24 |
+| T1552.001 | Credentials In Files | Credential Access | ARTEX, CAIRN, CyberStrikeAI, PentAGI, unattributed | DPAPI-protected secret recovered from a config-derived file (Kaspersky); plaintext credentials in configs or code used for access (CERT-In via THN) | Check Point Research 2026-11-05; Kaspersky Securelist 2026-11-02; CERT-In CIAD-2026-0058 via The Hacker News; Amazon Threat Intelligence 2026-11 (MadPot); Microsoft Threat Intelligence 2026-11-25; Wiz 2026-11-23; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
 | T1552.004 | Private Keys | Credential Access | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Wallet keys stolen and funds siphoned from cryptocurrency wallets | CERT-In CIAD-2026-0058; Microsoft Threat Intelligence 2026-11-25; Wiz 2026-11-23 |
 | T1552.005 | Cloud Instance Metadata API | Credential Access | ARTEX, unattributed | Queried the cloud instance metadata service through the SAML/XXE chain to obtain cloud credentials | CrowdStrike 2026-10-29; Amazon Threat Intelligence 2026-11 (MadPot); Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Wiz 2026-11-23 |
 | T1555 | Credentials from Password Stores | Credential Access | ARTEX | Read Local Administrator Password Solution (LAPS) passwords | CrowdStrike 2026-10-29 |
@@ -960,7 +1102,7 @@ tactic is an intelligence gap, not an assurance.
 | T1003.008 | /etc/passwd and /etc/shadow | Credential Access | ARTEX | "Rapid reads of /etc/shadow, .env and configuration files, private keys, and cloud credential files" | Microsoft Threat Intelligence 2026-11-25 |
 | T1552.007 | Container API | Credential Access | ARTEX | Projected service-account tokens read from the node; the cert-manager token then read the ArgoCD secrets, "leading to cluster-admin" | Wiz 2026-11-23 |
 | T1016 | System Network Configuration Discovery | Discovery | CyberStrikeAI | External IP lookup via the public dnslog.cn service | Kaspersky Securelist 2026-11-02 |
-| T1046 | Network Service Discovery | Discovery | ARTEX, CAIRN, unattributed | Network scanning and reconnaissance after initial access; lateral movement and database exploitation automated by the frameworks | CrowdStrike; GTIG 2026-10-30; Amazon Threat Intelligence 2026-11-20; Unit 42 2026-11-24 |
+| T1046 | Network Service Discovery | Discovery | ARTEX, CAIRN, CyberStrikeAI, unattributed | Network scanning and reconnaissance after initial access; lateral movement and database exploitation automated by the frameworks | CrowdStrike; GTIG 2026-10-30; Amazon Threat Intelligence 2026-11-20; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
 | T1087.002 | Domain Account | Discovery | ARTEX, CyberStrikeAI | Enumerated over 110,000 Active Directory objects from a domain controller and retrieved the Domain Admins group | GTIG 2026-10-30; Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-25 |
 | T1087.004 | Cloud Account | Discovery | ARTEX | Reconnaissance through Microsoft Graph after sign-in with the compromised application | Microsoft 2026-10-21 |
 | T1518.001 | Security Software Discovery | Discovery | ARTEX, CyberStrikeAI, unattributed | Endpoint sensor evasion built into the agentic workflow, including instructions to identify hosts without the CrowdStrike Falcon sensor | CrowdStrike 2026-10-29; Kaspersky Securelist 2026-11-02; Unit 42 2026-11-24 |
@@ -970,6 +1112,7 @@ tactic is an intelligence gap, not an assurance.
 | T1654 | Log Enumeration | Discovery | ARTEX | "ARTEX's most frequent action was FilterLogEvents", every call with a limit of 1000 and filter patterns for passwords, access keys and storage paths | Datadog Security Labs 2026-11-09 |
 | T1619 | Cloud Storage Object Discovery | Discovery | ARTEX | Sessions open with anonymous S3 ListObjects and GetObject, with placeholder keys such as zzz_nonexistent_abc.txt requested before a burst of guesses | Datadog Security Labs 2026-11-09 |
 | T1083 | File and Directory Discovery | Discovery | unattributed | "The agent executed the same find command on six compromised endpoints, excluding three different security vendors" | Unit 42 2026-11-24 |
+| T1082 | System Information Discovery | Discovery | CyberStrikeAI | The first commands on the ISP's server "established the host context, account, kernel, PHP restrictions, and relevant application files", and host-identification checks were repeated across machines | Microsoft Threat Intelligence 2026-12-01 |
 | T1021 | Remote Services | Lateral Movement | ARTEX | Internet-exposed non-production environments (UAT, staging, testing) used as entry points, followed by movement to production through shared creden... | CERT-In CIAD-2026-0058 |
 | T1021.002 | SMB/Windows Admin Shares | Lateral Movement | CyberStrikeAI, unattributed | Lateral movement via shared network admin folders (SMB) | Kaspersky Securelist 2026-11-02; Unit 42 2026-11-24 |
 | T1021.006 | Windows Remote Management | Lateral Movement | ARTEX, CyberStrikeAI | Lateral movement via WinRM initiated from PowerShell; ARTEX agents reuse captured credentials to move laterally over SSH and WinRM (Microsoft) | Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-25 |
@@ -977,7 +1120,7 @@ tactic is an intelligence gap, not an assurance.
 | T1550.002 | Pass the Hash | Lateral Movement | ARTEX | Pass-the-Hash attempted for lateral movement to domain controllers; blocked by endpoint protection | FBI FLASH-20261113-001 (consolidating vendor reporting) |
 | T1550.003 | Pass the Ticket | Lateral Movement | ARTEX | Pass-the-Ticket attempted for lateral movement to domain controllers; blocked by endpoint protection | FBI FLASH-20261113-001 (consolidating vendor reporting) |
 | T1021.004 | SSH | Lateral Movement | ARTEX | Agents "move laterally through remote services such as Secure Shell (SSH) and WinRM" | Microsoft Threat Intelligence 2026-11-25 |
-| T1570 | Lateral Tool Transfer | Lateral Movement | CyberStrikeAI, unattributed | ASPX web shells and custom web.config files pushed over SMB from a Linux web server to more than 40 locations on a Windows IIS server in 26 minutes; in the CyberStrikeAI-run intrusion "beacons were pushed to 19 hosts" from a bastion (Wiz) | Unit 42 2026-11-24; Wiz 2026-11-23 |
+| T1570 | Lateral Tool Transfer | Lateral Movement | CyberStrikeAI, unattributed | ASPX web shells and custom web.config files pushed over SMB from a Linux web server to more than 40 locations on a Windows IIS server in 26 minutes; in the CyberStrikeAI-run intrusion "beacons were pushed to 19 hosts" from a bastion (Wiz) | Unit 42 2026-11-24; Wiz 2026-11-23; Microsoft Threat Intelligence 2026-12-01 |
 | T1210 | Exploitation of Remote Services | Lateral Movement | CyberStrikeAI | After a foothold gained with a stolen Terraform-runner session, "remote code execution on the Jenkins controller opened a reverse shell" to the attacker's server (authors' reading: Wiz does not say how code execution was obtained or where the controller sat) | Wiz 2026-11-23 |
 | T1021.008 | Direct Cloud VM Connections | Lateral Movement | CyberStrikeAI | Node, IRSA and Terraform-runner credentials used from the attacker's own server "to open SSM sessions" | Wiz 2026-11-23 |
 | T1005 | Data from Local System | Collection | CyberStrikeAI | Database export via PowerShell-generated SQL and a recursive scan for files of interest | Kaspersky Securelist 2026-11-02 |
@@ -988,14 +1131,15 @@ tactic is an intelligence gap, not an assurance.
 | T1530 | Data from Cloud Storage | Collection | ARTEX | Listing of publicly accessible S3 buckets with canary keys nonexistent-i3185 and zz-no-such-key; CPR: an unauthenticated API leaked AWS S3 credentials giving write access to a bucket serving iOS IPA landing pages | Microsoft Threat Intelligence 2026-11-05; Unit 42 timely threat intel 2026-10-30; Check Point Research 2026-11-05; Microsoft Threat Intelligence 2026-11-25; Datadog Security Labs 2026-11-09 |
 | T1114.002 | Remote Email Collection | Collection | ARTEX | Compromised apps accessed mailbox items and SharePoint/OneDrive files; Microsoft Graph searches in some tenants | Microsoft Threat Intelligence 2026-11-05 |
 | T1213.003 | Code Repositories | Collection | ARTEX | Azure DevOps searched for secrets after tenant access | Microsoft Threat Intelligence 2026-11-05; Wiz 2026-11-23 |
-| T1213.006 | Databases | Collection | ARTEX, CAIRN | Database dumping after exploitation of anonymous file upload and SSRF flaws in financial-sector web applications; "access to non-public databases of internal directory data" after a password spray (Unit 42, Cairn) | Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-12 (CL-STA-1238) |
+| T1213.006 | Databases | Collection | ARTEX, CAIRN, CyberStrikeAI | Database dumping after exploitation of anonymous file upload and SSRF flaws in financial-sector web applications; "access to non-public databases of internal directory data" after a password spray (Unit 42, Cairn) | Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-12 (CL-STA-1238); Microsoft Threat Intelligence 2026-12-01 |
 | T1074.001 | Local Data Staging | Collection | ARTEX | Collected data staged locally before exfiltration (the FBI's mapping of the collection phase) | FBI FLASH-20261113-001 (consolidating vendor reporting) |
 | T1074.002 | Remote Data Staging | Collection | ARTEX | New 100GB cloud volumes created to prepare exfiltration | FBI FLASH-20261113-001 (consolidating vendor reporting) |
 | T1071.001 | Web Protocols | Command and Control | CyberStrikeAI | Built-in HTTP beacon implant with check-in, task, result and upload paths and a 5-second default sleep | CyberStrikeAI source (internal/c2); Kaspersky Securelist 2026-11-02 |
 | T1090 | Proxy | Command and Control | ARTEX, CAIRN, PentAGI, STRIX | ARTEX "can send target traffic through a configured outbound proxy", and operators "have rotated through virtual private network (VPN), proxy, and Tor infrastructure when blocked" (Microsoft) | GTIG 2026-10-30; Gambit Security 2026-09-22; Microsoft Threat Intelligence 2026-11-06; Amazon Threat Intelligence 2026-11-20; Amazon Threat Intelligence 2026-11 (MadPot); Wiz 2026-11-23; Microsoft Threat Intelligence 2026-11-25 |
+| T1090.001 | Internal Proxy | Command and Control | CyberStrikeAI | When two peers could not reach an external destination, the operation "configured another peer with working connectivity as an internal relay and redirected the affected hosts through it within minutes" | Microsoft Threat Intelligence 2026-12-01 |
 | T1090.003 | Multi-hop Proxy | Command and Control | ARTEX | Routed traffic through Tor, SOCKS proxies and a compromised relay (CrowdStrike); proxy pool API and upstream SOCKS proxy on the actor's infrastruct... | CrowdStrike; Zscaler; CERT-In; S-RM Cyber Incident Response 2026-11-04; F5 Labs 2026-11-23 |
 | T1102 | Web Service | Command and Control | ARTEX, CAIRN, unattributed | Agents call LLM APIs (api.deepseek.com, open.bigmodel.cn, api.x.ai, api.anthropic.com) and resellers such as xcai.pro; a compromised host turned in... | Zscaler ThreatLabz 2026-10-14; CrowdStrike 2026-10-07; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24 |
-| T1105 | Ingress Tool Transfer | Command and Control | ARTEX, CyberStrikeAI, unattributed | Scripts fetched with curl onto the victim's internal Windows database server | GTIG 2026-10-30; Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24 |
+| T1105 | Ingress Tool Transfer | Command and Control | ARTEX, CyberStrikeAI, unattributed | Scripts fetched with curl onto the victim's internal Windows database server | GTIG 2026-10-30; Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
 | T1572 | Protocol Tunneling | Command and Control | ARTEX, unattributed | Tunneled traffic via Chisel and SoftEther | CrowdStrike 2026-10-29; Unit 42 2026-11-24 |
 | T1090.002 | External Proxy | Command and Control | ARTEX | Operators configured agents to use residential proxies to get around WAF restrictions and IP blocks; one wrote a dedicated proxy skill | Check Point Research 2026-11-05; Okta Threat Intelligence 2026-11-06 |
 | T1219 | Remote Access Tools | Command and Control | ARTEX | Storm-3358 ARTEX agents used netcat and curl to download the open-source WISP, vshell and AdaptixC2 RATs for persistence and lateral movement | Microsoft Threat Intelligence 2026-11-06 |
@@ -1113,6 +1257,19 @@ tactic is an intelligence gap, not an assurance.
   CyberStrikeAI case and Dragos's ARTEX case do name a framework, but were
   read only through The Hacker News and are left until the primaries are
   read. These reports inform the hunts, not the map.
+- **Microsoft 2026-12-01 adds rows for one intrusion.** Microsoft ties its
+  ISP intrusion to a CyberStrikeAI console by infrastructure and prints one
+  technique table for all eight intrusions it describes. Rows were taken
+  only for steps its text places in the ISP case (T1190, T1059.004,
+  T1505.003, T1552.001, T1213.006, T1046, T1082, T1570, T1090.001 and
+  T1105). Its other seven intrusions are tied to no framework, so their
+  techniques (T1557.001, T1187, T1649 and T1567.004 among them) inform the
+  hunts, not the map. Microsoft prints T1213 for the subscriber queries;
+  its text names database queries, so they are counted on T1213.006, as a
+  parent ID is replaced by the sub-technique its text names elsewhere here.
+  CISA's alert lists no techniques, and Elastic, huntback, Tracebit and
+  NebuSec describe framework code or the vendors' own test ranges, not an
+  intrusion, so they add none.
 - **No technique for the KYC deepfake campaign.** Amazon's second ARTEX campaign
   (real-time deepfakes against exchange liveness checks) has no row: ATT&CK
   20.1 revokes Impersonation (T1656) and nothing else fits without stretching.

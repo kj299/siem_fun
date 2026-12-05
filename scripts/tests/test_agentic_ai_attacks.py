@@ -986,6 +986,44 @@ class TwinHuntTests(unittest.TestCase):
         for cmd in ("sudo visudo", "sudo vimdiff a b", "sudo ls vi", "sudo -l"):
             self.assertNotRegex(cmd, k_sudo)
 
+    def test_the_terms_of_h_agt_064_are_the_same(self):
+        # Microsoft's six relay, coercion and AD CS terms (2026-12-01), has_any in KQL and a
+        # wildcard each in Splunk.
+        k, s = self.kql["H-AGT-064"], self.spl["H-AGT-064"]
+        terms = {v.lower() for v in re.findall(r'"([^"]+)"', re.search(r"has_any \(([^)]*)\)", k).group(1))}
+        self.assertEqual(len(terms), 6)
+        self.assertEqual({v.lower() for v in re.findall(r'Processes\.process="\*([^"*]+)\*"', s)}, terms)
+
+    def test_the_writers_of_h_agt_065_are_the_same_and_an_empty_hash_pools_nothing(self):
+        k, s = self.kql["H-AGT-065"], self.spl["H-AGT-065"]
+        kql_writers = self._in_list(k, "InitiatingProcessFileName") | {
+            v.lower() + "*" for v in re.findall(r'InitiatingProcessFileName startswith "([^"]+)"', k)}
+        spl_writers = self._in_list(s, "Processes.process_name") | {
+            v.lower() for v in re.findall(r'Processes\.process_name="([^"]+\*)"', s)}
+        self.assertGreater(len(kql_writers), 5)
+        self.assertEqual(spl_writers, kql_writers)
+        # File events read without their action count a deletion as a write; the pack has shipped
+        # that shape before (CLAUDE.md, "A review finding is a class").
+        self.assertIn('ActionType in ("FileCreated", "FileModified", "FileRenamed")', k)
+        self.assertIn('Filesystem.action IN ("created","modified")', s)
+        # Grouping by a hash a sensor may leave empty would pool every unhashed file into one key,
+        # and three web servers writing any PHP file in 15 minutes would match.
+        self.assertIn('iff(isnotempty(SHA256), SHA256, strcat("name:", tolower(FileName)))', k)
+        self.assertIn('fillnull_value="none"', s)
+        self.assertIn('key = if(file_hash="none", "name:" . lower(file_name), file_hash)', s)
+
+    def test_the_families_and_ranges_of_h_agt_066_are_the_same(self):
+        # Elastic's ES|QL hunt (2026-11-13): six user-agent prefixes in five families, and the
+        # private, loopback, link-local, CGNAT and multicast ranges it leaves out.
+        k, s = self.kql["H-AGT-066"], self.spl["H-AGT-066"]
+        prefixes = set(re.findall(r'ua startswith "([^"]+)"', k))
+        self.assertEqual(len(prefixes), 6)
+        self.assertEqual(set(re.findall(r'like\(ua, "([^"%]+)%"\)', s)), prefixes)
+        self.assertEqual({v.lower() for v in re.findall(r'Web\.http_user_agent="([^"*]+)\*"', s)}, prefixes)
+        ranges = set(re.findall(r'"([0-9a-f:.]+/\d+)"', k))
+        self.assertEqual(len(ranges), 13)
+        self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", src\)', s)), ranges)
+
 
 class RuleThresholdTests(unittest.TestCase):
     """The Splunk saved searches and the Sentinel rules of the same number are one rule written
@@ -1162,6 +1200,21 @@ class FileEventActionTests(unittest.TestCase):
                     untested.add(re.match(DETECTION_ID, name).group(0) if re.match(DETECTION_ID, name) else f"{fname} [{name[:30]}]")
         self.assertEqual(sorted(untested - set(self.ANY_FILE_ACTION)), [], "file events read with no action test")
         self.assertEqual(sorted(set(self.ANY_FILE_ACTION) - untested), [], "now tests the action: take it off the list")
+
+
+class CallbackServiceListTests(unittest.TestCase):
+    """R-D-AGT-016 is one rule written for both platforms, and its list of callback, paste and
+    notification services grows by hand on both at once (ntfy.sh was added on 2026-12-04, after
+    Microsoft 2026-12-01). A service added to one side only is caught here."""
+
+    def test_both_platforms_watch_the_same_services(self):
+        spl = re.search(r"^\[R-D-AGT-016 .*?(?=^\[|\Z)", read_asset("splunk-savedsearches.conf"), re.S | re.M).group(0)
+        kql = re.search(r"^name: R-D-AGT-016 .*?(?=^---$|\Z)", read_asset("sentinel-rules.yaml"), re.S | re.M).group(0)
+        spl_names = {v[2:] if v.startswith("*.") else v for v in re.findall(r'DNS\.query="([^"]+)"', spl)}
+        kql_names = set(re.findall(r'RemoteUrl has "([^"]+)"', kql))
+        self.assertGreater(len(kql_names), 6)
+        self.assertIn("ntfy.sh", kql_names)
+        self.assertEqual(spl_names, kql_names)
 
 
 class TwinRegexTests(unittest.TestCase):
