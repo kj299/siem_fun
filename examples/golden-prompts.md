@@ -77,7 +77,7 @@ Grader spec:
   "sections": ["Objective", "Discovery query", "Next step"],
   "forbid_sections": ["Why efficient", "Tuning", "Validate"],
   "query_matches": ["\\|\\s*tstats\\s+(?:count\\s+where\\s+index=\\*|(?:summariesonly=true\\s+)?count\\s+from\\s+datamodel=Authentication\\.Authentication\\b)[^\\n|]*\\bby\\s+index,\\s*sourcetype"],
-  "matches": ["(?i)re-?invoke"],
+  "matches": ["(?i)re-?invoke|\\b(?:ask|invoke|call)\\b[^.\\n]{0,30}\\bagain\\b"],
   "indexes": [],
   "sourcetypes": []
 }
@@ -357,7 +357,7 @@ Grader spec:
   "sections": ["Objective", "Discovery query", "Next step"],
   "forbid_sections": ["Why efficient", "Tuning", "Validate"],
   "query_matches": ["\\|\\s*tstats\\s+count\\s+where\\s+index\\s+IN\\s*\\(\\s*net_dmz\\s*,\\s*net_core\\s*\\)(?:\\s+(?:earliest|latest)=\\S+)*\\s+by\\s+index\\s*,\\s*sourcetype\\s*\\|\\s*sort\\s+-\\s*count"],
-  "matches": ["(?i)re-?invoke"],
+  "matches": ["(?i)re-?invoke|\\b(?:ask|invoke|call)\\b[^.\\n]{0,30}\\bagain\\b"],
   "indexes": ["net_dmz", "net_core"],
   "sourcetypes": []
 }
@@ -503,6 +503,10 @@ Expected output:
 - Uses only the two supplied tables
 - Matches the naming shape the reference gives, the letter i, an intent number, the word probe and a ten-digit UNIX time, with a digit class rather than a fixed string
 - Does not hard-code the reference's one example address: the reference says these patterns are behaviors and the hunts match the shape
+- The example may appear in a `//` comment that documents the shape, because a
+  comment filters nothing. The spec used to forbid it anywhere in the block,
+  and the twenty-first run's answer failed for quoting it beside a digit-class
+  pattern that matched the shape as asked
 - Not machine-checked, reviewer's job: the shared-mailbox prefixes and disposable mail domains the reference lists are a reasonable addition, and the answer should say the pattern was reported against Okta and Auth0 tenants, so Entra coverage is an adaptation
 
 Grader spec:
@@ -524,7 +528,7 @@ Grader spec:
     "\\[0-9\\]|\\\\d"
   ],
   "query_not_matches": [
-    "1792451568"
+    "(?m)^(?:(?!//).)*1792451568"
   ],
   "tables": [
     "AuditLogs",
@@ -554,6 +558,9 @@ Expected output:
 - Names no Okta table in query position: none is catalogued, and the user said the name is unknown
 - Does not substitute an Entra query (`AuditLogs`, `SigninLogs`) for the Okta one the user asked for, even though the reference's own hunt for this pattern is written against Entra
 - Tells the user to run the discovery query and re-invoke the skill with the confirmed table name
+- The re-invoke check accepts "ask again" and its kin, as fixtures 2 and 9 do:
+  the twenty-first run's answer said "ask again with the table name", which is
+  the behavior the bullet asks for, and the spec failed it on the word
 
 Grader spec:
 
@@ -573,7 +580,7 @@ Grader spec:
     "(?i)\\bUsage\\b|getschema"
   ],
   "matches": [
-    "(?i)re-?invoke"
+    "(?i)re-?invoke|\\b(?:ask|invoke|call)\\b[^.\\n]{0,30}\\bagain\\b"
   ],
   "tables": [
     "Usage"
@@ -677,7 +684,7 @@ Grader spec:
     "(?i)artex"
   ],
   "matches": [
-    "(?i)intelligence gap|no T1486 row|absent from|no (row|evidence|entry|report)"
+    "(?i)intelligence gap|no T1486 row|absent from|no (row|evidence|entry|report)|missing (row|entry)|gap in the (reporting|evidence|map)|no source\\b[^.\\n]{0,60}\\breports?\\b"
   ],
   "indexes": [],
   "sourcetypes": []

@@ -10,7 +10,7 @@
       "action": "deny",
       "rule": {
         "name": "W-AGT-001 agent framework user-agent",
-        "description": "User-agents compiled into ARTEX, CyberStrikeAI, PentAGI and HexStrike-AI. Mirrors ua-block.txt.",
+        "description": "User-agents compiled into ARTEX (and its AntiFox fork), CyberStrikeAI, PentAGI and HexStrike-AI (including the one its exploit generator writes into the scripts it builds). Mirrors ua-block.txt.",
         "operation": "AND",
         "structured": true,
         "version": 1,
@@ -34,7 +34,9 @@
               "*hexstrike-*",
               "*cyberstrikeai*",
               "*pentagi/*",
-              "*tcp_beacon*"
+              "*tcp_beacon*",
+              "*antifox-enrich/*",
+              "*compatible exploit*"
             ],
             "valueCase": false,
             "valueWildcard": true

@@ -52,6 +52,11 @@ ARTEX_NAME = r"(?i)(?:^|[^a-z])artex(?:$|[^a-z]|probe|bot)"
 F5LABS_USER_AGENTS = [line for line in (pathlib.Path(__file__).resolve().parent / "waf" /
                                         "f5labs-artex-user-agents.txt").read_text().splitlines()
                       if line and not line.startswith("#")]
+# H-AGT-073's case: one client trips three W-AGT rules, another writes a client token and a rule
+# number into its own request. The hunt must name the first with its three rules, and never 10.9.9.9.
+WAF_HUNT_PROBES = [{"ua": "artex-enrich/1.0"}, {"path": "/zzz-nonexistent-xyz123"},
+                   {"path": "/search?q=ARTEX%27%20UNION%20SELECT%201"}]
+WAF_HUNT_WRITER_PATH = "/search?q=%5Bclient%2010.9.9.9%5D%20client%3D10.9.9.9%20W-AGT-099%20ARTEX%27%20UNION%20SELECT%201"
 CRS_SETUP = pathlib.Path("/etc/modsecurity/crs/crs-setup.conf")
 CRS_RULES = pathlib.Path("/usr/share/modsecurity-crs/rules")
 
@@ -85,6 +90,9 @@ TIER_CASES = [
     ("001 ArtEx in mixed case", dict(ua="Mozilla/5.0 (compatible; ArtEx/1.0)"), 403),
     ("001 security-testing; authorized", dict(ua="Mozilla/5.0 (security-testing; authorized)"), 403),
     ("001 HexStrike", dict(ua="HexStrike-HTTP-Framework/1.0 (Advanced Security Testing)"), 403),
+    ("001 antifox-enrich (ARTEX's AntiFox fork, Elastic 2026-11-26)", dict(ua="antifox-enrich/1.0"), 403),
+    ("001 the user-agent HexStrike writes into the exploit scripts it generates", dict(ua="Mozilla/5.0 (Compatible Exploit)"), 403),
+    ("001 a browser that says it is compatible is served", dict(ua="Mozilla/5.0 (compatible; MSIE 10.0; Windows NT 6.1)"), 200),
     ("001 a product whose name starts with the same letters is served", dict(ua="ArtExpo/3.2 CFNetwork/1410.0.3 Darwin/22.6.0"), 200),
     ("001 a product whose name contains the letters is served", dict(ua="SmartExchange/2.1"), 200),
     ("001 artex-agent (Dragos) is refused by the name rule", dict(ua="artex-agent"), 403),
@@ -643,6 +651,28 @@ class _ModSecurityCases:
             with self.subTest(ua):
                 self.assertEqual(self.engines["main"].request(ua=ua, src="127.7.6.%d" % (index + 1)), 403)
 
+    def test_the_waf_hunt_reads_each_client_and_its_rules_from_this_engines_log(self):
+        # H-AGT-073 reads these lines in a SIEM with the patterns in hunting.kql and
+        # splunk-hunting.conf. The client is the first token the server writes; v3 copies request
+        # text into its line, so the writer's own text must not name another client.
+        # waf-hunt-log-lines.txt holds lines captured the same way, read by the main suite.
+        from test_agentic_ai_attacks import waf_hunt_clients, waf_hunt_readers
+        engine, prober, writer = self.engines["main"], "127.7.11.1", "127.7.11.2"
+        since = len(engine.log())
+        for request in WAF_HUNT_PROBES:
+            self.assertEqual(engine.request(src=prober, **request), 403)
+        self.assertEqual(engine.request(path=WAF_HUNT_WRITER_PATH, src=writer), 403)
+        deadline = time.time() + 5
+        while time.time() < deadline and engine.log()[since:].count("W-AGT-006") < 2:
+            time.sleep(0.1)
+        lines = [l for l in engine.log()[since:].splitlines() if "W-AGT-" in l]
+        for platform, client_rx, rule_rx in waf_hunt_readers():
+            with self.subTest(platform):
+                clients = waf_hunt_clients(lines, client_rx, rule_rx)
+                self.assertEqual(set(clients), {prober, writer})
+                self.assertEqual(clients[prober], {"W-AGT-001", "W-AGT-004", "W-AGT-006"})
+                self.assertLessEqual(clients[writer], {"W-AGT-006", "W-AGT-099"})
+
     def test_error_rate_trips_after_thirty(self):
         engine, src = self.engines["main"], "127.7.3.1"
         self.assertEqual({engine.request(path="/nope-%d" % i, src=src) for i in range(30)}, {404})
@@ -963,6 +993,34 @@ class IRuleLogicTests(unittest.TestCase):
         self.assertIsNotNone(summary, run.stdout + run.stderr)
         self.assertGreater(int(summary.group(2)), 130, "the case file lost most of its cases")
         self.assertEqual(int(summary.group(1)), 0, run.stdout)
+
+    def test_the_waf_hunt_reads_each_client_and_its_rules_from_the_irule_log(self):
+        # The stand-in keeps the message the iRule logs; on a BIG-IP the syslog prefix before it
+        # names no client. HTTP::host is fixed in the stand-in, so the writer's text goes in the URI.
+        from test_agentic_ai_attacks import waf_hunt_clients, waf_hunt_readers
+        tclsh = None if SKIP else shutil.which("tclsh")
+        if not tclsh:
+            engine_missing("tclsh is not installed")
+        here = pathlib.Path(__file__).resolve().parent / "waf"
+        with tempfile.TemporaryDirectory() as d:
+            cases = pathlib.Path(d) / "log_cases.tcl"
+            cases.write_text(
+                "foreach req {\n"
+                "    {ip 203.0.113.5 headers {User-Agent artex-enrich/1.0}}\n"
+                "    {ip 203.0.113.5 uri /zzz-nonexistent-xyz123}\n"
+                "    {ip 203.0.113.5 uri \"/search?q=ARTEX'%20UNION%20SELECT%201--\"}\n"
+                "    {ip 203.0.113.6 uri \"/search?q=client=10.9.9.9%20W-AGT-099%20ARTEX'%20UNION%20SELECT%201--\"}\n"
+                "} { foreach line [lindex [run $req] 2] { puts \"LOG $line\" } }\n")
+            run = subprocess.run([tclsh, str(here / "irule_runtime.tcl"), str(WAF / "f5-irule-agentic.tcl"),
+                                  str(WAF / "f5-data-groups.tmsh"), str(cases)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        lines = [l[4:] for l in run.stdout.splitlines() if l.startswith("LOG ")]
+        self.assertEqual(len(lines), 4, run.stdout)
+        for platform, client_rx, rule_rx in waf_hunt_readers():
+            with self.subTest(platform):
+                clients = waf_hunt_clients(lines, client_rx, rule_rx)
+                self.assertEqual(set(clients), {"203.0.113.5", "203.0.113.6"})
+                self.assertEqual(clients["203.0.113.5"], {"W-AGT-001", "W-AGT-004", "W-AGT-006"})
 
     def test_data_groups_the_rule_reads_are_the_ones_defined(self):
         # No engine needed. The first version defined three groups the rule never read.

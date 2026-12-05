@@ -50,9 +50,9 @@ absence as nothing.
 Inbound user-agent fingerprints exist for four of the six frameworks. These
 are the compiled-in values (each is a row in the IOC file):
 
-- ARTEX: `artex-enrich/1.0`, `Mozilla/5.0 (spa-api-recon)`, `Mozilla/5.0 (compatible; ArtEx/1.0)`, `Mozilla/5.0 (compatible; infra-hunt/1.0)`, `verify-911-probe/1.0`, `Mozilla/5.0 (security-testing; authorized)`
+- ARTEX: `artex-enrich/1.0`, `Mozilla/5.0 (spa-api-recon)`, `Mozilla/5.0 (compatible; ArtEx/1.0)`, `Mozilla/5.0 (compatible; infra-hunt/1.0)`, `verify-911-probe/1.0`, `Mozilla/5.0 (security-testing; authorized)`, `antifox-enrich/1.0`
 - CyberStrikeAI: `CyberStrikeAI/1.7.4`, `Mozilla/5.0 (compatible; CyberStrikeAI-WebShell/1.0)`
-- HexStrike-AI: `HexStrike-HTTP-Framework/1.0 (Advanced Security Testing)`, `HexStrike-BrowserAgent/1.0 (Security Testing)`
+- HexStrike-AI: `HexStrike-HTTP-Framework/1.0 (Advanced Security Testing)`, `HexStrike-BrowserAgent/1.0 (Security Testing)`, `Mozilla/5.0 (Compatible Exploit)`
 - PentAGI: `PentAGI/1.0`
 
 ARTEX agents also make up a user-agent per task. F5 Labs (2026-11-23) lists 46
@@ -104,6 +104,155 @@ so the full name typed with a plain hyphen, or an equality test against the
 ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
+
+## Developments since 2026-12-04 (as of 2026-12-05)
+
+Added in a review on 2026-12-05 that went back to defaults Elastic Security
+Labs had listed on 2026-11-13, which this pack cited but had not hunted, and
+read the frameworks' own source for each. It wrote hunts H-AGT-067 to
+H-AGT-072, added two user agents to R-D-AGT-011 and to the WAF deny list,
+and added one technique (T1571) to the ATT&CK table below. None of the
+sources reports a new intrusion; every hunt here looks for a default, so a
+clean result is not an assurance. A second pass the same day asked what a
+SIEM holding only WAF, firewall, proxy and TLS logs can find, and wrote
+H-AGT-073 to H-AGT-076 (the last part of this section).
+
+- **What Elastic says to watch for, framework by framework (Elastic
+  Security Labs, 2026-11-13, the article cited in the 2026-12-04 section
+  below).** Its watch table names one default per framework that no hunt
+  here read until now:
+  - Cairn: "Where it runs on a host you monitor, two of its three worker
+    adapters start their coding-agent command-line tools with approval
+    prompts disabled and the full task prompt in the command line", and
+    ARTEX "runs its agents in a bypass permission mode". Cairn's worker
+    adapters (oritera/Cairn, read 2026-12-05) start
+    `claude --session-id <id> --dangerously-skip-permissions -p` and
+    `codex exec --dangerously-bypass-approvals-and-sandbox`, the codex
+    worker in container mode with a model provider named `cairn`
+    (`model_providers.cairn`), and the third worker, pi, with
+    `--no-context-files` and `--no-prompt-templates`; the dispatcher runs as
+    `cairn dispatch`. H-AGT-067 reads those command lines and lists hosts
+    that name Cairn first. Developers pass the same flags on their own
+    machines, so a workstation hit is expected and a server or service
+    account hit is not.
+  - HexStrike: "a Python server listens on port 8888 by default on all
+    interfaces and starts security tools through a shell, so a tool can show
+    the Python server as its parent." Its server (0x4m4/hexstrike-ai,
+    `hexstrike_server.py`, read 2026-12-05) takes the port from
+    `HEXSTRIKE_PORT`, runs every tool through a shell, answers an
+    unauthenticated health check by running `which` for each of about 130
+    tools, and has a route that runs whatever command it is sent. H-AGT-068
+    looks for the script names, a Python parent of three or more of 31
+    offensive tools in an hour, `which` run for ten or more of them in five
+    minutes, and (KQL only) Python listening on 8888.
+  - PentAGI: "Connections from compromised hosts to TCP ports 28000 to 29999
+    on the PentAGI host (two per engagement by default)". PentAGI's README
+    (vxcontrol/pentagi, read 2026-12-05) says each flow publishes two ports
+    for out-of-band callbacks such as reverse shells from a 2000-port window
+    starting at `DOCKER_PORTS_BASE`. H-AGT-069 lists public addresses that
+    no more than three of your hosts reach in that window. Games, voice and
+    some vendor agents use these ports too. Elastic's other PentAGI default,
+    each page requested twice at once, is not hunted: a proxy log cannot
+    tell it from a browser that preloads.
+  - CyberStrikeAI: "a .bashrc line ending in # cs, or an @reboot cron entry
+    that launches the implant binary and carries no marker of its own",
+    which Kaspersky (2026-11-02) saw in the wild; H-AGT-070 reads the
+    command lines that write either and every write to `.bashrc` or a cron
+    spool file. Elastic also says the implant "checks in every five seconds
+    with no jitter", which the Cloud Security Alliance's research note
+    (2026-11-27,
+    [Fingerprinting Agentic Offensive Frameworks](https://labs.cloudsecurityalliance.org/research/csa-research-note-agentic-framework-fingerprints-detection-2/))
+    calls "a regularity that beaconing analytics are designed to catch";
+    H-AGT-071 reads proxy logs for at least 60 gaps of four to six seconds
+    with a spread under half a second, to a destination no more than two
+    internal addresses reach. A beacon over raw TCP leaves no proxy record.
+    The webshell's `pass` form field is not hunted, because request bodies
+    are rarely logged.
+- **Elastic's prebuilt rule for the frameworks' user agents (elastic/detection-rules,
+  "Potential Agentic Offensive Frameworks User Agent", created 2026-11-20,
+  updated 2026-11-26,
+  [rule source](https://github.com/elastic/detection-rules/blob/main/rules/cross-platform/initial_access_llm_pentest_framework_user_agent.toml)).**
+  It reads cloud audit, sign-in, Okta, Kubernetes and web server logs for
+  ARTEX (`artex-agent`, `artex-judge-*`, `artex-enrich/*`, `norma/0.4`),
+  two ARTEX forks, AntiFox (`antifox-enrich/1.0`, "the renamed ARTEX
+  enrichment agent", which "still sends `norma/0.4`") and ScopeWeaver (user
+  agent `scopeweaver`), CyberStrikeAI and HexStrike. Elastic: "These agents
+  self-identify on only a fraction of their traffic, so a hit is a lead to
+  the rest of the activity from the same principal or address, which will
+  use ordinary clients." H-AGT-072 ports its patterns to Entra sign-in,
+  Graph activity and CloudTrail logs, where the ARTEX campaigns above did
+  most of their work; R-D-AGT-011, which reads web logs, now matches
+  `antifox` and `scopeweaver` as well. The AntiFox user agent is in
+  `iocs.csv`; the ScopeWeaver one shares its value with the ScopeWeaver
+  executable name already there, whose row now says so. Elastic's mapping to
+  T1078.004 and T1505.003 is a detection's mapping, not reported use, so it
+  adds nothing to the ATT&CK table.
+- **A user agent HexStrike writes into the exploits it generates.**
+  HexStrike's exploit generator builds Python scripts for a named CVE whose
+  requests send `Mozilla/5.0 (Compatible Exploit)` (read in
+  `hexstrike_server.py`, 2026-12-05). It is in `iocs.csv`, R-D-AGT-011 and
+  the WAF deny list. An operator who edits the script changes it, and no
+  report says it has been seen.
+- **NCSC (UK), 2026-11-24,
+  [Familiar weaknesses, exploited faster](https://www.ncsc.gov.uk/blogs/familiar-weaknesses-exploited-faster-defending-against-agentic-cyber-attacks)**,
+  the post CISA linked and the 2026-12-04 review did not read. It publishes
+  no indicators; its advice is to fix known weaknesses faster, which no
+  hunt can stand in for.
+
+Not taken up: Elastic's proposed endpoint rule for ARTEX intent IDs (a pull
+request to elastic/detection-rules, unmerged when read; H-AGT-019 already
+matches intent-counter file names on a host and H-AGT-032 the agents'
+self-labels), and HexStrike's claims of support for specific CVEs, which
+were not checked against any exploitation report.
+
+**Hunting with perimeter logs only (second pass, 2026-12-05).** With no
+endpoint sensor, what is left is what the edge records. Read by log source:
+
+- **WAF logs.** Every rule in the WAF pack writes its number into the line
+  it logs, and H-AGT-073 reads those lines in the SIEM: one client that
+  trips two or more different W-AGT rules has been working through the rule
+  set, which is how F5 Labs (2026-11-23) describes a planner that "re-plans
+  when blocked". The client is the first address on the line, which the
+  server writes before any request text. ModSecurity v3 copies request text
+  into its line, so a request can add a rule number to its own client's
+  list and to no other. Behind a CDN or load balancer the client is the
+  proxy's address unless the WAF is set to take the forwarded one. The line
+  formats were checked against ModSecurity v2, ModSecurity v3 and the F5
+  iRule stand-in this pack's tests run. A request body is seen only here.
+- **Web server, proxy and WAF access logs.** H-AGT-074 reads paths and URLs
+  in both directions: two or more ARTEX console routes (Datadog
+  2026-11-09), two or more HexStrike API route families with one that
+  ordinary applications rarely have, CyberStrikeAI's default beacon paths
+  (`/check_in` with `/tasks`, `/result` or `/upload`), the probe markers
+  R-D-AGT-015 does not read, and the two full URLs Unit 42 (2026-11-24) saw
+  agents use for command and control and to fetch a web shell. A client of
+  yours on a console, API or beacon path is a host of yours running the
+  framework or its implant. R-D-AGT-011 is named inbound but reads the Web
+  data model in both directions, so on a proxy log a client of yours
+  sending a framework user agent is the same finding, with the outside
+  server as its target. H-AGT-015 now also reads `X-Implant-Token`, the
+  header CyberStrikeAI's implant sends on every request to its server
+  (Kaspersky 2026-11-02), where a proxy logs request headers.
+- **Firewall logs.** H-AGT-069 gains a leg read through the network session
+  parser, so PentAGI's callback window is hunted without endpoint data,
+  excluding the same ranges as the Splunk side. H-AGT-075 reads, over 90
+  days and as destination and as source, the address rows the scheduled
+  sweep R-D-AGT-012 leaves out: rows marked retro-hunt, hunt or monitor
+  only, Check Point's three ranges, Badbyte's /24 and the two IPv6
+  addresses. Most sit in shared hosting or carrier egress, so a hit is a
+  lead. H-AGT-063 and H-AGT-066 already read firewall and web logs.
+- **TLS, NDR and inspecting-proxy logs.** H-AGT-076 reads the three JA4
+  client fingerprints WorkOS (2026-11-06) published for the ARTEX agent,
+  the ARTEX console certificate (`O=ARTEX`, S-RM 2026-11-04), its
+  basic-auth realm (Unit 42 2026-10-30) and the name in the certificate
+  CyberStrikeAI's panel makes at each start (Kaspersky 2026-11-02). No CIM
+  data model or ASIM schema carries these fields, so both platforms read
+  raw events from a placeholder.
+
+What perimeter logs cannot see: process trees, files written on a host,
+credentials read, persistence, and anything inside TLS that is not
+inspected. An agent that rotates its user agent still trips the WAF's other
+rules from the same address, which is why H-AGT-073 groups by client.
 
 ## Developments since 2026-11-28 (as of 2026-12-04)
 
@@ -1046,7 +1195,7 @@ tactic is an intelligence gap, not an assurance.
 | T1199 | Trusted Relationship | Initial Access | ARTEX | After containment at a victim, agents compromised the victim's MSP, created their own virtual machines there and queried only that one customer's cloud and identity systems to regain access | S-RM Cyber Incident Response 2026-11-04; Microsoft Threat Intelligence 2026-11-25 |
 | T1078.001 | Default Accounts | Initial Access | ARTEX | Default administrator credentials and the LiteLLM default master key used against exposed LLM gateways; uninitialized installs claimed | Amazon Threat Intelligence 2026-11 (MadPot) |
 | T1047 | Windows Management Instrumentation | Execution | CyberStrikeAI | WMI (Invoke-CimMethod and a second WMI method) and Impacket WMIExec used to distribute and run p1.ps1 | Kaspersky Securelist 2026-11-02 |
-| T1053.003 | Cron | Execution | CyberStrikeAI | Linux persistence via an @reboot crontab entry for the beacon | Kaspersky Securelist 2026-11-02 |
+| T1053.003 | Cron | Execution | CyberStrikeAI | Linux persistence via an @reboot crontab entry for the beacon, which carries no marker of its own (Elastic, from the source) | Kaspersky Securelist 2026-11-02; Elastic Security Labs 2026-11-13 |
 | T1053.005 | Scheduled Task | Execution | CyberStrikeAI | Scheduled tasks as SYSTEM via schtasks (including remote /s) and the Schedule.Service COM object; persistence task SystemUpdate | Kaspersky Securelist 2026-11-02 |
 | T1059 | Command and Scripting Interpreter | Execution | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Native curl used to pull down dynamically generated PowerShell and batch scripts; custom Python, C# and PowerShell staged | CERT-In CIAD-2026-0058; GTIG 2026-10-30 |
 | T1059.001 | PowerShell | Execution | ARTEX, CyberStrikeAI, unattributed | Base64-encoded PowerShell payloads executed after access through a compromised SQL Server; ARTEX "runs shell, Python, and PowerShell commands on compromised servers" (Microsoft) | Kaspersky Securelist 2026-11-02; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-11-25 |
@@ -1061,7 +1210,7 @@ tactic is an intelligence gap, not an assurance.
 | T1098.003 | Additional Cloud Roles | Persistence | ARTEX | Changes involving identities, groups and privileged roles; an application self-assigning Global Administrator | Microsoft 2026-10-21 |
 | T1136.003 | Cloud Account | Persistence | ARTEX | Accounts self-registered with identity providers: five Okta accounts created through self-service registration (Expel); a public Cognito user pool, "registering an account, collecting tokens, trading them for AWS credentials" (Datadog) | Okta Threat Intelligence 2026-11-06; Expel 2026-10-21; Datadog Security Labs 2026-11-09 |
 | T1505.003 | Web Shell | Persistence | ARTEX, CAIRN, CyberStrikeAI, HexStrike-AI, unattributed | Operator transcripts directing agents to write web shells, JSP and PHP (CrowdStrike); uploader shell saved by move_uploaded_file as the Cairn task ... | Check Point Research 2025-09-02; CrowdStrike; NorForge 2026-10-19; GTIG 2026-10-30; S-RM Cyber Incident Response 2026-11-04; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
-| T1546.004 | Unix Shell Configuration Modification | Persistence | CyberStrikeAI | Linux persistence via a nohup beacon launch appended to ~/.bashrc | Kaspersky Securelist 2026-11-02 |
+| T1546.004 | Unix Shell Configuration Modification | Persistence | CyberStrikeAI | Linux persistence via a nohup beacon launch appended to ~/.bashrc, the line ending in # cs (Elastic, from the source) | Kaspersky Securelist 2026-11-02; Elastic Security Labs 2026-11-13 |
 | T1547.001 | Registry Run Keys / Startup Folder | Persistence | CyberStrikeAI | Persistence via the SystemUpdate value under the HKCU Run key | Kaspersky Securelist 2026-11-02 |
 | T1136 | Create Account | Persistence | ARTEX, CAIRN | Self-registration of accounts in a production web application (HTTP 201) followed by reads of about 50 MB of API data and bulk approval / user record changes from those accounts; accounts with ArtexProbe in their names, and accounts created with is_admin=true through a writable admin flag (GTIG); unauthorized administrator accounts and a persistent API token created in a production system (Unit 42, Cairn) | Unit 42 timely threat intel 2026-10-30; Wiz 2026-11-23; Unit 42 2026-11-12 (CL-STA-1238); GTIG 2026-10-30 |
 | T1546.018 | Python Startup Hooks | Persistence | CAIRN | Python reverse shell written to sitecustomize.py through an upload path traversal, then a training API endpoint triggered to spawn a Python process that imported it as root | Amazon Threat Intelligence 2026-11-20 |
@@ -1135,6 +1284,7 @@ tactic is an intelligence gap, not an assurance.
 | T1074.001 | Local Data Staging | Collection | ARTEX | Collected data staged locally before exfiltration (the FBI's mapping of the collection phase) | FBI FLASH-20261113-001 (consolidating vendor reporting) |
 | T1074.002 | Remote Data Staging | Collection | ARTEX | New 100GB cloud volumes created to prepare exfiltration | FBI FLASH-20261113-001 (consolidating vendor reporting) |
 | T1071.001 | Web Protocols | Command and Control | CyberStrikeAI | Built-in HTTP beacon implant with check-in, task, result and upload paths and a 5-second default sleep | CyberStrikeAI source (internal/c2); Kaspersky Securelist 2026-11-02 |
+| T1571 | Non-Standard Port | Command and Control | PentAGI | Each flow publishes two TCP ports for out-of-band callbacks such as reverse shells, from a window at 28000 to 29999 by default; Elastic lists connections to it as a signal (H-AGT-069) | PentAGI source (README); Elastic Security Labs 2026-11-13 |
 | T1090 | Proxy | Command and Control | ARTEX, CAIRN, PentAGI, STRIX | ARTEX "can send target traffic through a configured outbound proxy", and operators "have rotated through virtual private network (VPN), proxy, and Tor infrastructure when blocked" (Microsoft) | GTIG 2026-10-30; Gambit Security 2026-09-22; Microsoft Threat Intelligence 2026-11-06; Amazon Threat Intelligence 2026-11-20; Amazon Threat Intelligence 2026-11 (MadPot); Wiz 2026-11-23; Microsoft Threat Intelligence 2026-11-25 |
 | T1090.001 | Internal Proxy | Command and Control | CyberStrikeAI | When two peers could not reach an external destination, the operation "configured another peer with working connectivity as an internal relay and redirected the affected hosts through it within minutes" | Microsoft Threat Intelligence 2026-12-01 |
 | T1090.003 | Multi-hop Proxy | Command and Control | ARTEX | Routed traffic through Tor, SOCKS proxies and a compromised relay (CrowdStrike); proxy pool API and upstream SOCKS proxy on the actor's infrastruct... | CrowdStrike; Zscaler; CERT-In; S-RM Cyber Incident Response 2026-11-04; F5 Labs 2026-11-23 |

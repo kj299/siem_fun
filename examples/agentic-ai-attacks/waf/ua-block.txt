@@ -10,3 +10,5 @@ hexstrike-
 cyberstrikeai
 pentagi/
 tcp_beacon
+antifox-enrich/
+compatible exploit
