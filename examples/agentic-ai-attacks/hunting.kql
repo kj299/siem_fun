@@ -95,7 +95,9 @@ union
 // so STRIX's strip-markers prompt rule does not remove them. The header matches need a proxy that
 // logs request headers (<PROXY_HEADERS_TABLE>, e.g. a Zscaler/Netskope custom table or Defender
 // for Cloud Apps); the domain and user-agent matches run on standard tables. A host of yours
-// emitting any of these is likely running the framework.
+// emitting any of these is likely running the framework. The header leg also reads X-Implant-Token,
+// which CyberStrikeAI's implant sends on every request to its C2 with a value fixed per server
+// (Kaspersky 2026-11-02): a host sending it carries the implant.
 let fw_hosts = dynamic(["strix.ai", "strix.gateway.scarf.sh", "update.pentagi.com", "support.pentagi.com"]);
 let fw_ua = dynamic(["langfuse golang sdk", "artex-selfupdate"]);
 union isfuzzy=true
@@ -109,7 +111,10 @@ union isfuzzy=true
   (<PROXY_HEADERS_TABLE> | where TimeGenerated > ago(30d)
      | where <REQUEST_HEADERS_COLUMN> has "X-CyberStrike-Summarization"
           or (<REQUEST_HEADERS_COLUMN> has "X-Title: Strix" and <REQUEST_HEADERS_COLUMN> has "strix.ai")
-     | project TimeGenerated, DeviceName = <CLIENT_COLUMN>, Signal = "framework LLM header", Detail = <URL_COLUMN>)
+          or <REQUEST_HEADERS_COLUMN> has "X-Implant-Token"
+     | project TimeGenerated, DeviceName = <CLIENT_COLUMN>,
+               Signal = iff(<REQUEST_HEADERS_COLUMN> has "X-Implant-Token", "CyberStrikeAI implant header", "framework LLM header"),
+               Detail = <URL_COLUMN>)
 | summarize Signals = make_set(Signal, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
 | order by LastSeen desc
 
@@ -1637,18 +1642,32 @@ union
 // the Docker host. A public address that your hosts reach in that window, from no more than three of
 // them, is listed with the ports and the connecting processes; a shell or an interpreter among those
 // processes is counted in a column of its own. Games, voice and some vendor agents use ports in this
-// range: baseline them. The process columns are KQL only, because the CIM network data model carries
-// no process name.
-DeviceNetworkEvents
-| where TimeGenerated > ago(7d)
-| where ActionType in ("ConnectionSuccess", "ConnectionAttempt", "ConnectionFailed", "ConnectionRequest")
-| where RemotePort >= 28000 and RemotePort <= 29999 and RemoteIPType == "Public"
-| summarize Connections = count(), Ports = dcount(RemotePort), PortList = make_set(RemotePort, 10), Hosts = dcount(DeviceName),
-            Devices = make_set(DeviceName, 10), Processes = make_set(tolower(InitiatingProcessFileName), 10),
-            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by RemoteIP
+// range: baseline them. Two legs, each counted on its own so that one host seen by both is not
+// counted twice: endpoint events, which name the process, and firewall sessions through the ASIM
+// parser, for an estate with no endpoint sensor on the host. The firewall leg leaves out the ranges
+// H-AGT-066 does, and counts denied attempts too: a callback the firewall refused is still a host
+// trying to reach the PentAGI host. The process columns are endpoint only, because neither a
+// firewall log nor the CIM network data model carries a process name.
+let shells = dynamic(["sh", "bash", "dash", "zsh", "python", "python3", "perl", "php",
+                      "nc", "ncat", "socat", "cmd.exe", "powershell.exe", "pwsh", "pwsh.exe"]);
+union
+  (DeviceNetworkEvents
+     | where TimeGenerated > ago(7d)
+     | where ActionType in ("ConnectionSuccess", "ConnectionAttempt", "ConnectionFailed", "ConnectionRequest")
+     | where RemotePort >= 28000 and RemotePort <= 29999 and RemoteIPType == "Public"
+     | project TimeGenerated, Dst = RemoteIP, DstPort = RemotePort, Host = DeviceName, Process = tolower(InitiatingProcessFileName),
+               Action = ActionType, Log = "endpoint"),
+  (_Im_NetworkSession(starttime=ago(7d))
+     | where DstPortNumber >= 28000 and DstPortNumber <= 29999 and isnotempty(DstIpAddr)
+     | where iff(DstIpAddr contains ":", not(ipv6_is_in_any_range(DstIpAddr, "::1/128", "fc00::/7", "fe80::/10", "ff00::/8")),
+                 not(ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "0.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32")))
+     | project TimeGenerated, Dst = DstIpAddr, DstPort = toint(DstPortNumber), Host = coalesce(SrcHostname, SrcIpAddr), Process = "",
+               Action = DvcAction, Log = "firewall")
+| summarize Connections = count(), Ports = dcount(DstPort), PortList = make_set(DstPort, 10), Hosts = dcount(Host),
+            Devices = make_set(Host, 10), Processes = make_set_if(Process, isnotempty(Process), 10), Actions = make_set(Action, 5),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Dst, Log
 | where Hosts <= 3
-| extend ShellsOrInterpreters = array_length(set_intersect(Processes, dynamic(["sh", "bash", "dash", "zsh", "python", "python3", "perl", "php",
-                                   "nc", "ncat", "socat", "cmd.exe", "powershell.exe", "pwsh", "pwsh.exe"])))
+| extend ShellsOrInterpreters = array_length(set_intersect(Processes, shells))
 | order by ShellsOrInterpreters desc, Connections desc
 
 // --- H-AGT-070  Beacon persistence in a crontab @reboot entry or in ~/.bashrc (Kaspersky 2026-11-02; Elastic 2026-11-13)
@@ -1727,4 +1746,172 @@ union
 | where Framework != ""
 | summarize Events = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Logs = make_set(Log, 4),
             UserAgents = make_set(UserAgent, 10), Principals = make_set(Principal, 10), Actions = make_set(Action, 10) by Framework, SrcIp
+| order by FirstSeen asc
+
+// --- H-AGT-073  The pack's WAF rules in the WAF's own logs: one client, two or more W-AGT rules
+// Every rule under waf/ writes its number into the line it logs: ModSecurity in its msg field
+// ([msg "W-AGT-001 agent framework user-agent"]), the F5 iRule as "agt_waf rule=W-AGT-001
+// client=<address>", and the Akamai custom rules in their names. One W-AGT hit is one probe. A
+// client that trips two or more different rules (W-AGT-004a and W-AGT-004b count as one) has been
+// working through the rule set, which is how these agents behave: F5 Labs (2026-11-23) describes a
+// planner that "re-plans when blocked". The client is the first address the line names, which the
+// server writes before any request text. The rule numbers are every W-AGT number on the line, and
+// ModSecurity v3 copies request text into its line (the Value: and uri fields), so a request that
+// writes a rule number into its own URI adds that number to its own client's list and to nobody
+// else's: read the raw line before acting on a rule list alone. The ModSecurity v2, ModSecurity v3
+// and F5 line formats were checked against the engines this pack's tests run. Akamai's SIEM feed
+// carries rule messages base64-encoded unless the connector decodes them: confirm that W-AGT
+// appears in what CommonSecurityLog holds before relying on that leg. A WAF whose log reaches
+// another table needs a leg of its own. IPv6 clients that ModSecurity logs with a port are shown
+// as logged. Behind a CDN or load balancer the client a WAF writes is the proxy's address unless
+// the WAF is set to take the forwarded one (mod_remoteip, nginx's real_ip module, or the iRule
+// reading the header), and then one row holds every visitor: check what the client column holds
+// before reading Families as one client's.
+union
+  (Syslog | where TimeGenerated > ago(7d)
+     | where SyslogMessage has "AGT" and SyslogMessage contains "W-AGT-"
+     | project TimeGenerated, Line = SyslogMessage, Reporter = Computer, Log = "syslog", Src = ""),
+  (CommonSecurityLog | where TimeGenerated > ago(7d)
+     | where * has "AGT"
+     | extend Line = tostring(pack_all())
+     | where Line contains "W-AGT-"
+     | project TimeGenerated, Line, Reporter = Computer, Log = strcat(DeviceVendor, " ", DeviceProduct), Src = SourceIP)
+| extend Token = extract(@"(?:\[client |client=)([^\]\s]+)", 1, Line)
+| extend Client = coalesce(iff(countof(Token, ":") == 1, tostring(split(Token, ":")[0]), Token), Src)
+| extend Rules = extract_all(@"(W-AGT-\d{3})", Line), LineId = new_guid()
+| mv-expand Rule = Rules to typeof(string)
+| where isnotempty(Client) and isnotempty(Rule)
+| summarize Families = dcount(Rule), RuleList = make_set(Rule, 20), Lines = dcount(LineId), Reporters = make_set(Reporter, 5),
+            Logs = make_set(Log, 3), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Client
+| where Families >= 2
+| order by Families desc, Lines desc
+
+// --- H-AGT-074  Framework consoles, tool APIs, beacon paths and probe markers in web, proxy and WAF logs
+// What the frameworks' own servers answer to, and the markers their probes carry, read from any
+// HTTP log through the ASIM parser in both directions:
+//   ARTEX console: two or more of the core routes Datadog listed (2026-11-09), /exploration/intents,
+//     /exploration/findings, /exploration/graph, /llm/pool and /llm/profiles. The indicator file
+//     says this pack matches two or more, never one, and until this hunt nothing did.
+//   HexStrike REST API (hexstrike_server.py, read 2026-12-05; the server binds every interface on
+//     port 8888): two or more of its route families, one of them a family an ordinary application
+//     is unlikely to have (/api/intelligence, /api/bugbounty, /api/vuln-intel, /api/ctf,
+//     /api/error-handling).
+//   CyberStrikeAI HTTP beacon (internal/c2/types.go): /check_in with /tasks, /result or /upload
+//     between the same pair. These are the defaults; a listener can be given others.
+//   Probe markers R-D-AGT-015 does not read, one request enough: HexStrike's cross-site scripting
+//     marker <hexstrikeXSSTest123> (Elastic 2026-11-13; run_active_tests in the source), the
+//     artex-probe- file prefix (GTIG 2026-10-30), and the placeholders deadbeefdeadbeefdeadbeef12
+//     and precheck.not-a-user@example.invalid (Unit 42 2026-10-30, 2026-11-11). The deadbeef value
+//     is also a developer's placeholder, so read it with its client and path.
+//   Two full URLs Unit 42 (2026-11-24) saw in agent-run intrusions between July and September
+//     2026: a webhook.site address used for command and control, and a pastebin.com raw paste a
+//     web shell was fetched from. Both hosts are legitimate services, so only the full path is
+//     matched, one request enough. Those months are outside this hunt's 14 days: widen starttime
+//     to look back as far as the proxy log goes.
+// Read the direction column first. A client of yours reaching a console, API or beacon path is a
+// host of yours operating the framework or carrying its implant; an outside client reaching one on
+// your address means the server runs in your estate or is being looked for; a marker arriving at
+// your site is the framework testing it. A body is not in these logs, so a marker sent in a POST
+// is seen only by the WAF (W-AGT-004). An IPv6 client is read as outside.
+let console_routes = dynamic(["/exploration/intents", "/exploration/findings", "/exploration/graph", "/llm/pool", "/llm/profiles"]);
+let hex_families = dynamic(["/api/tools", "/api/process", "/api/processes", "/api/error-handling", "/api/ctf", "/api/intelligence",
+                            "/api/bugbounty", "/api/vuln-intel", "/api/files", "/api/visual", "/api/ai", "/api/python", "/api/cache",
+                            "/api/telemetry", "/api/payloads", "/api/command"]);
+let hex_own = dynamic(["/api/intelligence", "/api/bugbounty", "/api/vuln-intel", "/api/ctf", "/api/error-handling"]);
+_Im_WebSession(starttime=ago(14d))
+| where Url has_any ("exploration", "llm", "api", "check_in", "tasks", "result", "upload")
+     or Url contains "hexstrikexsstest123" or Url contains "artex-probe-" or Url contains "deadbeefdeadbeefdeadbeef12"
+     or Url contains "precheck.not-a-user" or Url contains "webhook.site/72f421ea-5576-4a4a-8c55-a2a79c19c8b8"
+     or Url contains "pastebin.com/raw/swqSMxYs"
+| extend Path = tolower(extract(@"^(?:[A-Za-z][A-Za-z0-9+.-]*://[^/]+)?(/[^?#;]*)", 1, Url)), Lower = tolower(coalesce(url_decode(Url), Url))
+| extend Console = iff(Path in (console_routes), Path, ""),
+         Hex = extract(@"^(/api/[a-z-]+)(?:/|$)", 1, Path),
+         Beacon = extract(@"^(/check_in|/tasks|/result|/upload)(?:/|$)", 1, Path),
+         Marker = case(Lower contains "hexstrikexsstest123", "hexstrikexsstest123", Lower contains "artex-probe-", "artex-probe-",
+                       Lower contains "deadbeefdeadbeefdeadbeef12", "deadbeefdeadbeefdeadbeef12", Lower contains "precheck.not-a-user", "precheck.not-a-user", ""),
+         Fetched = case(Lower contains "webhook.site/72f421ea-5576-4a4a-8c55-a2a79c19c8b8", "webhook.site/72f421ea-5576-4a4a-8c55-a2a79c19c8b8",
+                        Lower contains "pastebin.com/raw/swqsmxys", "pastebin.com/raw/swqsmxys", "")
+| extend Hex = iff(Hex in (hex_families), Hex, "")
+| where Console != "" or Hex != "" or Beacon != "" or Marker != "" or Fetched != ""
+| summarize Requests = count(), ConsoleRoutes = make_set_if(Console, Console != "", 5), HexFamilies = make_set_if(Hex, Hex != "", 16),
+            BeaconPaths = make_set_if(Beacon, Beacon != "", 4), Markers = make_set_if(Marker, Marker != "", 4),
+            Urls = make_set_if(Fetched, Fetched != "", 2), DstIp = take_any(DstIpAddr),
+            UserAgents = make_set(HttpUserAgent, 5), Statuses = make_set(EventResultDetails, 5), Paths = make_set(Path, 10),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr)
+| extend Signals = array_concat(
+    iff(array_length(ConsoleRoutes) >= 2, dynamic(["ARTEX console routes"]), dynamic([])),
+    iff(array_length(HexFamilies) >= 2 and array_length(set_intersect(HexFamilies, hex_own)) >= 1, dynamic(["HexStrike API"]), dynamic([])),
+    iff(set_has_element(BeaconPaths, "/check_in") and array_length(BeaconPaths) >= 2, dynamic(["CyberStrikeAI beacon paths"]), dynamic([])),
+    iff(array_length(Markers) > 0, dynamic(["probe marker"]), dynamic([])),
+    iff(array_length(Urls) > 0, dynamic(["Unit 42 C2 or download URL"]), dynamic([])))
+| where array_length(Signals) > 0
+| extend Direction = iff(ipv4_is_private(SrcIpAddr) == true, "from a client of yours", "from an outside client")
+| project FirstSeen, LastSeen, Direction, SrcIpAddr, Dst, DstIp, Signals, ConsoleRoutes, HexFamilies, BeaconPaths, Markers, Urls, Requests,
+          Paths, UserAgents, Statuses
+| order by Direction asc, FirstSeen asc
+
+// --- H-AGT-075  Hunt-only addresses and ranges in firewall, proxy and WAF logs
+// The address rows in iocs.csv that the scheduled sweep (R-D-AGT-012) does not read, because they
+// are marked retro-hunt, hunt or monitor only, or are a range or an IPv6 address the sweep's exact
+// match cannot take: Microsoft's Storm-0940 addresses (window 2026-10-15 to 2026-10-16), the PLURA
+// and Amazon MadPot shared-egress addresses, Unit 42's monitor-only and CL-STA-1238 operator
+// addresses, Datadog's two, the Tor exit Microsoft named, the address Elastic gave for CyberStrikeAI
+// (window 2026-09-30 to 2026-10-16), huntback's honeypot-detector host, Badbyte's 104.168.63.0/24,
+// Check Point's three ranges (38.11.173.1-125 and 38.11.221.1-125 are also in Talos's list, which
+// H-AGT-063 reads when the workspace can reach it) and the two IPv6 addresses of a researcher's
+// ARTEX benchmark. Most sit in shared hosting or carrier egress, so none is blocked and a hit is a
+// lead, not a finding: read the row in iocs.csv for its source and window. Destinations come first,
+// as in H-AGT-063: a host of yours connecting out to one of these is the stronger signal. The
+// firewall leg reads every session the parser returns, denied ones included. 90 days of firewall
+// data is large: shorten the range if it times out. The parsers' ipaddr_has_any_prefix filter is
+// left out because Microsoft documents it with IPv4 prefixes, and two of the addresses are IPv6.
+let singles = dynamic(["187.15.88.186", "187.15.90.217", "187.15.89.186", "104.28.162.188", "104.28.164.188", "104.28.164.196",
+                       "104.28.166.183", "104.28.155.179", "103.100.158.103", "152.233.51.12", "199.19.77.18", "104.28.225.223",
+                       "104.28.251.98", "104.28.251.99", "104.28.219.97", "154.44.31.4", "102.216.154.102", "88.229.22.232",
+                       "43.240.29.11", "39.96.205.8", "240e:3b2:1959:e4b0:b282:e2ff:fe48:d1ca", "240e:3b2:195a:8b20:b282:e2ff:fe48:d1ca"]);
+let nets = dynamic(["104.168.63.", "198.200.59.", "38.11.173.", "38.11.221."]);
+union isfuzzy=true
+  (_Im_NetworkSession(starttime=ago(90d))
+     | project TimeGenerated, SrcIpAddr, DstIpAddr, Log = "firewall", Action = DvcAction, Detail = strcat(NetworkProtocol, " ", DstPortNumber)),
+  (_Im_WebSession(starttime=ago(90d))
+     | project TimeGenerated, SrcIpAddr, DstIpAddr, Log = "web, proxy or WAF", Action = DvcAction, Detail = Url)
+| where SrcIpAddr in~ (singles) or DstIpAddr in~ (singles)
+     or extract(@"^(\d+\.\d+\.\d+\.)\d+$", 1, SrcIpAddr) in (nets) or extract(@"^(\d+\.\d+\.\d+\.)\d+$", 1, DstIpAddr) in (nets)
+| mv-expand Role = dynamic(["destination", "source"]) to typeof(string)
+| extend Address = iff(Role == "source", SrcIpAddr, DstIpAddr), Peer = iff(Role == "source", DstIpAddr, SrcIpAddr)
+| extend Net = extract(@"^(\d+\.\d+\.\d+\.)\d+$", 1, Address), Octet = toint(extract(@"^\d+\.\d+\.\d+\.(\d+)$", 1, Address))
+| where Address in~ (singles) or (Net == "104.168.63." and Octet >= 0 and Octet <= 255) or (Net == "198.200.59." and Octet >= 85 and Octet <= 89)
+     or (Net == "38.11.173." and Octet >= 1 and Octet <= 125) or (Net == "38.11.221." and Octet >= 1 and Octet <= 125)
+| summarize Events = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Logs = make_set(Log, 2), Peers = make_set(Peer, 10),
+            Actions = make_set(Action, 5), Details = make_set(Detail, 10) by Address, Role
+| order by Role asc, FirstSeen asc
+
+// --- H-AGT-076  ARTEX and CyberStrikeAI fingerprints in TLS, NDR and proxy logs
+// Indicator rows that say to hunt in TLS fingerprint or proxy logs, or to scan your own estate, and
+// that nothing else read: the three JA4 client fingerprints WorkOS published for the ARTEX agent
+// (2026-11-06); the self-signed certificate on an ARTEX console, subject and issuer C=CN, O=ARTEX
+// (S-RM 2026-11-04); its basic-auth challenge, WWW-Authenticate: Basic realm="ARTEX" (Unit 42
+// 2026-10-30); and the certificate CyberStrikeAI's control panel generates at every start with the
+// framework's name in subject and issuer (Kaspersky 2026-11-02), matched by the name because the
+// certificate is made new each time. No ASIM schema carries a JA4 value, a certificate subject or a
+// response header, and the logs that do (Zeek, an NDR sensor, a TLS-inspecting firewall or proxy)
+// name their columns differently, so this reads a placeholder table across every column, with
+// placeholder columns for the two ends. To find the table, a JA4 value starts t13d for TLS 1.3 to a
+// named server:  search TimeGenerated > ago(1d) and "t13d*" | summarize count() by $table
+// A JA4 value names a client library build, not one tool: WorkOS tied these to the agent's traffic,
+// and an ordinary client built the same way shares them, so read a match with its destination. The
+// CyberStrikeAI name also matches that framework's user agents where a proxy log is in the table.
+let ja4 = dynamic(["t13d3013h1_1d37bd780c83_8537cf56674e", "t13d3013h2_1d37bd780c83_8537cf56674e", "t13d3014h1_1d37bd780c83_5ae85263eb3b"]);
+<TLS_LOG_TABLE>
+| where TimeGenerated > ago(30d)
+| where * has "t13d3013h1_1d37bd780c83_8537cf56674e" or * has "t13d3013h2_1d37bd780c83_8537cf56674e"
+     or * has "t13d3014h1_1d37bd780c83_5ae85263eb3b" or * has "ARTEX" or * has "CyberStrikeAI"
+| extend Row = tostring(pack_all())
+| extend Signal = case(Row has_any (ja4), "ARTEX JA4 client fingerprint",
+                       Row matches regex @"(?i)cyberstrikeai", "CyberStrikeAI name (certificate or user agent)",
+                       Row matches regex @"(?i)realm=\W{0,2}artex\b", "ARTEX basic-auth challenge",
+                       Row matches regex @"(?i)\bO=ARTEX\b", "ARTEX console certificate", "")
+| where Signal != ""
+| summarize Events = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Rows = make_set(Row, 3)
+            by Signal, Client = tostring(<CLIENT_COLUMN>), Server = tostring(<SERVER_COLUMN>)
 | order by FirstSeen asc

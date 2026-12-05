@@ -148,6 +148,54 @@ def kql_units():
             yield n.group(1), "\n".join(l for l in q.group(1).splitlines() if not l.lstrip().startswith("//"))
 
 
+# ----------------------------------------------------------------------------- WAF log lines
+WAF_LOG_LINES = ROOT / "scripts" / "tests" / "waf" / "waf-hunt-log-lines.txt"
+
+
+def waf_hunt_readers():
+    """H-AGT-073's two readings of a WAF log line, taken from the hunt files themselves:
+    (platform, client pattern, rule pattern), in Python's syntax."""
+    kql = read_asset("hunting.kql")
+    unit = kql[kql.index("// --- H-AGT-073"):kql.index("// --- H-AGT-074")]
+    spl = read_asset("splunk-hunting.conf")
+    stanza = spl[spl.index("[H-AGT-073 "):spl.index("[H-AGT-074 ")]
+
+    def py(rx):
+        return rx.replace("(?<", "(?P<")
+    return [
+        ("sentinel", re.search(r'Token = extract\(@"([^"]*)", 1, Line\)', unit).group(1),
+         re.search(r'Rules = extract_all\(@"([^"]*)", Line\)', unit).group(1)),
+        ("splunk", py(re.search(r'\| rex "([^"]*\(\?<client_token>[^"]*)"', stanza).group(1)),
+         py(re.search(r'\| rex max_match=0 "([^"]*)"', stanza).group(1))),
+    ]
+
+
+def waf_hunt_clients(lines, client_rx, rule_rx):
+    """client -> rule numbers, read as H-AGT-073 reads them: the first client token on the line, its
+    port dropped when the token holds exactly one colon, and every rule number on the line. The
+    port rule is pinned in both hunt files by TwinHuntTests."""
+    out = {}
+    for line in lines:
+        m = re.search(client_rx, line)
+        if m:
+            token = m.group(1)
+            client = token.split(":")[0] if token.count(":") == 1 else token
+            out.setdefault(client, set()).update(re.findall(rule_rx, line))
+    return out
+
+
+def waf_hunt_log_sections():
+    """(engine, prober, writer, lines) for each section of waf-hunt-log-lines.txt."""
+    sections = []
+    for line in WAF_LOG_LINES.read_text().splitlines():
+        m = re.fullmatch(r"## (\S+) prober=(\S+) writer=(\S+)", line)
+        if m:
+            sections.append((m.group(1), m.group(2), m.group(3), []))
+        elif sections and line.strip() and not line.startswith("#"):
+            sections[-1][3].append(line)
+    return sections
+
+
 def doc_technique_ids():
     """Every technique ID in the reference doc's technique table (the table whose header starts with Technique)."""
     ids = set()
@@ -656,7 +704,7 @@ class DetectionAssetTests(unittest.TestCase):
         # A misspelt parser is an unknown function, and the table test cannot see it.
         for text in (self.sentinel, self.hunts):
             for name in re.findall(r"\b_Im_\w+", text):
-                self.assertIn(name, ("_Im_WebSession", "_Im_Authentication"))
+                self.assertIn(name, ("_Im_WebSession", "_Im_Authentication", "_Im_NetworkSession"))
 
 
 def _sweep_held_back(action):
@@ -1068,6 +1116,8 @@ class TwinHuntTests(unittest.TestCase):
         ranges = set(re.findall(r'cidrmatch\("([^"]+)", src\)', self.spl["H-AGT-066"]))
         self.assertEqual(len(ranges), 13)
         self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", dest\)', s)), ranges)
+        # The firewall leg (perimeter logs, no endpoint sensor) excludes the same ranges.
+        self.assertEqual(set(re.findall(r'"([0-9a-f:.]+/\d+)"', k)), ranges)
         # The tstats prefilter must admit the whole window before the numeric test narrows it.
         self.assertIn("(All_Traffic.dest_port=28* OR All_Traffic.dest_port=29*)", s)
 
@@ -1105,6 +1155,204 @@ class TwinHuntTests(unittest.TestCase):
         for _, v in kql:
             self.assertTrue(any(t in v for t in terms), v)
 
+    # Added 2026-12-05 (perimeter logs): H-AGT-073 to H-AGT-076, and the indicator rows behind them.
+
+    def _let(self, text, name):
+        m = re.search(r"let " + re.escape(name) + r" = dynamic\(\[(.*?)\]\);", text, re.S)
+        self.assertIsNotNone(m, name)
+        return {v.lower() for v in re.findall(r'"([^"]+)"', m.group(1))}
+
+    @staticmethod
+    def _quoted(text, pattern):
+        """Lower-cased quoted values inside the first match of `pattern`'s group 1."""
+        return {v.lower() for v in re.findall(r'"([^"]+)"', re.search(pattern, text).group(1))}
+
+    def test_the_waf_hunt_drops_a_port_the_same_way_on_both_platforms(self):
+        # ModSecurity v2 writes [client address:port] first; v3 and the iRule write no port. An
+        # IPv6 client has many colons and is kept as written, on both platforms.
+        k, s = self.kql["H-AGT-073"], self.spl["H-AGT-073"]
+        self.assertIn('Client = coalesce(iff(countof(Token, ":") == 1, tostring(split(Token, ":")[0]), Token), Src)', k)
+        self.assertIn('client = coalesce(if(mvcount(split(client_token, ":")) = 2, mvindex(split(client_token, ":"), 0), client_token), src)', s)
+        self.assertIn("| where Families >= 2", k)
+
+    def test_the_routes_and_markers_of_h_agt_074_are_the_same_and_are_the_indicator_rows(self):
+        k, s = self.kql["H-AGT-074"], self.spl["H-AGT-074"]
+        console, hexf, own = self._let(k, "console_routes"), self._let(k, "hex_families"), self._let(k, "hex_own")
+        self.assertEqual((len(console), len(hexf), len(own)), (5, 16, 5))
+        self.assertLessEqual(own, hexf)
+        self.assertEqual(self._in_list(s, "Web.uri_path"), console)
+        self.assertEqual(self._quoted(s, r"in\(path, ([^)]*)\)"), console)
+        self.assertEqual({v.lower() for v in re.findall(r'Web\.uri_path="(/api/[^"*]+)\*"', s)}, hexf)
+        self.assertEqual(self._quoted(s, r"in\(family, ([^)]*)\)"), hexf)
+        self.assertEqual({"/api/" + v for v in re.search(r'"\^/api/\(([^)]*)\)\$"', s).group(1).split("|")}, own)
+        beacons = set(re.search(r'@"\^\((/check_in[^)]*)\)\(\?:/\|\$\)"', k).group(1).split("|"))
+        self.assertEqual(beacons, {"/check_in", "/tasks", "/result", "/upload"})
+        self.assertEqual(self._quoted(s, r"in\(beacon, ([^)]*)\)"), beacons)
+        self.assertEqual(set(re.findall(r'Web\.uri_path="(/[a-z_]+)\*"', s)), beacons)
+        # Markers and URLs: the case() each platform names them in, and what its prefilter admits.
+        marks = dict(re.findall(r'Lower contains "([^"]+)", "([^"]+)"', k))
+        self.assertEqual({a for a, b in marks.items() if a != b}, set())
+        self.assertEqual(len(marks), 6)
+        self.assertEqual({v for v in re.findall(r'like\(lower_url, "%([^"%]+)%"\)', s)}, set(marks))
+        self.assertEqual({v.lower() for v in re.findall(r'Web\.url="\*([^"*]+)\*"', s)}, set(marks))
+        self.assertEqual({v.lower() for v in re.findall(r'Url contains "([^"]+)"', k)}, set(marks))
+        terms = self._quoted(k, r"Url has_any \(([^)]*)\)")
+        for route in console | hexf | beacons:
+            self.assertIn(route.split("/")[1], terms, f"{route}: the prefilter does not admit it")
+        # Each list is the indicator file's: the ARTEX routes are row /exploration/intents's
+        # context, the beacon paths row /check_in's, and every marker or URL is in a row's value.
+        with open(IOCS, newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        intents = next(r for r in rows if r["value"] == "/exploration/intents")
+        self.assertEqual({p for p in console if p in intents["value"] + " " + intents["context"]}, console)
+        check_in = next(r for r in rows if r["value"] == "/check_in")
+        self.assertEqual({p for p in beacons if p in check_in["value"] + " " + check_in["context"]}, beacons)
+        values = [r["value"].lower() for r in rows if r["type"] in ("canary_string", "url")]
+        for m in marks:
+            self.assertTrue(any(m in v for v in values), f"{m}: no canary_string or url row")
+        self.assertLessEqual({r["value"].lower() for r in rows if r["type"] == "url"}, set(marks))
+
+    def test_the_family_and_beacon_patterns_of_h_agt_074_agree_on_every_path(self):
+        # KQL takes the group with extract(); Splunk needs a full-string replace(), which returns
+        # the path unchanged when it does not match. Both then keep only a listed value.
+        k, s = self.kql["H-AGT-074"], self.spl["H-AGT-074"]
+        hexf = self._let(k, "hex_families")
+        beacons = {"/check_in", "/tasks", "/result", "/upload"}
+        for kql_name, spl_name, keep in (("Hex", "family", hexf), ("Beacon", "beacon", beacons)):
+            kx = re.search(kql_name + r' = extract\(@"([^"]+)", 1, Path\)', k).group(1)
+            sx = re.search(r"eval " + spl_name + r' = replace\(path, "([^"]+)", "\\1"\)', s).group(1)
+            for path in ("/api/tools", "/api/tools/nmap", "/api/toolsx", "/api/vuln-intel/cve", "/apix/tools",
+                         "/api/", "/check_in", "/check_in/7", "/check_inx", "/tasks/12", "/result", "/upload/a",
+                         "/uploads", "/", "/api/ctf/x/y", "/api/tools.php", "/check_in.php"):
+                m = re.search(kx, path)
+                kv = m.group(1) if m else ""
+                sv = re.sub(sx, r"\1", path) if re.search(sx, path) else path
+                self.assertEqual(kv if kv in keep else None, sv if sv in keep else None, f"{kql_name} {path}")
+
+    def test_h_agt_075_reads_every_address_row_the_sweep_leaves_out(self):
+        import fnmatch
+        k, s = self.kql["H-AGT-075"], self.spl["H-AGT-075"]
+        with open(IOCS, newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        with open(ASSETS / "lookups" / "agt_iocs.csv", newline="") as fh:
+            swept = {r["ioc"].lower() for r in csv.DictReader(fh)}
+        singles, ranges = set(), set()
+        for r in rows:
+            v = r["value"].lower()
+            if r["type"] in ("ipv4", "ipv6") and v not in swept:
+                singles.add(v)
+            elif r["type"] == "cidr":
+                m = re.fullmatch(r"(\d+\.\d+\.\d+\.)0/24", v)
+                self.assertIsNotNone(m, f"{v}: only a /24 is read as a range here")
+                ranges.add((m.group(1), 0, 255))
+            elif r["type"] == "ipv4_range":
+                m = re.fullmatch(r"(\d+\.\d+\.\d+\.)(\d+)-(\d+)", v)
+                ranges.add((m.group(1), int(m.group(2)), int(m.group(3))))
+        self.assertEqual((len(singles), len(ranges)), (22, 4))
+        self.assertEqual(self._let(k, "singles"), singles)
+        self.assertEqual(self._quoted(s, r"where in\(lower\(address\), (.*?)\) OR"), singles)
+        self.assertEqual({(n, int(a), int(b)) for n, a, b in
+                          re.findall(r'\(Net == "([^"]+)" and Octet >= (\d+) and Octet <= (\d+)\)', k)}, ranges)
+        self.assertEqual({(n, int(a), int(b)) for n, a, b in
+                          re.findall(r'\(net="([^"]+)" AND octet>=(\d+) AND octet<=(\d+)\)', s)}, ranges)
+        self.assertEqual(self._let(k, "nets"), {n for n, _a, _b in ranges})
+        # Each tstats prefilter must admit every address before the exact test narrows it.
+        for field in ("All_Traffic.src", "All_Traffic.dest", "Web.src", "Web.dest"):
+            self.assertEqual(self._in_list(s, field), singles, field)
+            wild = re.findall(re.escape(field) + r'="([^"]+)"', s)
+            for net, low, high in ranges:
+                for octet in range(low, high + 1):
+                    self.assertTrue(any(fnmatch.fnmatchcase(f"{net}{octet}", w) for w in wild), f"{field} {net}{octet}")
+
+    def test_h_agt_076_reads_every_fingerprint_row(self):
+        k, s = self.kql["H-AGT-076"], self.spl["H-AGT-076"]
+        with open(IOCS, newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        ja4 = {r["value"] for r in rows if r["type"] == "ja4"}
+        self.assertEqual(len(ja4), 3)
+        self.assertEqual(self._let(k, "ja4"), ja4)
+        self.assertLessEqual(ja4, set(re.findall(r'\* has "(t13d[^"]+)"', k)))
+        self.assertLessEqual(ja4, set(re.search(r"earliest=-30d@d \(([^)]*)\)", s).group(1).split(" OR ")))
+        self.assertEqual(set(re.search(r'match\(_raw, "(t13d[^"]+)"\)', s).group(1).split("|")), ja4)
+        # The other signals, read with the hunt's own patterns against the rows they stand for.
+        kql_rx = dict((b, a) for a, b in re.findall(r'Row matches regex @"([^"]+)", "([^"]+)"', k))
+        self.assertEqual(len(kql_rx), 3)
+        header = next(r["value"] for r in rows if r["type"] == "http_header" and "realm" in r["value"])
+        subject = next(r["value"] for r in rows if r["type"] == "tls_subject")
+        for name, hit, miss in (("ARTEX basic-auth challenge", header, 'WWW-Authenticate: Basic realm="ARTEXPO"'),
+                                ("ARTEX console certificate", subject, "C=US, O=ARTEXIA"),
+                                ("CyberStrikeAI name (certificate or user agent)", "CN=CyberStrikeAI", "CN=CyberStrike")):
+            self.assertRegex(hit, kql_rx[name], name)
+            self.assertNotRegex(miss, kql_rx[name], name)
+            self.assertIn('match(_raw, "%s"), "%s"' % (kql_rx[name], name), s)
+
+class PerimeterHuntTests(unittest.TestCase):
+    """A SIEM that holds only WAF, firewall, proxy and TLS logs has to find what the indicator file
+    tells it to look for there. Before 2026-12-05 no query read the ARTEX console routes, HexStrike's
+    marker, the three JA4 values, the ARTEX certificate or basic-auth header, Unit 42's two URLs or
+    X-Implant-Token, and no SIEM hunt read the W-AGT hits the pack's own WAF rules write. Each row
+    said where to hunt; nothing compared what the rows ask for with what the queries read."""
+
+    PERIMETER_TYPES = {"uri_path", "http_header", "canary_string", "sql_string", "tls_subject", "ja4", "url", "email_pattern"}
+    ALWAYS = {"uri_path", "ja4", "tls_subject"}
+    PERIMETER_WORDS = ("web", "waf", "proxy", "tls", "ndr", "own estate", "egress")
+    # value -> (the text a query writes for it, where that is not the value itself; why).
+    NEEDLE = {
+        'WWW-Authenticate: Basic realm="ARTEX"': ("realm=", "H-AGT-076 matches the realm by pattern, quoted or not"),
+        "C=CN, O=ARTEX": ("o=artex", "H-AGT-076 matches the organisation alone, in whatever order a log writes the subject"),
+        "ARTEX' UNION SELECT 1": ("artex'", "W-AGT-006 matches the tag and its quote before the SQL that follows"),
+        "ARTEX'/**/AND/**/2>1": ("artex'", "same"),
+        "<hexstrikeXSSTest123>": ("hexstrikexsstest123", "the brackets are encoded in a request line"),
+        "zzzrandom12345": ("zzzrandom", "W-AGT-004 matches the stem; the digits vary"),
+        "zz_no_such_user_9f3a": ("zz_no_such_user_", "same"),
+        "zzq.nonexistent9x7": ("zzq.nonexistent", "same"),
+        "precheck.not-a-user@example.invalid": ("precheck.not-a-user", "the at sign is encoded in a query string"),
+        "/_i6084_probe_missing": ("_probe_missing", "the intent counter changes per task"),
+    }
+    WAF_FILES = ("modsecurity-agentic.conf", "akamai-custom-rules.json", "f5-irule-agentic.tcl",
+                 "f5-data-groups.tmsh", "ua-block.txt", "ua-alert.txt")
+
+    @classmethod
+    def query_text(cls):
+        """Every query and rule body in the pack, lower-cased, backslashes dropped so an escaped dot
+        in a pattern reads as the dot it matches. Comments and descriptions are not queries."""
+        parts = [body for _uid, body in kql_units()]
+        parts += [keys["search"] for _f, _n, keys in splunk_searches()]
+        for name in cls.WAF_FILES:
+            parts += [l for l in (ASSETS / "waf" / name).read_text().splitlines() if not l.lstrip().startswith("#")]
+        return "\n".join(parts).lower().replace("\\", "")
+
+    def test_every_row_that_says_to_hunt_at_the_perimeter_is_read_by_a_query(self):
+        text = self.query_text()
+        with open(IOCS, newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        scoped = [r for r in rows if r["type"] in self.PERIMETER_TYPES
+                  and (r["type"] in self.ALWAYS or any(w in r["action"].lower() for w in self.PERIMETER_WORDS))]
+        self.assertGreater(len(scoped), 20)
+        unread = [r["value"] for r in scoped if self.NEEDLE.get(r["value"], (r["value"],))[0].lower() not in text]
+        self.assertEqual(unread, [], "indicator rows that send a reader to perimeter logs, read by no query")
+        values = {r["value"] for r in scoped}
+        for value in self.NEEDLE:
+            self.assertIn(value, values, f"{value}: no longer a perimeter row; take it off NEEDLE")
+
+    def test_the_waf_hunt_reads_each_client_and_its_rules_from_the_lines_the_wafs_write(self):
+        sections = waf_hunt_log_sections()
+        self.assertEqual([s[0] for s in sections], ["modsecurity-v2", "modsecurity-v3", "f5-irule"])
+        readers = waf_hunt_readers()
+        self.assertEqual([r[0] for r in readers], ["sentinel", "splunk"])
+        for platform, client_rx, rule_rx in readers:
+            for engine, prober, writer, lines in sections:
+                with self.subTest(platform=platform, engine=engine):
+                    self.assertEqual(len(lines), 4)
+                    clients = waf_hunt_clients(lines, client_rx, rule_rx)
+                    # 10.9.9.9 is text the writer sent, never an address a server wrote.
+                    self.assertEqual(set(clients), {prober, writer})
+                    self.assertEqual(clients[prober], {"W-AGT-001", "W-AGT-004", "W-AGT-006"})
+                    self.assertIn("W-AGT-006", clients[writer])
+                    self.assertLessEqual(clients[writer], {"W-AGT-006", "W-AGT-099"})
+        # The written text does reach a line, so the case above is a real one.
+        v3 = next(lines for engine, _p, _w, lines in sections if engine == "modsecurity-v3")
+        self.assertIn("[client 10.9.9.9] client=10.9.9.9 W-AGT-099", v3[-1])
 
 class UserAgentRuleTests(unittest.TestCase):
     """R-D-AGT-011 is the scheduled user-agent rule, written twice. A user agent added to iocs.csv
@@ -1233,9 +1481,10 @@ class StatsByNullTests(unittest.TestCase):
         m = re.fullmatch(r"(lower|upper|trim|tostring|round|tonumber|mvindex|substr)\((.*)\)", e, re.S)
         if m:
             return cls.never_null(split_top(m.group(2), ",")[0], safe)
-        m = re.fullmatch(r"coalesce\((.*)\)", e, re.S)
+        m = re.fullmatch(r"(coalesce|mvappend)\((.*)\)", e, re.S)
         if m:
-            return any(cls.never_null(a, safe) for a in split_top(m.group(1), ","))
+            # mvappend drops its null arguments, so one non-null argument is enough, as in coalesce.
+            return any(cls.never_null(a, safe) for a in split_top(m.group(2), ","))
         m = re.fullmatch(r"if\((.*)\)", e, re.S)
         if m:
             a = split_top(m.group(1), ",")
@@ -1440,6 +1689,7 @@ class SortAfterConvertTests(unittest.TestCase):
                     self.assertFalse(fields & converted,
                                      f"{fname} [{name[:40]}]: sorts on {sorted(fields & converted)} after convert ctime()")
         self.assertGreater(seen, 200)
+
 
 
 class KqlShapeTests(unittest.TestCase):

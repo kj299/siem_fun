@@ -934,6 +934,31 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, 'like(ua, "%antifox%"), "AntiFox", ', ''),
     ("rules: a user agent on the Splunk side of R-D-AGT-011 only",
      SENTINEL_RULES, ' or HttpUserAgent contains "(Compatible Exploit)"', ''),
+    # Added 2026-12-05 (perimeter logs): H-AGT-073 to H-AGT-076.
+    ("hunts: an ARTEX console route on the Sentinel side of H-AGT-074 only",
+     SPLUNK_HUNTS, 'Web.uri_path IN ("/exploration/intents", "/exploration/findings", "/exploration/graph", "/llm/pool", "/llm/profiles")',
+     'Web.uri_path IN ("/exploration/intents", "/exploration/findings", "/exploration/graph", "/llm/pool")'),
+    ("hunts: a HexStrike route family dropped from the Splunk base search of H-AGT-074",
+     SPLUNK_HUNTS, ' OR Web.uri_path="/api/ctf*"', ''),
+    ("hunts: a CyberStrikeAI beacon path dropped from the Splunk base search of H-AGT-074",
+     SPLUNK_HUNTS, ' OR Web.uri_path="/upload*"', ''),
+    ("hunts (KQL): a probe marker H-AGT-074 names and its prefilter no longer admits",
+     HUNTS, ' or Url contains "artex-probe-"', ''),
+    ("hunts (KQL): the H-AGT-074 family pattern loses its right boundary (/api/tools.php)",
+     HUNTS, 'Hex = extract(@"^(/api/[a-z-]+)(?:/|$)", 1, Path)', 'Hex = extract(@"^(/api/[a-z-]+)", 1, Path)'),
+    ("hunts (KQL): a hunt-only address dropped from H-AGT-075",
+     HUNTS, '"152.233.51.12", "199.19.77.18"', '"152.233.51.12"'),
+    ("hunts: a range bound of H-AGT-075 widened on Splunk",
+     SPLUNK_HUNTS, 'octet>=85 AND octet<=89', 'octet>=85 AND octet<=90'),
+    ("hunts: the Splunk prefilter of H-AGT-075 no longer admits a whole range",
+     SPLUNK_HUNTS, 'All_Traffic.src="198.200.59.8*"', 'All_Traffic.src="198.200.59.85"'),
+    ("hunts: a JA4 value dropped from the Splunk base search of H-AGT-076",
+     SPLUNK_HUNTS, 'OR t13d3014h1_1d37bd780c83_5ae85263eb3b OR ARTEX', 'OR ARTEX'),
+    ("hunts (KQL): the firewall leg of H-AGT-069 stops excluding carrier-grade NAT",
+     HUNTS, 'ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",',
+     'ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",'),
+    ("hunts (KQL): the WAF hunt H-AGT-073 keeps the port of a ModSecurity v2 client",
+     HUNTS, 'iff(countof(Token, ":") == 1,', 'iff(countof(Token, ":") == 2,'),
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)
@@ -1023,6 +1048,19 @@ FUNCTION_MUTS = [
     ("rules: an alert-on-inbound user agent dropped from R-D-AGT-011 on both platforms",
      lambda: edit(SAVED_SEARCHES, ' OR Web.http_user_agent="*antifox*"', '')
      and edit(SENTINEL_RULES, ' or HttpUserAgent contains "antifox"', '')),
+    # The two platforms still agree, so only the check against real WAF log lines sees it: the
+    # client becomes the last token on the line, which ModSecurity v3 copies from the request.
+    ("hunts: the WAF hunt H-AGT-073 reads the last client token on a line, on both platforms",
+     lambda: edit(HUNTS, 'extract(@"(?:\\[client |client=)', 'extract(@".*(?:\\[client |client=)')
+     and edit(SPLUNK_HUNTS, '| rex "(?:\\[client |client=)', '| rex ".*(?:\\[client |client=)')),
+    # Both platforms again: only the check against the indicator rows sees it.
+    ("hunts: the H-AGT-076 realm pattern no longer reads the quoted ARTEX challenge, on both platforms",
+     lambda: edit(HUNTS, 'realm=\\W{0,2}artex\\b', 'realm=artex\\b')
+     and edit(SPLUNK_HUNTS, 'realm=\\W{0,2}artex\\b', 'realm=artex\\b')),
+    ("hunts (KQL): X-Implant-Token, a row that says to hunt in proxy logs, read by no query",
+     lambda: edit(HUNTS, '"strix.ai")\n          or <REQUEST_HEADERS_COLUMN> has "X-Implant-Token"', '"strix.ai")')
+     and edit(HUNTS, 'Signal = iff(<REQUEST_HEADERS_COLUMN> has "X-Implant-Token", "CyberStrikeAI implant header", "framework LLM header")',
+              'Signal = "framework LLM header"')),
 ]
 for label, breaker in FUNCTION_MUTS:
     function_mutation(label, breaker, grader_suite)

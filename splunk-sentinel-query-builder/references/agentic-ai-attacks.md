@@ -113,7 +113,9 @@ read the frameworks' own source for each. It wrote hunts H-AGT-067 to
 H-AGT-072, added two user agents to R-D-AGT-011 and to the WAF deny list,
 and added one technique (T1571) to the ATT&CK table below. None of the
 sources reports a new intrusion; every hunt here looks for a default, so a
-clean result is not an assurance.
+clean result is not an assurance. A second pass the same day asked what a
+SIEM holding only WAF, firewall, proxy and TLS logs can find, and wrote
+H-AGT-073 to H-AGT-076 (the last part of this section).
 
 - **What Elastic says to watch for, framework by framework (Elastic
   Security Labs, 2026-11-13, the article cited in the 2026-12-04 section
@@ -202,6 +204,55 @@ request to elastic/detection-rules, unmerged when read; H-AGT-019 already
 matches intent-counter file names on a host and H-AGT-032 the agents'
 self-labels), and HexStrike's claims of support for specific CVEs, which
 were not checked against any exploitation report.
+
+**Hunting with perimeter logs only (second pass, 2026-12-05).** With no
+endpoint sensor, what is left is what the edge records. Read by log source:
+
+- **WAF logs.** Every rule in the WAF pack writes its number into the line
+  it logs, and H-AGT-073 reads those lines in the SIEM: one client that
+  trips two or more different W-AGT rules has been working through the rule
+  set, which is how F5 Labs (2026-11-23) describes a planner that "re-plans
+  when blocked". The client is the first address on the line, which the
+  server writes before any request text. ModSecurity v3 copies request text
+  into its line, so a request can add a rule number to its own client's
+  list and to no other. Behind a CDN or load balancer the client is the
+  proxy's address unless the WAF is set to take the forwarded one. The line
+  formats were checked against ModSecurity v2, ModSecurity v3 and the F5
+  iRule stand-in this pack's tests run. A request body is seen only here.
+- **Web server, proxy and WAF access logs.** H-AGT-074 reads paths and URLs
+  in both directions: two or more ARTEX console routes (Datadog
+  2026-11-09), two or more HexStrike API route families with one that
+  ordinary applications rarely have, CyberStrikeAI's default beacon paths
+  (`/check_in` with `/tasks`, `/result` or `/upload`), the probe markers
+  R-D-AGT-015 does not read, and the two full URLs Unit 42 (2026-11-24) saw
+  agents use for command and control and to fetch a web shell. A client of
+  yours on a console, API or beacon path is a host of yours running the
+  framework or its implant. R-D-AGT-011 is named inbound but reads the Web
+  data model in both directions, so on a proxy log a client of yours
+  sending a framework user agent is the same finding, with the outside
+  server as its target. H-AGT-015 now also reads `X-Implant-Token`, the
+  header CyberStrikeAI's implant sends on every request to its server
+  (Kaspersky 2026-11-02), where a proxy logs request headers.
+- **Firewall logs.** H-AGT-069 gains a leg read through the network session
+  parser, so PentAGI's callback window is hunted without endpoint data,
+  excluding the same ranges as the Splunk side. H-AGT-075 reads, over 90
+  days and as destination and as source, the address rows the scheduled
+  sweep R-D-AGT-012 leaves out: rows marked retro-hunt, hunt or monitor
+  only, Check Point's three ranges, Badbyte's /24 and the two IPv6
+  addresses. Most sit in shared hosting or carrier egress, so a hit is a
+  lead. H-AGT-063 and H-AGT-066 already read firewall and web logs.
+- **TLS, NDR and inspecting-proxy logs.** H-AGT-076 reads the three JA4
+  client fingerprints WorkOS (2026-11-06) published for the ARTEX agent,
+  the ARTEX console certificate (`O=ARTEX`, S-RM 2026-11-04), its
+  basic-auth realm (Unit 42 2026-10-30) and the name in the certificate
+  CyberStrikeAI's panel makes at each start (Kaspersky 2026-11-02). No CIM
+  data model or ASIM schema carries these fields, so both platforms read
+  raw events from a placeholder.
+
+What perimeter logs cannot see: process trees, files written on a host,
+credentials read, persistence, and anything inside TLS that is not
+inspected. An agent that rotates its user agent still trips the WAF's other
+rules from the same address, which is why H-AGT-073 groups by client.
 
 ## Developments since 2026-11-28 (as of 2026-12-04)
 

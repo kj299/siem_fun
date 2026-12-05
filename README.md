@@ -115,7 +115,8 @@ siem_fun/
 |   |   |-- waf/
 |   |   |   |-- f5labs-artex-user-agents.txt
 |   |   |   |-- irule_cases.tcl
-|   |   |   `-- irule_runtime.tcl
+|   |   |   |-- irule_runtime.tcl
+|   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
 |   |-- grade_golden_output.py
 |   |-- record_golden_run.py

@@ -208,7 +208,8 @@ siem_fun/
 |   |   |-- waf/
 |   |   |   |-- f5labs-artex-user-agents.txt
 |   |   |   |-- irule_cases.tcl
-|   |   |   `-- irule_runtime.tcl
+|   |   |   |-- irule_runtime.tcl
+|   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
 |   |-- grade_golden_output.py
 |   |-- record_golden_run.py
@@ -654,6 +655,23 @@ that same hour: the window check looked only at the end of its run, after a
 one-second penalty had already expired, and caught one counter of four.
 Eleven of the mutations are in the harness, against the static tests, since
 the harness runs where no engine is installed.
+
+On 2026-12-05 the same engines were given a second job: proving that the WAF
+hunt H-AGT-073 reads what they write. Each engine test sends three requests
+that trip three different rules from one address, and one from a second
+address whose URI imitates the fields the hunt reads (`[client `, `client=`
+and a rule number that does not exist), then reads the clients and their
+rule numbers back from the engine's own log lines with the hunt's own regular
+expressions, taken out of `hunting.kql` and `splunk-hunting.conf`: each address must
+get its own rules and no others, and the false address must never appear
+as a client. The lines are also kept, four per engine, in
+[scripts/tests/waf/waf-hunt-log-lines.txt](scripts/tests/waf/waf-hunt-log-lines.txt)
+so the static test runs them where no engine is installed. Mutation-checked by
+hand, the client pattern made greedy on both platforms: the ModSecurity v3 and
+iRule engine tests fail, because both copy the request into the line after the
+real client, and the v2 test passes, because v2 logs no request text; the
+static test fails on the same two sections, and its mutation is in the
+harness.
 
 The lesson is narrower than "run the code". The first pass ran the code and
 stopped at the rule file's own edge. A rule that is deployed beside other
@@ -1189,7 +1207,24 @@ section (it matched the AntiFox and ScopeWeaver user agents as R-D-AGT-011
 does), the first sign that a model uses an addition rather than only that
 it displaced nothing.
 
-Ten fixture defects and two skill-content gaps across twenty runs. Both gaps
+Twenty-first run, 2026-12-05, by subagents, because agentic-ai-attacks.md
+changed: a section on hunting with perimeter logs only (WAF, web and proxy,
+firewall, TLS), naming hunts H-AGT-073 to H-AGT-076, the firewall leg of
+H-AGT-069 and the implant header in H-AGT-015. Fixtures 1 to 7 and 11 to 21
+re-run from rebuilt inputs, one fresh subagent each: 16 of 18 on the first
+grading, and both failures were the spec. Fixture 13's answer matched the
+probe-account shape with digit classes, as asked, and quoted the reference's
+example address in a `//` comment documenting that shape; the spec forbade
+the number anywhere in the block, and now forbids it only before a comment
+marker on its line, which still fails every hard-coded filter tried. Fixture
+14's answer told the user to "ask again with the table name"; the spec
+accepted only "re-invoke". It now also accepts "ask/invoke/call ... again",
+and so do fixtures 2 and 9, which carried the same literal check. Re-graded,
+not re-run, 18 of 18. Fixtures 8 to 10 load skills whose files did not change
+and were not re-run; fixture 9's check only widened, so its last pass stands.
+No answer drew on the new section, and no fixture asks about it.
+
+Twelve fixture defects and two skill-content gaps across twenty-one runs. Both gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
 hunt. Nothing on the list of uncovered items remains; what a fixture still
