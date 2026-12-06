@@ -107,6 +107,7 @@ siem_fun/
 |   |-- tests/
 |   |   |-- attack-enterprise-20.1.tsv
 |   |   |-- mutation-check.py
+|   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
 |   |   |-- test_grade_golden_output.py

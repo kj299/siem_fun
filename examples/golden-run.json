@@ -1,6 +1,6 @@
 {
   "_comment": "Written by scripts/record_golden_run.py after a model run of every fixture. The validator compares these LF-normalised sha256 hashes to the tree and prints a NOTICE naming any file changed since. Do not edit by hand.",
-  "date": "2026-12-05",
+  "date": "2026-12-06",
   "method": "agents",
   "result": "21 of 21",
   "files": {
@@ -13,13 +13,13 @@
     "splunk-enrichment-query-builder/references/splunk-cloud-index-management.md": "5f83d841584bacd11c878593672a2fc4dbfc9901f13d82f835ee923e263ff5cd",
     "splunk-enrichment-query-builder/references/splunkbase-app-catalog.md": "196e2f823bd166b2bfc619fa063d04a84741fc44abe17016ee8fe161ad6ab545",
     "splunk-sentinel-query-builder/SKILL.md": "1df9ba26c6f7831c581d74cfa046c53c5bb8f3b60fcbd551619aece863bc0ee1",
-    "splunk-sentinel-query-builder/references/agentic-ai-attacks.md": "60e202b329abe6e5a7c8333a0ab2d83a483423c9e728e84c552b2753f0afe330",
+    "splunk-sentinel-query-builder/references/agentic-ai-attacks.md": "094b2aec5a1a4782aabd373a6cf4c345c2730fc4fe6e247303d5ffb96048ff11",
     "splunk-sentinel-query-builder/references/cim-vendor-alignment.md": "464415ae42d7a075529c4fa3ee9b9a236998f2d71d7036e7862a87de214aa1fe",
     "splunk-sentinel-query-builder/references/data-dictionary-integration.md": "99b20a27e1de404e912fe501159b530b68342e77098ac785de036ab538699729",
     "splunk-sentinel-query-builder/references/examples-and-troubleshooting.md": "f74d85862f43c968921d1f7e2df89a1ee2e4b948d29341ef8f07feeee58b6526",
     "splunk-sentinel-query-builder/references/model-guidance.md": "608f5ae873ed91bddf91c96d846faf9cfb7868f4b19972ee2b554464b7f343e4",
     "splunk-sentinel-query-builder/references/query-workflow.md": "a1b033f0d80bbe8df6071a177400d272dde626a7cc54214c57e71041c6cae80f",
-    "splunk-sentinel-query-builder/references/sentinel-table-catalog.md": "6c701a9e089f382fb1d89b678a57e3fff0a0923388b1e8d9e8017131daeda986",
+    "splunk-sentinel-query-builder/references/sentinel-table-catalog.md": "13cec25a2e125e44dd5823c5a5094a1ce18175cc99c2e71be7f8cf7ec57169f2",
     "splunk-sentinel-query-builder/references/splunk-to-kql-mapping.md": "905fc10eee3c50c97ef9b9aed2af5c9388c0a0a906ed4ad72073da2f24e1bc47"
   }
 }

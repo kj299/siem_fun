@@ -1082,7 +1082,7 @@ class TwinHuntTests(unittest.TestCase):
     def test_the_signals_of_h_agt_067_are_the_same_and_the_base_search_admits_each(self):
         k, s = self.kql["H-AGT-067"], self.spl["H-AGT-067"]
         kql_terms = self._case_terms(k, "cmd", r' contains "([^"]+)"')
-        self.assertEqual(len(kql_terms), 7)
+        self.assertEqual(len(kql_terms), 22)
         self.assertEqual({v.strip("%") for v in self._case_terms(s, "like(cmd", r', "(%[^"%]+%)"\)')}, kql_terms)
         self.assertEqual(set(re.findall(r'cmd contains "[^"]+", "([^"]+)"', k)),
                          set(re.findall(r'like\(cmd, "%[^"%]+%"\), "([^"]+)"', s)))
@@ -1090,7 +1090,7 @@ class TwinHuntTests(unittest.TestCase):
         # term there, a branch joined by "and" needs one of them.
         base = {v.lower() for v in re.findall(r'Processes\.process="\*([^"*]+)\*"', s)}
         branches = re.findall(r'^\s+(cmd contains .*?), "[^"]+",\s*$', k, re.M)
-        self.assertEqual(len(branches), 5)
+        self.assertEqual(len(branches), 14)
         for b in branches:
             terms = {v.lower() for v in re.findall(r'contains "([^"]+)"', b)}
             if " or " in b:
@@ -1354,6 +1354,257 @@ class PerimeterHuntTests(unittest.TestCase):
         v3 = next(lines for engine, _p, _w, lines in sections if engine == "modsecurity-v3")
         self.assertIn("[client 10.9.9.9] client=10.9.9.9 W-AGT-099", v3[-1])
 
+# ----------------------------------------------------------------------------- non-web log lines
+NONWEB_LOG_LINES = ROOT / "scripts" / "tests" / "nonweb-hunt-log-lines.txt"
+SYSLOG_LINE = re.compile(r"(\S+) (\S+) ([\w-]+)\[(\d+)\]: (.*)")
+
+
+def nonweb_log_sections():
+    """section name -> its lines, from nonweb-hunt-log-lines.txt."""
+    out, cur = {}, None
+    for line in NONWEB_LOG_LINES.read_text().splitlines():
+        m = re.fullmatch(r"## (\S+)", line)
+        if m:
+            cur = out.setdefault(m.group(1), [])
+        elif cur is not None and line.strip() and not line.startswith("#"):
+            cur.append(line)
+    return out
+
+
+def _hunt_unit(path, start, end):
+    text = read_asset(path)
+    return text[text.index(start):text.index(end) if end else len(text)]
+
+
+def _spl_rx(rx):
+    """An SPL string's text as the regular expression it hands to rex or match(), in Python's syntax."""
+    return rx.replace('\\"', '"').replace("\\\\", "\\").replace("(?<", "(?P<")
+
+
+def _plain(rx):
+    """A pattern with its group names dropped, so the two platforms' forms compare as text."""
+    return re.sub(r"\(\?P?<\w+>", "(", rx)
+
+
+def nonweb_ftp_readers():
+    """H-AGT-079 as each platform reads a line: (platform, patterns by name, risky pattern). The
+    KQL extracts are named by their order in the hunt, the Splunk ones by their capture group."""
+    names = ("ftp_path", "sftp_open", "sftp_rename", "ftp_user", "sftp_user", "ftp_client", "sftp_client")
+    kql = _hunt_unit("hunting.kql", "// --- H-AGT-079", "// --- H-AGT-080")
+    k = [x.replace("''", "'") for x in re.findall(r"extract\(@'((?:[^']|'')*)', 1, SyslogMessage\)", kql)]
+    spl = _hunt_unit("splunk-hunting.conf", "[H-AGT-079 ", "[H-AGT-080 ")
+    s = {}
+    for rx in re.findall(r'\| rex (?:field=msg )?"((?:[^"\\]|\\.)*)"', spl):
+        rx = _spl_rx(rx)
+        for name in re.findall(r"\(\?P<(\w+)>", rx):
+            s[name] = rx
+    return [
+        ("sentinel", dict(zip(names, k)) if len(k) == len(names) else {},
+         re.search(r'let risky = @"([^"]*)";', kql).group(1)),
+        ("splunk", s, _spl_rx(re.search(r'match\(path, "((?:[^"\\]|\\.)*)"\)', spl).group(1))),
+    ]
+
+
+def nonweb_ftp_sessions(platform, rx, risky, lines):
+    """The rows H-AGT-079 returns for these lines: one per process or SFTP session that wrote a
+    risky file, as (process, user, client, files). A new session starts at each "session opened"
+    line, per server and process ID (KQL) or per server, process name and ID (Splunk)."""
+    rows = []
+    for raw in lines:
+        m = SYSLOG_LINE.fullmatch(raw)
+        if not m:
+            continue
+        t, host, proc, pid, msg = m.groups()
+        if platform == "splunk":
+            sm = re.search(rx["proc"], raw)
+            if not sm:
+                continue                                   # where isnotnull(proc)
+            proc, pid, msg = sm.group("proc"), sm.group("pid"), sm.group("msg")
+        elif proc not in ("vsftpd", "internal-sftp", "sftp-server"):
+            continue
+
+        def get(name):
+            g = re.search(rx[name], msg)
+            return g.group(1) if g else None
+        opened = msg.startswith("session opened for local user ")
+        path = get("ftp_path") if proc == "vsftpd" else (get("sftp_open") or get("sftp_rename"))
+        bad = bool(path) and bool(re.search(risky, path))
+        if opened or bad:
+            rows.append((t, host, proc, pid, opened, path if bad else None,
+                         get("ftp_user") or get("sftp_user"), get("ftp_client") or get("sftp_client")))
+    sessions, count = {}, {}
+    for t, host, proc, pid, opened, path, user, client in sorted(rows, key=lambda r: r[0]):
+        part = (host, pid) if platform == "sentinel" else (host, proc, pid)
+        count[part] = count.get(part, 0) + (1 if opened else 0)
+        row = sessions.setdefault(part + (count[part],), [proc, set(), set(), set()])
+        if path:
+            row[1].add(path)
+        if user:
+            row[2].add(user)
+        if client:
+            row[3].add(client)
+    return {(p, frozenset(u), frozenset(c), frozenset(f)) for p, f, u, c in sessions.values() if f}
+
+
+def nonweb_ica_readers():
+    """H-AGT-081's six patterns on each platform: (platform, patterns by name)."""
+    names = ("launch_address", "launch_name", "application", "vda", "logon_address", "logon_name")
+    kql = _hunt_unit("hunting.kql", "// --- H-AGT-081", None)
+    k = [x.replace('""', '"') for x in re.findall(r'extract\(@"((?:[^"]|"")*)", 1, SyslogMessage\)', kql)]
+    spl = _hunt_unit("splunk-hunting.conf", "[H-AGT-081 ", None)
+    s = {}
+    for rx in re.findall(r'\| rex "((?:[^"\\]|\\.)*)"', spl):
+        rx = _spl_rx(rx)
+        s[re.search(r"\(\?P<(\w+)>", rx).group(1)] = rx
+    return [("sentinel", dict(zip(names, k)) if len(k) == len(names) else {}), ("splunk", s)]
+
+
+def nonweb_ica_listed(rx, lines):
+    """(name, address) of every launch H-AGT-081 lists: no log-on by the same bare, lower-case name
+    from the same address in the 24 hours up to the launch."""
+    import datetime
+    events = []
+    for raw in lines:
+        t = datetime.datetime.strptime(raw.split(" ", 1)[0], "%Y-%m-%dT%H:%M:%SZ")
+        kind = "launch" if "SSLVPN ICASTART" in raw else "logon" if "SSLVPN LOGIN" in raw else None
+        if not kind:
+            continue
+        a, n = re.search(rx[kind + "_address"], raw), re.search(rx[kind + "_name"], raw)
+        if a and n:
+            name = n.group(1).lower().split("\\")[-1].split("@")[0]
+            events.append((t, kind, name, a.group(1)))
+    day = datetime.timedelta(hours=24)
+    return {(n, a) for t, k, n, a in events if k == "launch"
+            and not any(k2 == "logon" and (n2, a2) == (n, a) and t - day <= t2 <= t for t2, k2, n2, a2 in events)}
+
+
+class NonWebHuntTests(unittest.TestCase):
+    """H-AGT-077 to H-AGT-081 watch protocols no web log carries. Each has a Splunk twin, and three of
+    them read the servers' own lines, whose formats were checked against the software (vsftpd 3.0.5,
+    OpenSSH 9.6p1) or its vendor's reference (NetScaler) rather than assumed. These tests hold the
+    twins to one list, one threshold and one pattern, and run each platform's patterns over the
+    lines in nonweb-hunt-log-lines.txt."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kql = {uid: body for uid, body in kql_units() if uid.startswith("H-")}
+        cls.spl = {re.match(DETECTION_ID, name).group(0): keys["search"]
+                   for fname, name, keys in splunk_searches() if fname == "splunk-hunting.conf"}
+        cls.ranges = set(re.findall(r'cidrmatch\("([^"]+)", src\)', cls.spl["H-AGT-066"]))
+        cls.sections = nonweb_log_sections()
+
+    @staticmethod
+    def _port_map(text, var, joiner):
+        """service -> ports, from case(var == 20 or var == 21, "ftp", ...) or its SPL form."""
+        out = {}
+        for ports, service in re.findall(r"((?:" + var + r"\s*==?\s*\d+(?:\s+" + joiner + r"\s+)?)+),\s*\"([a-z-]+)\"", text):
+            out[service] = set(re.findall(r"\d+", ports))
+        return out
+
+    def test_h_agt_077_reads_the_same_services_on_both_platforms(self):
+        k, s = self.kql["H-AGT-077"], self.spl["H-AGT-077"]
+        kmap, smap = self._port_map(k, "Port", "or"), self._port_map(s, "dest_port", "OR")
+        self.assertGreaterEqual(len(kmap), 20)
+        self.assertEqual(smap, kmap)
+        # The tstats prefilter admits every port the case() names, and no other.
+        listed = set(re.findall(r"\d+", re.search(r"All_Traffic\.dest_port IN \(([^)]*)\)", s).group(1)))
+        self.assertEqual(listed, set().union(*kmap.values()))
+        self.assertEqual(kmap["citrix-ica"], {"1494"})
+        self.assertEqual(kmap["citrix-cgp"], {"2598"})
+        self.assertIn('set_has_element(ServiceList, "citrix-ica") or set_has_element(ServiceList, "citrix-cgp")', k)
+        self.assertIn('isnotnull(mvfind(service_list, "^citrix-"))', s)
+        self.assertEqual(set(re.findall(r'"([0-9a-f:.]+/\d+)"', k)), self.ranges)
+        self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", src\)', s)), self.ranges)
+        self.assertIn('DvcAction == "Allow"', k)
+        self.assertIn('All_Traffic.action="allowed"', s)
+
+    def test_h_agt_078_reads_the_same_ports_window_and_history_on_both_platforms(self):
+        k, s = self.kql["H-AGT-078"], self.spl["H-AGT-078"]
+        ports = {"22", "445", "3389", "5985", "5986"}
+        for m in re.findall(r"(?:RemotePort|DstPortNumber) in \(([^)]*)\)", k):
+            self.assertEqual(set(re.findall(r"\d+", m)), ports)
+        self.assertEqual(len(re.findall(r"(?:RemotePort|DstPortNumber) in \(", k)), 2)
+        self.assertEqual(set(re.findall(r"\d+", re.search(r"All_Traffic\.dest_port IN \(([^)]*)\)", s).group(1))), ports)
+        self.assertEqual(self._port_map(k, "Port", "or"), self._port_map(s, "dest_port", "OR"))
+        self.assertIn('"winrm")', k)
+        self.assertIn('true(), "winrm")', s)
+        self.assertIn("bin(TimeGenerated, 15m)", k)
+        self.assertIn("_time span=15m", s)
+        self.assertEqual(k.count("ago(14d)"), 2)
+        self.assertIn("earliest=-14d@d", s)
+        self.assertEqual(k.count("startofday(ago(1d))"), 2)
+        self.assertIn('relative_time(now(), "-1d@d")', s)
+        # Internal at both ends, in both legs on Sentinel, and the same three ranges on Splunk.
+        self.assertIn("ipv4_is_private(LocalIP) and ipv4_is_private(RemoteIP)", k)
+        self.assertIn("ipv4_is_private(SrcIpAddr) and ipv4_is_private(DstIpAddr)", k)
+        for field in ("src", "dest"):
+            self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", ' + field + r"\)", s)),
+                             {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"})
+
+    def test_h_agt_080_keeps_morpheus_s_run_and_threshold_and_the_public_ranges(self):
+        k, s = self.kql["H-AGT-080"], self.spl["H-AGT-080"]
+        # A run is the failures since the account's last success, closed by the success: the KQL
+        # cumulative count includes the row itself, so a success is moved back into the run it ends.
+        self.assertIn('row_cumsum(iff(Result == "Success", 1, 0), Account != prev(Account))', k)
+        self.assertIn('iff(Result == "Success", Run - 1, Run)', k)
+        self.assertIn("streamstats current=f sum(ok) AS run BY account", s)
+        self.assertIn("Failures >= 3", k)
+        self.assertIn("failures >= 3", s)
+        self.assertEqual(set(re.findall(r'"([0-9a-f:.]+/\d+)"', k)), self.ranges)
+        self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", succeeded_from\)', s)), self.ranges)
+
+    def test_h_agt_079_patterns_are_the_same_on_both_platforms(self):
+        (_, k, krisky), (_, s, srisky) = nonweb_ftp_readers()
+        self.assertEqual(len(k), 7)
+        self.assertEqual(krisky, srisky)
+        for name, rx in k.items():
+            self.assertEqual(_plain(s[name]), rx, name)
+        # The session rule nonweb_ftp_sessions applies, as each hunt writes it.
+        self.assertIn("row_cumsum(Opened, Computer != prev(Computer) or ProcessID != prev(ProcessID))", self.kql["H-AGT-079"])
+        self.assertIn("streamstats sum(opened) AS session BY host proc pid", self.spl["H-AGT-079"])
+        self.assertEqual(set(re.search(r"\(\?P<proc>([^)]*)\)", s["proc"]).group(1).split("|")),
+                         set(re.findall(r'"([\w-]+)"', re.search(r"ProcessName in \(([^)]*)\)", self.kql["H-AGT-079"]).group(1))))
+
+    def test_h_agt_079_finds_each_script_and_key_in_the_lines_the_servers_write(self):
+        lines = self.sections["ftp-sftp"]
+        self.assertGreater(len(lines), 40)
+        expected = {
+            ("vsftpd", frozenset({"ftptest"}), frozenset({"127.0.0.2"}),
+             frozenset({"/home/ftptest/shell.php", "/home/ftptest/a.txt /home/ftptest/a.php"})),
+            ("internal-sftp", frozenset({"ftptest"}), frozenset({"127.0.0.1"}),
+             frozenset({"/home/ftptest/shell.php", "/home/ftptest/web.config", "/home/ftptest/notes.php"})),
+            ("internal-sftp", frozenset({"ftptest"}), frozenset({"127.0.0.2"}),
+             frozenset({"/home/ftptest/.ssh/authorized_keys"})),
+        }
+        for platform, rx, risky in nonweb_ftp_readers():
+            with self.subTest(platform=platform):
+                self.assertEqual(nonweb_ftp_sessions(platform, rx, risky, lines), expected)
+        # What the Splunk base search admits: every line either platform keeps.
+        terms = re.findall(r'"([^"]+)"', re.search(r"earliest=-30d@d \(([^)]*)\)", self.spl["H-AGT-079"]).group(1))
+        for line in lines:
+            if re.search(r"OK (?:UPLOAD|RENAME)|flags \S*WRITE|rename old|session opened for local user", line):
+                self.assertTrue(any(t in line for t in terms), line)
+
+    def test_h_agt_081_patterns_are_the_same_on_both_platforms(self):
+        (_, k), (_, s) = nonweb_ica_readers()
+        self.assertEqual(len(k), 6)
+        for name, rx in k.items():
+            self.assertEqual(_plain(s[name]), rx, name)
+        self.assertIn('tostring(split(tostring(split(Name, "\\\\")[(-1)]), "@")[0])', self.kql["H-AGT-081"])
+        self.assertIn('mvindex(split(name, "\\\\"), -1)', self.spl["H-AGT-081"])
+        self.assertEqual(self.kql["H-AGT-081"].count('split(Name, "\\\\")[(-1)]), "@")[0]'), 2)
+        self.assertIn('| eval name = mvindex(split(name, "@"), 0)', self.spl["H-AGT-081"])
+        self.assertIn("between ((LaunchTime - 24h) .. LaunchTime)", self.kql["H-AGT-081"])
+        self.assertIn("streamstats time_window=24h", self.spl["H-AGT-081"])
+
+    def test_h_agt_081_lists_a_launch_with_no_log_on_from_its_address(self):
+        lines = self.sections["netscaler"]
+        self.assertEqual(len(lines), 9)
+        for platform, rx in nonweb_ica_readers():
+            with self.subTest(platform=platform):
+                self.assertEqual(nonweb_ica_listed(rx, lines), {("staff2", "203.0.113.66"), ("ann", "198.51.100.10")})
+
+
 class UserAgentRuleTests(unittest.TestCase):
     """R-D-AGT-011 is the scheduled user-agent rule, written twice. A user agent added to iocs.csv
     for alerting reached the WAF lists through the WAF tests and could still be missing from the
@@ -1402,6 +1653,83 @@ class UserAgentRuleTests(unittest.TestCase):
         for ua in ("ArtExpo/3.2 CFNetwork/1410.0.3", "SmartExchange/2.1"):
             self.assertFalse(self._splunk_matches(ua), ua)
             self.assertFalse(self._sentinel_matches(ua), ua)
+
+
+class WebProcessListTests(unittest.TestCase):
+    """REGRESSION. Every rule and hunt that asks whether a process is a web server reads the same
+    names. The scheduled R-B-AGT-005 named tomcat9.exe and php-fpm while the hunts matched tomcat and
+    php by prefix, so Tomcat 10 and 11's service binaries (Tomcat10 and Tomcat11 in Apache's Windows
+    service how-to) and Debian's php-fpm8.2 (the php8.2-fpm file list) were web servers to the hunts
+    and not to the rule; R-B-AGT-005-M's regex, ending at "tomcat", missed even tomcat9.exe; and
+    H-AGT-013 and H-AGT-065 had no tomcat at all, though Tomcat's service runs Java inside it.
+    A list may leave out jspawnhelper, which execs its child and writes no file."""
+
+    PARENTS = ("w3wp.exe", "httpd", "httpd.exe", "apache2", "nginx", "nginx.exe", "lighttpd",
+               "java", "java.exe", "jspawnhelper", "node", "node.exe")
+    WRITERS = tuple(n for n in PARENTS if n != "jspawnhelper")
+    BY_PREFIX = ("tomcat9.exe", "tomcat10.exe", "tomcat11.exe", "php-fpm8.2", "php-fpm", "php-cgi.exe")
+    NOT_WEB = ("bash", "cmd.exe", "powershell.exe", "myjava.exe", "nodejs-helper", "sqlservr.exe")
+
+    def units(self):
+        for uid, body in kql_units():
+            yield "kql", uid, body
+        for fname, name, keys in splunk_searches():
+            yield "spl", name, keys["search"]
+
+    def test_every_web_server_list_has_the_same_names_and_both_prefixes(self):
+        # Found by any name a list keeps rather than by its first one, so a list that loses its
+        # first name is still read; apache2 is a binary, where the account lists say "apache".
+        seen = 0
+        for lang, uid, body in self.units():
+            for m in re.finditer(r'[\(\[]\s*("[^"]*"(?:\s*,\s*"[^"]*")*)\s*[\)\]]', body):
+                names = tuple(re.findall(r'"([^"]+)"', m.group(1)))
+                if "apache2" not in names:
+                    continue
+                seen += 1
+                self.assertIn(names, (self.PARENTS, self.WRITERS), f"{uid}: {names}")
+                for prefix in ("php", "tomcat"):
+                    if lang == "kql":
+                        self.assertRegex(body, r'FileName startswith "%s"' % prefix, f"{uid} has no {prefix} prefix")
+                    else:
+                        self.assertRegex(body, r'process_name="%s\*"' % prefix, f"{uid} has no {prefix} prefix")
+        self.assertGreaterEqual(seen, 12)
+
+    def test_the_morpheus_variant_reads_the_pair_and_matches_each_web_server_binary(self):
+        keys = dict(conf_stanzas(read_asset("splunk-morpheus-native.conf")))["R-B-AGT-005-M - Novel child of a web server process"]
+        search = keys["search"]
+        # The layer 7 contract carries endpoint_pair, "parent -> child"; parent_image_path is the
+        # column the stage builds it from and is not in the contract.
+        self.assertNotIn("parent_image_path", search)
+        rex = re.search(r'rex field=endpoint_pair "([^"]+)"', search).group(1)
+        spl = re.search(r'match\(lower\(parent\), "((?:\\.|[^"\\])*)"\)', search).group(1)
+        rx = _spl_rx(spl)
+        pair = re.search(_spl_rx(rex), r"c:\program files\tomcat\bin\tomcat10.exe -> c:\windows\system32\cmd.exe")
+        self.assertEqual(pair.group("parent"), r"c:\program files\tomcat\bin\tomcat10.exe")
+        for name in self.PARENTS + self.BY_PREFIX:
+            for path in (name, "/usr/sbin/" + name, "c:\\srv\\bin\\" + name):
+                self.assertRegex(path, rx, path)
+        for name in self.NOT_WEB:
+            self.assertNotRegex("/usr/bin/" + name, rx, name)
+
+
+class MorpheusPortTests(unittest.TestCase):
+    """REGRESSION. R-C-AGT-003-M ports Morpheus R-C-002 (TA-morpheus-lineage savedsearches.conf) and
+    had dropped three of its conditions without saying so: the settled host, ja4_client_observations
+    of 20 or more, without which novelty fires on every host the estate has only just started seeing;
+    the community_id join that takes the pair from the flow record; and the 120 second tolerance
+    between the two sensors' clocks. What it changes on purpose is named in its description."""
+
+    def test_r_c_agt_003_m_keeps_r_c_002_s_settled_host_join_and_tolerance(self):
+        keys = dict(conf_stanzas(read_asset("splunk-morpheus-native.conf")))[
+            "R-C-AGT-003-M - New TLS client then regular calls to an LLM API"]
+        search, description = keys["search"], keys["description"]
+        self.assertIn("ja4_client_observations>=20", search)
+        self.assertIn("| join type=left max=1 community_id [search", search)
+        self.assertIn("src_ip = coalesce(carried_src, src_ip), dst_ip = coalesce(carried_dst, dst_ip)", search)
+        self.assertIn("| where t_flow >= t_tls - 120 AND t_flow <= t_tls + 3600", search)
+        self.assertNotIn("flow_size_cv", search)
+        for change in ("no flow_size_cv condition", "under 0.3 rather than 0.15"):
+            self.assertIn(change, description)
 
 
 class RuleThresholdTests(unittest.TestCase):
@@ -1640,8 +1968,27 @@ class TwinRegexTests(unittest.TestCase):
         rx = re.sub(r"^\(\?i\)", "", rx).replace("\\z", "$")
         return rx.lower()
 
+    # KQL writes a string four ways: @'...' and @"..." take no escapes and double their own quote,
+    # '...' and "..." take backslash escapes. Read with the double-quoted forms only, as this test
+    # first did, a regular expression written @'...' because it holds a double quote (H-AGT-079)
+    # was read as fragments running from one literal into the next.
+    KQL_STRING = re.compile(r"@'((?:[^']|'')*)'" r'|@"((?:[^"]|"")*)"' r"|'((?:[^'\\]|\\.)*)'" r'|"((?:[^"\\]|\\.)*)"')
+
+    def strings(self, text, splunk):
+        if splunk:
+            return re.findall(r'"((?:[^"\\]|\\.)*)"', text)
+        out = []
+        for m in self.KQL_STRING.finditer(text):
+            if m.group(1) is not None:
+                out.append(m.group(1).replace("''", "'"))
+            elif m.group(2) is not None:
+                out.append(m.group(2).replace('""', '"'))
+            else:
+                out.append(re.sub(r"\\(.)", r"\1", m.group(3) if m.group(3) is not None else m.group(4)))
+        return out
+
     def regexes(self, text, splunk):
-        return {self.normal(s, splunk) for s in re.findall(r'@?"((?:[^"\\]|\\.)*)"', text)
+        return {self.normal(s, splunk) for s in self.strings(text, splunk)
                 if self.REGEX_META.search(s) and len(s) >= 8}
 
     def test_an_expression_both_platforms_carry_is_the_same_expression(self):

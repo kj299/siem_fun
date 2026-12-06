@@ -102,6 +102,7 @@ enabled. Confirm the connector is on before scoping a query to them.
 | `DeviceRegistryEvents` | Registry key and value creation and modification. | [Advanced hunting schema tables](https://learn.microsoft.com/defender-xdr/advanced-hunting-schema-tables#learn-the-schema-tables) |
 | `DeviceNetworkEvents` | Network connections and related events from the endpoint, including `RemoteUrl` and `RemoteIP`. | [DeviceNetworkEvents table](https://learn.microsoft.com/azure/azure-monitor/reference/tables/devicenetworkevents) |
 | `DeviceFileEvents` | File creation, modification and other file system events, with `SHA256` and `MD5`. | [DeviceFileEvents table](https://learn.microsoft.com/azure/azure-monitor/reference/tables/devicefileevents) |
+| `DeviceEvents` | Miscellaneous endpoint events, including those raised by security controls such as Microsoft Defender Antivirus and exploit protection; the `ActionType` names the kind (named pipes, WMI bindings and others). | [DeviceEvents table](https://learn.microsoft.com/azure/azure-monitor/reference/tables/deviceevents) |
 | `DeviceImageLoadEvents` | DLL loading events; the table for side-loading hunts. | [DeviceImageLoadEvents table](https://learn.microsoft.com/azure/azure-monitor/reference/tables/deviceimageloadevents) |
 | `DeviceInfo` | Machine inventory including `DeviceType` (for example `Server`, `DomainController`). | [DeviceInfo table](https://learn.microsoft.com/azure/azure-monitor/reference/tables/deviceinfo) |
 
