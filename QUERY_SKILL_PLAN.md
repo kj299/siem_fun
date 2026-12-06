@@ -200,6 +200,7 @@ siem_fun/
 |   |-- tests/
 |   |   |-- attack-enterprise-20.1.tsv
 |   |   |-- mutation-check.py
+|   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
 |   |   |-- test_grade_golden_output.py
@@ -1224,7 +1225,18 @@ not re-run, 18 of 18. Fixtures 8 to 10 load skills whose files did not change
 and were not re-run; fixture 9's check only widened, so its last pass stands.
 No answer drew on the new section, and no fixture asks about it.
 
-Twelve fixture defects and two skill-content gaps across twenty-one runs. Both gaps
+Twenty-second run, 2026-12-06, by subagents, because agentic-ai-attacks.md
+and sentinel-table-catalog.md changed: a section on hunting non-web
+protocols (FTP, SFTP and SSH, Citrix ICA through NetScaler, RDP, SMB, WinRM,
+database and VPN ports) by log source, naming hunts H-AGT-077 to H-AGT-081,
+drift notes for R-B-AGT-005, the Morpheus port and H-AGT-067's agent CLI
+flags, and a catalogue row for DeviceEvents. Fixtures 1 to 7 and 11 to 21
+re-run from rebuilt inputs, one fresh subagent each: 18 of 18 on the first
+grading, the first run since the nineteenth with no spec change. Fixtures 8
+to 10 load skills whose files did not change and were not re-run. No answer
+drew on the new section, and no fixture asks about it.
+
+Twelve fixture defects and two skill-content gaps across twenty-two runs. Both gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
 hunt. Nothing on the list of uncovered items remains; what a fixture still

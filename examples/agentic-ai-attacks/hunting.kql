@@ -48,7 +48,8 @@ AADServicePrincipalSignInLogs
 // Microsoft (2026-11-25): "New or modified script files ... this includes files written by a
 // database server process after its logging settings were changed to point a log file at a web
 // directory", and "Several short-lived web shells with incrementing names". The process and
-// extension lists are Microsoft's, extended with the .exe forms of its Linux names and the php5
+// extension lists are Microsoft's, extended with the .exe forms of its Linux names, tomcat by
+// prefix (Tomcat's Windows service runs Java inside tomcat9.exe to tomcat11.exe) and the php5
 // and phar extensions; the threshold (any database write, or three files in ten minutes) is
 // Microsoft's. A single polyglot upload by the web server is below that threshold: delete the
 // last where to list every write. Deleted is a column only, not a trigger: it counts the same
@@ -61,7 +62,8 @@ DeviceFileEvents
 | where TimeGenerated > ago(14d)
 | where ActionType in ("FileCreated", "FileModified", "FileRenamed", "FileDeleted")
 | where FileName matches regex @"(?i)\.(php|phtml|php5|phar|jsp|jspx|asp|aspx|ashx|asmx)$"
-| where InitiatingProcessFileName in~ (web) or InitiatingProcessFileName in~ (db) or InitiatingProcessFileName startswith "php"
+| where InitiatingProcessFileName in~ (web) or InitiatingProcessFileName in~ (db)
+     or InitiatingProcessFileName startswith "php" or InitiatingProcessFileName startswith "tomcat"
 | summarize Files = dcountif(FileName, ActionType != "FileDeleted"), Deleted = dcountif(FileName, ActionType == "FileDeleted"),
             DatabaseWrites = countif(InitiatingProcessFileName in~ (db) and ActionType != "FileDeleted"),
             Names = make_set(FileName, 25), Folders = make_set(FolderPath, 10), Hashes = make_set(SHA256, 10)
@@ -1527,7 +1529,8 @@ DeviceProcessEvents
 DeviceFileEvents
 | where TimeGenerated > ago(14d)
 | where ActionType in ("FileCreated", "FileModified", "FileRenamed") and FileName endswith ".php"
-| where InitiatingProcessFileName in~ ("httpd", "apache2", "nginx", "lighttpd", "java", "node") or InitiatingProcessFileName startswith "php"
+| where InitiatingProcessFileName in~ ("w3wp.exe", "httpd", "httpd.exe", "apache2", "nginx", "nginx.exe", "lighttpd", "java", "java.exe", "node", "node.exe")
+     or InitiatingProcessFileName startswith "php" or InitiatingProcessFileName startswith "tomcat"
 | extend Key = iff(isnotempty(SHA256), SHA256, strcat("name:", tolower(FileName))), Zz = iff(tolower(FileName) startswith "zz", 1, 0)
 | summarize Hosts = dcount(DeviceName), ZzFiles = sum(Zz), Devices = make_set(DeviceName, 10), Names = make_set(FileName, 5),
             Folders = make_set(FolderPath, 10), Writers = make_set(InitiatingProcessFileName, 5), First = min(TimeGenerated), Last = max(TimeGenerated)
@@ -1571,7 +1574,18 @@ _Im_WebSession(starttime=ago(7d))
 // with --no-context-files and --no-prompt-templates. The dispatcher runs as cairn dispatch --config
 // dispatch.yaml. Developers pass the same flags on their own machines, so a hit on a workstation is
 // expected; one on a server, a container host or under a service account is not. Rows that name
-// Cairn come first.
+// Cairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06):
+// Claude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of
+// --dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and
+// --ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its
+// deprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's
+// and Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and
+// --yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts
+// --dangerously-skip-permissions, so that flag alone does not prove the program is claude. Left out:
+// Gemini's -y and Aider's --yes abbreviation, which other programs take (apt-get -y, --yes); Copilot's
+// bare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on;
+// Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before
+// running tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE.
 DeviceProcessEvents
 | where TimeGenerated > ago(14d)
 | extend cmd = tolower(ProcessCommandLine)
@@ -1579,7 +1593,16 @@ DeviceProcessEvents
     cmd contains "model_providers.cairn" or cmd contains "cairn dispatch", "Cairn dispatcher or model provider",
     cmd contains "--dangerously-skip-permissions" and cmd contains "--session-id", "claude worker with a session id and permissions skipped",
     cmd contains "--dangerously-bypass-approvals-and-sandbox", "codex with approvals and sandbox bypassed",
-    cmd contains "--dangerously-skip-permissions", "claude with permissions skipped",
+    cmd contains "--dangerously-skip-permissions", "claude or grok with permissions skipped",
+    cmd contains "--permission-mode bypasspermissions" or cmd contains "--permission-mode=bypasspermissions", "claude in bypassPermissions mode",
+    cmd contains "danger-full-access" or cmd contains "--ask-for-approval never" or cmd contains "--ask-for-approval=never", "codex with its sandbox or approvals off",
+    cmd contains "codex" and cmd contains " -a never", "codex with its sandbox or approvals off",
+    cmd contains "--approval-mode yolo" or cmd contains "--approval-mode=yolo", "gemini approving every action",
+    cmd contains "--allow-all-tools" or cmd contains "--allow-all-paths", "copilot with its tool or path checks off",
+    cmd contains "--trust-all-tools", "kiro or q trusting every tool",
+    cmd contains "--yes-always", "aider saying yes to everything",
+    cmd contains "--always-approve", "grok build approving every tool",
+    cmd contains "--yolo", "an agent CLI in yolo mode",
     cmd contains "--no-context-files" and cmd contains "--no-prompt-templates", "pi with context files and prompt templates off",
     "")
 | where Signal != ""
@@ -1914,4 +1937,180 @@ let ja4 = dynamic(["t13d3013h1_1d37bd780c83_8537cf56674e", "t13d3013h2_1d37bd780
 | where Signal != ""
 | summarize Events = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Rows = make_set(Row, 3)
             by Signal, Client = tostring(<CLIENT_COLUMN>), Server = tostring(<SERVER_COLUMN>)
+| order by FirstSeen asc
+
+// ===== Added 2026-12-06: non-web protocols (FTP, SFTP and SSH, SMB, RDP, WinRM, Citrix ICA, databases, VPN)
+// ===== read from the firewall, the authentication log and the servers' own lines ======================
+
+// --- H-AGT-077  Public addresses reaching three or more of your non-web services (Amazon 2026-11-20)
+// Amazon (2026-11-20): a Cairn operator's agents tried more than 30,000 credential combinations over
+// six hours against SSH, an admin dashboard, network storage, a VPN server and a campus portal, and
+// spent 16 hours on an open Redis server. Three of those five are services no web log sees. This
+// lists each public address the firewall let through to three or more of your remote-access,
+// file-transfer, database or VPN services in 7 days, three being the non-web services of Amazon's
+// case (SSH, the storage and the VPN). Services by port, as conventionally assigned: FTP (20, 21),
+// FTPS (990), SSH and SFTP (22), Telnet (23), SMB (139, 445), NFS (2049), RDP (3389), VNC (5900),
+// Citrix ICA (1494) and its session-reliability port, CGP (2598), WinRM (5985, 5986), SQL Server
+// (1433), Oracle (1521), MySQL (3306), PostgreSQL (5432), Redis (6379), Elasticsearch (9200),
+// MongoDB (27017), and IPsec (500, 4500), OpenVPN (1194) and PPTP (1723). A port names a service by
+// convention only: read the list against what you run. Allowed sessions only, because a refused
+// probe is the internet's background noise and an allowed one reached a service; a log that records
+// no action is left out. An address that reached 1494 or 2598 is listed whatever its count: a
+// deployment published through a gateway carries ICA inside TLS on 443, so reaching those ports
+// from outside means they are exposed. Source addresses in the ranges H-AGT-066 leaves out are
+// left out. ATT&CK T1133, T1046.
+_Im_NetworkSession(starttime=ago(7d))
+| where DvcAction == "Allow" and isnotempty(SrcIpAddr)
+| where iff(SrcIpAddr contains ":", not(ipv6_is_in_any_range(SrcIpAddr, "::1/128", "fc00::/7", "fe80::/10", "ff00::/8")),
+            not(ipv4_is_in_any_range(SrcIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "0.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32")))
+| extend Port = toint(DstPortNumber)
+| extend Service = case(Port == 20 or Port == 21, "ftp", Port == 990, "ftps", Port == 22, "ssh", Port == 23, "telnet",
+                        Port == 139 or Port == 445, "smb", Port == 2049, "nfs", Port == 3389, "rdp", Port == 5900, "vnc",
+                        Port == 1494, "citrix-ica", Port == 2598, "citrix-cgp", Port == 5985 or Port == 5986, "winrm",
+                        Port == 1433, "mssql", Port == 1521, "oracle", Port == 3306, "mysql", Port == 5432, "postgresql",
+                        Port == 6379, "redis", Port == 9200, "elasticsearch", Port == 27017, "mongodb",
+                        Port == 500 or Port == 4500, "ipsec", Port == 1194, "openvpn", Port == 1723, "pptp", "")
+| where Service != ""
+| summarize Sessions = count(), Services = dcount(Service), ServiceList = make_set(Service), Hosts = dcount(DstIpAddr),
+            Targets = make_set(DstIpAddr, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr
+| where Services >= 3 or set_has_element(ServiceList, "citrix-ica") or set_has_element(ServiceList, "citrix-cgp")
+| order by Services desc, Sessions desc
+
+// --- H-AGT-078  A first fan-out over SSH, SMB, RDP or WinRM: one internal host reaching three or more others in 15 minutes
+// Microsoft (2026-11-25): ARTEX agents "move laterally through remote services such as Secure Shell
+// (SSH) and WinRM"; Wiz (2026-11-23): in the CyberStrikeAI-run intrusion "beacons were pushed to 19
+// hosts" from a bastion; Microsoft (2026-12-01): shells placed on three peer servers within 13
+// minutes, which H-AGT-065 reads as three hosts in 15 minutes and this borrows. One internal address
+// connecting to three or more internal addresses on one of these services in a 15-minute window,
+// since midnight yesterday, when it never did so in the 13 days before: an administrator's jump
+// host, a backup server or a scanner does it every day and is left out by its own history, and a
+// host that starts doing it is listed. Two legs, as in H-AGT-069: endpoint events, which name the
+// connecting process (python with paramiko, powershell, psexec), and firewall sessions through the
+// ASIM parser for hosts with no sensor. Attempts count as well as connections, because a sweep that
+// fails is still a sweep. Internal means the three private IPv4 ranges at both ends.
+// ATT&CK T1021.004, T1021.006, T1021.002, T1021.001.
+let edges = union
+  (DeviceNetworkEvents
+     | where TimeGenerated > ago(14d)
+     | where ActionType in ("ConnectionSuccess", "ConnectionAttempt", "ConnectionFailed", "ConnectionRequest")
+     | where RemotePort in (22, 445, 3389, 5985, 5986) and ipv4_is_private(LocalIP) and ipv4_is_private(RemoteIP)
+     | project TimeGenerated, Src = LocalIP, Dst = RemoteIP, Port = RemotePort, Process = tolower(InitiatingProcessFileName), Log = "endpoint"),
+  (_Im_NetworkSession(starttime=ago(14d))
+     | where DstPortNumber in (22, 445, 3389, 5985, 5986) and ipv4_is_private(SrcIpAddr) and ipv4_is_private(DstIpAddr)
+     | project TimeGenerated, Src = SrcIpAddr, Dst = DstIpAddr, Port = toint(DstPortNumber), Process = "", Log = "firewall")
+| extend Service = case(Port == 22, "ssh", Port == 445, "smb", Port == 3389, "rdp", "winrm");
+let bursts = edges
+| summarize Hosts = dcount(Dst), Targets = make_set(Dst, 20), Processes = make_set_if(Process, isnotempty(Process), 5),
+            Logs = make_set(Log, 2) by Src, Service, Window = bin(TimeGenerated, 15m)
+| where Hosts >= 3;
+let routine = bursts | where Window < startofday(ago(1d)) | distinct Src, Service;
+bursts
+| where Window >= startofday(ago(1d))
+| join kind=leftanti routine on Src, Service
+| order by Hosts desc, Window asc
+
+// --- H-AGT-079  A server-side script, executable or SSH key written over FTP or SFTP
+// GTIG (2026-10-30) and Microsoft (2026-11-25) saw agents publish to App Service over FTP, which
+// H-AGT-054 reads from App Service's own log; Unit 42 (2026-11-24) saw ASPX web shells and
+// web.config files pushed to more than 40 folders of an IIS server over SMB in 26 minutes; H-AGT-056
+// reads root's authorized_keys being written. This reads the same act on your own FTP and SFTP
+// servers: a file written, or renamed, to a name a web server or a shell would run (php, phtml,
+// phar, asp, aspx, ashx, asmx, jsp, jspx, war, cfm, cgi, pl, sh, exe, dll, ps1, bat, cmd, vbs, hta)
+// or to web.config, .htaccess, sitecustomize.py or authorized_keys. It reads the servers' own lines
+// as vsftpd 3.0.5 and OpenSSH 9.6p1 write them (scripts/tests/nonweb-hunt-log-lines.txt holds a
+// captured set): vsftpd's OK UPLOAD and OK RENAME (a rename's quoted field holds both names, the
+// new one last), which reach syslog with syslog_enable=YES and xferlog_enable=YES; and the SFTP
+// server's open-for-write and rename lines, which OpenSSH writes only when the subsystem logs at
+// INFO (Subsystem sftp internal-sftp -l INFO; the default logs no file operations). An SFTP line
+// does not name the client: the session's "session opened for local user" line does, under the
+// same process ID, so lines are grouped into sessions per server and process, a new session
+// starting at each such line. One row per FTP process or SFTP session that wrote such a file.
+// ProFTPD, Pure-FTPd, IIS FTP and FileZilla Server write other formats: add their lines in the
+// same shape. ATT&CK T1505.003, T1105, T1098.004.
+let risky = @"(?i)(\.(php\d?|phtml|phar|aspx?|ashx|asmx|jspx?|war|cfm|cgi|pl|sh|exe|dll|ps1|bat|cmd|vbs|hta)|/(web\.config|\.htaccess|sitecustomize\.py|authorized_keys2?))$";
+Syslog
+| where TimeGenerated > ago(30d)
+| where ProcessName in ("vsftpd", "internal-sftp", "sftp-server")
+| extend Opened = iff(SyslogMessage startswith "session opened for local user ", 1, 0)
+| extend Path = iff(ProcessName == "vsftpd", extract(@'OK (?:UPLOAD|RENAME): Client "[^"]*", "([^"]+)"', 1, SyslogMessage),
+                    coalesce(extract(@'^open "([^"]+)" flags [A-Z,]*WRITE', 1, SyslogMessage), extract(@'rename old "[^"]*" new "([^"]+)"', 1, SyslogMessage)))
+| where Opened == 1 or Path matches regex risky
+| extend User = coalesce(extract(@'^\[([^\]]+)\]', 1, SyslogMessage), extract(@'^session opened for local user (\S+) from', 1, SyslogMessage)),
+         Client = coalesce(extract(@'Client "([^"]+)"', 1, SyslogMessage), extract(@'^session opened for local user \S+ from \[([^\]]+)\]', 1, SyslogMessage))
+| sort by Computer asc, ProcessID asc, TimeGenerated asc
+| extend Session = row_cumsum(Opened, Computer != prev(Computer) or ProcessID != prev(ProcessID))
+| summarize Writes = countif(isnotempty(Path)), Files = make_set_if(Path, isnotempty(Path), 20), User = take_anyif(User, isnotempty(User)),
+            Client = take_anyif(Client, isnotempty(Client)), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+            by Computer, ProcessName, ProcessID, Session
+| where Writes > 0
+| project-away Session
+| order by FirstSeen asc
+
+// --- H-AGT-080  A log-on that ends a run of three or more failures, from a public address (port of Morpheus R-D-L5-009)
+// Amazon (2026-11-20) watched a Cairn operator try more than 30,000 credential combinations against
+// SSH, a VPN server and network storage among others, and find no login; R-D-AGT-003 and R-D-AGT-028
+// count guessing of that kind. This asks whether one worked. Morpheus's R-D-L5-009 (kj299/Morpheus,
+// TA-morpheus-lineage) fires on "a successful authentication immediately after at least
+// failure_threshold consecutive failed ones for the same principal", with failure_threshold = 3; the
+// run and the threshold are the same here, counted per account across every source address. Kept
+// only where the success came from a public address (outside the ranges H-AGT-066 leaves out),
+// because three mistyped passwords on the office network are most of what the shape finds
+// otherwise. Read through the ASIM authentication parser, which takes sshd, Windows log-ons, VPN
+// gateways and identity providers alike: App names the one, and a web sign-in to an identity
+// provider is in the result too, so filter App to keep to remote services. vsftpd's log-ons are
+// not in the parser; its FAIL LOGIN and OK LOGIN lines are in the same Syslog rows H-AGT-079 reads.
+// ATT&CK T1110.001, T1110.003, T1078.
+_Im_Authentication(starttime=ago(7d))
+| where EventResult in ("Success", "Failure") and isnotempty(TargetUsername)
+| project TimeGenerated, Account = tolower(TargetUsername), Result = EventResult, Address = tostring(SrcIpAddr),
+          App = coalesce(TargetAppName, EventProduct), Target = coalesce(TargetHostname, Dvc)
+| sort by Account asc, TimeGenerated asc
+| extend Run = row_cumsum(iff(Result == "Success", 1, 0), Account != prev(Account))
+| extend Run = iff(Result == "Success", Run - 1, Run)
+| summarize Failures = countif(Result == "Failure"), Successes = countif(Result == "Success"), SucceededAt = minif(TimeGenerated, Result == "Success"),
+            SucceededFrom = take_anyif(Address, Result == "Success"), App = take_anyif(App, Result == "Success"), Target = take_anyif(Target, Result == "Success"),
+            FailedFrom = make_set_if(Address, Result == "Failure", 10), FirstFailure = minif(TimeGenerated, Result == "Failure") by Account, Run
+| where Successes > 0 and Failures >= 3
+| where iff(SucceededFrom contains ":", not(ipv6_is_in_any_range(SucceededFrom, "::1/128", "fc00::/7", "fe80::/10", "ff00::/8")),
+            not(ipv4_is_in_any_range(SucceededFrom, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10", "0.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32")))
+| project-away Run, Successes
+| order by Failures desc, SucceededAt asc
+
+// --- H-AGT-081  A Citrix ICA launch from an address the user's gateway log-on did not come from
+// Unit 42 (2026-07-30) found an actor searching NetScaler memory taken through CVE-2026-3055 for
+// session cookies (NSC_AAAC=); H-AGT-060 looks for one gateway session id used from two addresses.
+// This reads the step after it, a published desktop or application started over ICA. NetScaler
+// writes the gateway log-on as SSLVPN LOGIN ("User <name> - Client_ip <address>") and each launch as
+// SSLVPN ICASTART ("Source <address>:<port> - Destination <VDA>:<port> - ... - username:domainname
+// <user>:<domain> - applicationName <name>"), formats from NetScaler's syslog message reference and
+// Citrix article CTX550269, whose example launch line carries no session id; so the two are joined
+// on the user and the address. A launch with no log-on by that user from that address in the 24
+// hours before it is listed: a stolen cookie or ICA file used from the thief's address shows so,
+// and so does a user whose address changed between log-on and launch (a mobile network, a VPN that
+// reconnects) or who logged on more than a day before. Session ends are not read: CTX550269 shows no
+// line when an application closes. Native ICA reached from the internet without the gateway is in
+// H-AGT-077. Needs Microsoft's Citrix ADC solution, whose CitrixADCEvent parser H-AGT-060 also
+// calls. Names are compared bare and lower case, a DOMAIN\ prefix and an @domain or :domain suffix
+// dropped. ATT&CK T1550.004, T1133.
+let launches = CitrixADCEvent()
+| where TimeGenerated > ago(7d)
+| where Feature =~ "SSLVPN" and MessageType =~ "ICASTART"
+| extend Address = extract(@"Source (\S+):\d+ ", 1, SyslogMessage), Name = tolower(extract(@"username:domainname\s*([^:\s]+)", 1, SyslogMessage)),
+         Application = extract(@"applicationName (.*?) - startTime", 1, SyslogMessage), Vda = extract(@"Destination (\S+):\d+ ", 1, SyslogMessage)
+| extend Name = tostring(split(tostring(split(Name, "\\")[(-1)]), "@")[0])
+| where isnotempty(Address) and isnotempty(Name)
+| project LaunchTime = TimeGenerated, Computer, Name, Address, Application, Vda;
+let logons = CitrixADCEvent()
+| where TimeGenerated > ago(8d)
+| where Feature =~ "SSLVPN" and MessageType =~ "LOGIN"
+| extend Address = extract(@"Client_ip (\S+) ", 1, SyslogMessage), Name = tolower(extract(@"User (\S+) - Client_ip", 1, SyslogMessage))
+| extend Name = tostring(split(tostring(split(Name, "\\")[(-1)]), "@")[0])
+| project LogonTime = TimeGenerated, Name, Address;
+launches
+| join kind=leftouter logons on Name, Address
+| extend Matched = iff(isnotnull(LogonTime) and LogonTime between ((LaunchTime - 24h) .. LaunchTime), 1, 0)
+| summarize Matched = max(Matched) by LaunchTime, Computer, Name, Address, Application, Vda
+| where Matched == 0
+| summarize Launches = count(), Applications = make_set(Application, 10), Vdas = make_set(Vda, 10), FirstSeen = min(LaunchTime),
+            LastSeen = max(LaunchTime) by Computer, Name, Address
 | order by FirstSeen asc

@@ -1,0 +1,77 @@
+# Log lines the non-web hunts read, kept so that their patterns are tested where no server is installed.
+#
+# The ftp-sftp section was captured on 2026-12-06 from vsftpd 3.0.5 (Ubuntu 3.0.5-0ubuntu3.1,
+# syslog_enable=YES, xferlog_enable=YES) and OpenSSH 9.6p1 (Subsystem sftp internal-sftp -l INFO,
+# LogLevel INFO), through rsyslog 8.2312, on one test host. The clients were lftp (FTP from 127.0.0.2:
+# three wrong passwords, a log-on, then a script, a text file, a text file renamed to .php, a
+# download, a folder and a delete), the OpenSSH sftp client (from 127.0.0.1: a script, a web.config,
+# a text file, a read, the text file renamed to .php, a folder), paramiko (from 127.0.0.2: one text
+# file) and the OpenSSH sftp client again (from 127.0.0.2: an authorized_keys file). Nothing here
+# was edited.
+#
+# The netscaler section was NOT captured from an appliance. Each line is written from the formats
+# in NetScaler's syslog message reference (13.0: SSLVPN LOGIN, SSLVPN ICASTART) and the example
+# lines in Citrix article CTX550269, with documentation addresses, and a time in front for the
+# test to order by. The jdoe log-on with a domain prefix and the ann log-on with a domain suffix
+# are cases for the name rule, not lines Citrix shows.
+#
+## ftp-sftp
+2026-12-06T22:04:16.823357+00:00 vm vsftpd[3230]: pam_unix(vsftpd:auth): authentication failure; logname= uid=0 euid=0 tty=ftp ruser=ftptest rhost=127.0.0.2  user=ftptest
+2026-12-06T22:04:19.059263+00:00 vm vsftpd[3230]: [ftptest] FAIL LOGIN: Client "127.0.0.2"
+2026-12-06T22:04:20.097294+00:00 vm vsftpd[3234]: pam_unix(vsftpd:auth): authentication failure; logname= uid=0 euid=0 tty=ftp ruser=ftptest rhost=127.0.0.2  user=ftptest
+2026-12-06T22:04:21.881653+00:00 vm vsftpd[3234]: [ftptest] FAIL LOGIN: Client "127.0.0.2"
+2026-12-06T22:04:22.920337+00:00 vm vsftpd[3238]: pam_unix(vsftpd:auth): authentication failure; logname= uid=0 euid=0 tty=ftp ruser=ftptest rhost=127.0.0.2  user=ftptest
+2026-12-06T22:04:24.644856+00:00 vm vsftpd[3238]: [ftptest] FAIL LOGIN: Client "127.0.0.2"
+2026-12-06T22:04:25.688422+00:00 vm vsftpd[3243]: [ftptest] OK LOGIN: Client "127.0.0.2"
+2026-12-06T22:04:25.690963+00:00 vm vsftpd[3245]: [ftptest] OK UPLOAD: Client "127.0.0.2", "/home/ftptest/shell.php", 17 bytes, 49.56Kbyte/sec
+2026-12-06T22:04:25.692409+00:00 vm vsftpd[3245]: [ftptest] OK UPLOAD: Client "127.0.0.2", "/home/ftptest/notes.txt", 6 bytes, 15.75Kbyte/sec
+2026-12-06T22:04:25.693237+00:00 vm vsftpd[3245]: [ftptest] OK UPLOAD: Client "127.0.0.2", "/home/ftptest/a.txt", 6 bytes, 26.04Kbyte/sec
+2026-12-06T22:04:25.693522+00:00 vm vsftpd[3245]: [ftptest] OK RENAME: Client "127.0.0.2", "/home/ftptest/a.txt /home/ftptest/a.php"
+2026-12-06T22:04:25.694349+00:00 vm vsftpd[3245]: [ftptest] OK DOWNLOAD: Client "127.0.0.2", "/home/ftptest/notes.txt", 6 bytes, 19.47Kbyte/sec
+2026-12-06T22:04:25.694542+00:00 vm vsftpd[3245]: [ftptest] OK MKDIR: Client "127.0.0.2", "/home/ftptest/wwwroot"
+2026-12-06T22:04:25.694854+00:00 vm vsftpd[3245]: [ftptest] OK DELETE: Client "127.0.0.2", "/home/ftptest/notes.txt"
+2026-12-06T22:04:25.865321+00:00 vm sshd[3249]: Accepted password for ftptest from 127.0.0.1 port 43176 ssh2
+2026-12-06T22:04:25.866303+00:00 vm sshd[3249]: pam_unix(sshd:session): session opened for user ftptest(uid=30033) by ftptest(uid=0)
+2026-12-06T22:04:25.925804+00:00 vm internal-sftp[3261]: session opened for local user ftptest from [127.0.0.1]
+2026-12-06T22:04:25.927173+00:00 vm internal-sftp[3261]: open "/home/ftptest/shell.php" flags WRITE,CREATE,TRUNCATE mode 0644
+2026-12-06T22:04:25.927841+00:00 vm internal-sftp[3261]: close "/home/ftptest/shell.php" bytes read 0 written 17
+2026-12-06T22:04:25.928136+00:00 vm internal-sftp[3261]: open "/home/ftptest/web.config" flags WRITE,CREATE,TRUNCATE mode 0644
+2026-12-06T22:04:25.928426+00:00 vm internal-sftp[3261]: close "/home/ftptest/web.config" bytes read 0 written 17
+2026-12-06T22:04:25.928560+00:00 vm internal-sftp[3261]: open "/home/ftptest/notes.txt" flags WRITE,CREATE,TRUNCATE mode 0644
+2026-12-06T22:04:25.928827+00:00 vm internal-sftp[3261]: close "/home/ftptest/notes.txt" bytes read 0 written 6
+2026-12-06T22:04:25.929176+00:00 vm internal-sftp[3261]: open "/home/ftptest/notes.txt" flags READ mode 0666
+2026-12-06T22:04:25.929722+00:00 vm internal-sftp[3261]: close "/home/ftptest/notes.txt" bytes read 6 written 0
+2026-12-06T22:04:25.929891+00:00 vm internal-sftp[3261]: posix-rename old "/home/ftptest/notes.txt" new "/home/ftptest/notes.php"
+2026-12-06T22:04:25.930034+00:00 vm internal-sftp[3261]: mkdir name "/home/ftptest/uploads" mode 0777
+2026-12-06T22:04:25.930178+00:00 vm internal-sftp[3261]: session closed for local user ftptest from [127.0.0.1]
+2026-12-06T22:04:25.930540+00:00 vm sshd[3260]: Received disconnect from 127.0.0.1 port 43176:11: disconnected by user
+2026-12-06T22:04:25.930684+00:00 vm sshd[3260]: Disconnected from user ftptest 127.0.0.1 port 43176
+2026-12-06T22:04:25.931052+00:00 vm sshd[3249]: pam_unix(sshd:session): session closed for user ftptest
+2026-12-06T22:04:26.075922+00:00 vm sshd[3264]: Accepted password for ftptest from 127.0.0.2 port 54587 ssh2
+2026-12-06T22:04:26.077001+00:00 vm sshd[3264]: pam_unix(sshd:session): session opened for user ftptest(uid=30033) by ftptest(uid=0)
+2026-12-06T22:04:26.130124+00:00 vm internal-sftp[3277]: session opened for local user ftptest from [127.0.0.2]
+2026-12-06T22:04:26.130596+00:00 vm internal-sftp[3277]: open "/home/ftptest/readme.txt" flags WRITE,CREATE,TRUNCATE mode 0666
+2026-12-06T22:04:26.130999+00:00 vm internal-sftp[3277]: close "/home/ftptest/readme.txt" bytes read 0 written 2
+2026-12-06T22:04:26.151131+00:00 vm internal-sftp[3277]: session closed for local user ftptest from [127.0.0.2]
+2026-12-06T22:04:26.151365+00:00 vm sshd[3264]: pam_unix(sshd:session): session closed for user ftptest
+2026-12-06T22:04:26.304597+00:00 vm sshd[3281]: Accepted password for ftptest from 127.0.0.2 port 57347 ssh2
+2026-12-06T22:04:26.305628+00:00 vm sshd[3281]: pam_unix(sshd:session): session opened for user ftptest(uid=30033) by ftptest(uid=0)
+2026-12-06T22:04:26.361815+00:00 vm internal-sftp[3293]: session opened for local user ftptest from [127.0.0.2]
+2026-12-06T22:04:26.362486+00:00 vm internal-sftp[3293]: mkdir name "/home/ftptest/.ssh" mode 0777
+2026-12-06T22:04:26.362729+00:00 vm internal-sftp[3293]: sent status No such file
+2026-12-06T22:04:26.362850+00:00 vm internal-sftp[3293]: open "/home/ftptest/.ssh/authorized_keys" flags WRITE,CREATE,TRUNCATE mode 0644
+2026-12-06T22:04:26.363114+00:00 vm internal-sftp[3293]: close "/home/ftptest/.ssh/authorized_keys" bytes read 0 written 83
+2026-12-06T22:04:26.363231+00:00 vm internal-sftp[3293]: session closed for local user ftptest from [127.0.0.2]
+2026-12-06T22:04:26.363630+00:00 vm sshd[3292]: Received disconnect from 127.0.0.2 port 57347:11: disconnected by user
+2026-12-06T22:04:26.363755+00:00 vm sshd[3292]: Disconnected from user ftptest 127.0.0.2 port 57347
+2026-12-06T22:04:26.364098+00:00 vm sshd[3281]: pam_unix(sshd:session): session closed for user ftptest
+## netscaler
+2026-12-01T09:00:00Z <local0.info> 192.0.2.10 12/01/2026:09:00:00 GMT ns 0-PPE-0 : default SSLVPN LOGIN 36493 0 : Context staff2@198.51.100.7 - SessionId: 1767 - User staff2 - Client_ip 198.51.100.7 - Nat_ip "Mapped Ip" - Vserver 192.0.2.20:443 - Browser_type "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" - SSLVPN_client_type ICA - Group(s) "N/A"
+2026-12-01T09:01:00Z <local0.info> 192.0.2.10 12/01/2026:09:01:00 GMT ns 0-PPE-0 : default SSLVPN ICASTART 37373 0 : Source 198.51.100.7:54148 - Destination 10.20.0.15:2598 - customername  - username:domainname staff2:test.lab - applicationName Win2022 Desktop - startTime "12/01/2026:09:01:00 " - connectionId 7949858
+2026-12-01T09:30:00Z <local0.info> 192.0.2.10 12/01/2026:09:30:00 GMT ns 0-PPE-0 : default SSLVPN ICASTART 37390 0 : Source 203.0.113.66:61022 - Destination 10.20.0.15:2598 - customername  - username:domainname staff2:test.lab - applicationName Win2022 Desktop - startTime "12/01/2026:09:30:00 " - connectionId 794a011
+2026-12-01T10:00:00Z <local0.info> 192.0.2.10 12/01/2026:10:00:00 GMT ns 0-PPE-0 : default SSLVPN LOGIN 36510 0 : Context TESTLAB\jdoe@198.51.100.9 - SessionId: 1771 - User TESTLAB\jdoe - Client_ip 198.51.100.9 - Nat_ip "Mapped Ip" - Vserver 192.0.2.20:443 - Browser_type "Mozilla/5.0 (Macintosh)" - SSLVPN_client_type ICA - Group(s) "N/A"
+2026-12-01T10:05:00Z <local0.info> 192.0.2.10 12/01/2026:10:05:00 GMT ns 0-PPE-0 : default SSLVPN ICASTART 37402 0 : Source 198.51.100.9:50311 - Destination 10.20.0.16:1494 - customername  - username:domainname jdoe:test.lab - applicationName Excel - startTime "12/01/2026:10:05:00 " - connectionId 794a0c2
+2026-11-30T08:00:00Z <local0.info> 192.0.2.10 11/30/2026:08:00:00 GMT ns 0-PPE-0 : default SSLVPN LOGIN 36001 0 : Context ann@test.lab@198.51.100.10 - SessionId: 1702 - User ann@test.lab - Client_ip 198.51.100.10 - Nat_ip "Mapped Ip" - Vserver 192.0.2.20:443 - Browser_type "Mozilla/5.0 (X11; Linux x86_64)" - SSLVPN_client_type ICA - Group(s) "N/A"
+2026-12-01T09:00:00Z <local0.info> 192.0.2.10 12/01/2026:09:00:00 GMT ns 0-PPE-0 : default SSLVPN ICASTART 37374 0 : Source 198.51.100.10:49152 - Destination 10.20.0.17:2598 - customername  - username:domainname ann:test.lab - applicationName Win2022 Desktop - startTime "12/01/2026:09:00:00 " - connectionId 7949860
+2026-12-01T12:00:00Z <local0.info> 192.0.2.10 12/01/2026:12:00:00 GMT ns 0-PPE-0 : default SSLVPN LOGIN 36620 0 : Context ann@test.lab@198.51.100.10 - SessionId: 1790 - User ann@test.lab - Client_ip 198.51.100.10 - Nat_ip "Mapped Ip" - Vserver 192.0.2.20:443 - Browser_type "Mozilla/5.0 (X11; Linux x86_64)" - SSLVPN_client_type ICA - Group(s) "N/A"
+2026-12-01T12:01:00Z <local0.info> 192.0.2.10 12/01/2026:12:01:00 GMT ns 0-PPE-0 : default SSLVPN ICASTART 37630 0 : Source 198.51.100.10:49170 - Destination 10.20.0.17:2598 - customername  - username:domainname ann:test.lab - applicationName Win2022 Desktop - startTime "12/01/2026:12:01:00 " - connectionId 7949861

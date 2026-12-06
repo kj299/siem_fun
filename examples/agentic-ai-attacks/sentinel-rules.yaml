@@ -119,7 +119,9 @@ kind: Scheduled
 id: a5c1f958-ff46-5112-89fb-a543e637f219
 name: R-B-AGT-005 Agentic intrusion - web server spawns a process it never has
 description: 'A web-server process producing a child it has not produced on this host in 14 days, on a host with >=7 days of history (port of Morpheus R-B-L7-004 process-ancestry novelty). Webshell execution
-  after agent-driven upload / SQLi / deserialization (NorForge via GridinSoft; CERT-In). Status: needs_validation.'
+  after agent-driven upload / SQLi / deserialization (NorForge via GridinSoft; CERT-In). Two differences from its sources, both on purpose: 14 days where the Splunk rule and Morpheus remember 30, because a
+  scheduled rule reads at most 14 days (Microsoft Learn, scheduled-rules-overview), so a pair last seen 15 to 30 days ago is new here and not there; and novelty per host only, where Morpheus also asks the
+  host''s peer group and weights by integrity level and host criticality. Status: needs_validation.'
 severity: High
 status: Available
 requiredDataConnectors:
@@ -137,14 +139,14 @@ relevantTechniques:
 - T1505
 - T1059
 query: |
-  let webParents = dynamic(["w3wp.exe","httpd.exe","httpd","nginx.exe","nginx","php-cgi.exe","php-fpm","apache2","tomcat9.exe","java.exe","java","node.exe","node"]);
+  let webParents = dynamic(["w3wp.exe","httpd","httpd.exe","apache2","nginx","nginx.exe","lighttpd","java","java.exe","jspawnhelper","node","node.exe"]);
   let recent = 1h;
   let hostAge = DeviceProcessEvents
       | where TimeGenerated > ago(14d)
       | summarize HostFirstSeen = min(TimeGenerated) by DeviceId;
   DeviceProcessEvents
   | where TimeGenerated > ago(14d)
-  | where InitiatingProcessFileName in~ (webParents)
+  | where InitiatingProcessFileName in~ (webParents) or InitiatingProcessFileName startswith "php" or InitiatingProcessFileName startswith "tomcat"
   | summarize PairFirstSeen = min(TimeGenerated), Count = count(),
               CommandLines = make_set(ProcessCommandLine, 10), AccountName = any(AccountName)
               by DeviceId, DeviceName, Parent = tolower(InitiatingProcessFileName), Child = tolower(FileName)
@@ -265,7 +267,7 @@ relevantTechniques:
 - T1102
 query: |
   let llm = dynamic(["api.deepseek.com","open.bigmodel.cn","api.x.ai","api.anthropic.com","xcai.pro","api.openai.com","generativelanguage.googleapis.com"]);
-  let webParents = dynamic(["w3wp.exe","httpd.exe","httpd","nginx.exe","nginx","php-cgi.exe","php-fpm","apache2","tomcat9.exe","java.exe","java","node.exe","node"]);
+  let webParents = dynamic(["w3wp.exe","httpd","httpd.exe","apache2","nginx","nginx.exe","lighttpd","java","java.exe","jspawnhelper","node","node.exe"]);
   let ipmap = DeviceNetworkInfo
       | where TimeGenerated > ago(2d)
       | mv-expand Addr = IPAddresses
@@ -279,7 +281,8 @@ query: |
       | join kind=inner ipmap on Ip
       | summarize TRecon = min(W) by DeviceId, DeviceName, AttackerIp;
   let exec = DeviceProcessEvents
-      | where TimeGenerated > ago(14d) and InitiatingProcessFileName in~ (webParents)
+      | where TimeGenerated > ago(14d)
+      | where InitiatingProcessFileName in~ (webParents) or InitiatingProcessFileName startswith "php" or InitiatingProcessFileName startswith "tomcat"
       | summarize TExec = min(TimeGenerated) by DeviceId, Parent = tolower(InitiatingProcessFileName), Child = tolower(FileName)
       | where TExec > ago(2d);
   let egress = DeviceNetworkEvents

@@ -105,6 +105,98 @@ ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
 
+## Developments since 2026-12-05 (as of 2026-12-06)
+
+Added on 2026-12-06 in two parts: hunts for the services a web log never
+sees, and a comparison of this pack with the two repositories it ports from
+and feeds (kj299/Morpheus and kj299/threat-intel). No new intrusion is
+reported here.
+
+**Non-web protocols: FTP, SFTP and SSH, SMB, RDP, WinRM, Citrix ICA,
+databases and VPN.** Amazon (2026-11-20, the Cairn entry further down) saw
+agents try more than 30,000 credential combinations against SSH, a network
+storage device and a VPN server, and spend 16 hours on an open Redis
+server: three of those services are ones no web log sees. Read by log
+source:
+
+- **Firewall and flow logs, every protocol by its port.** H-AGT-077 lists
+  each public address the firewall allowed to three or more of your
+  remote-access, file-transfer, database or VPN services in 7 days, and any
+  that reached Citrix ICA (1494) or its session-reliability port (2598) at
+  all: a deployment published through a gateway carries ICA inside TLS on
+  443, so those ports answering from outside means they are exposed.
+  H-AGT-078 reads the inside: one internal host reaching three or more
+  others over SSH, SMB, RDP or WinRM in 15 minutes, listed only on the
+  first day it does so in 14 days, from Defender's network events or the
+  firewall. A port names a service by convention only, and neither hunt can
+  tell whether a log-on worked.
+- **Authentication logs: SSH, RDP, VPN, any log-on a parser normalizes.**
+  H-AGT-080 ports Morpheus R-D-L5-009: a log-on that ends a run of three or
+  more failures for the same account, from a public address. It reads the
+  ASIM authentication parser on Sentinel (OpenSSH comes in through
+  `_Im_Authentication_Sshd`) and the CIM Authentication data model on
+  Splunk, so it covers what each normalizes: Windows log-ons, RDP included,
+  sshd, and VPN concentrators with a parser or add-on. The failures may come
+  from many addresses; only the success's is tested.
+- **FTP and SFTP server logs.** H-AGT-079 lists each session that wrote a
+  server-side script, an executable, `web.config`, `.htaccess`,
+  `sitecustomize.py` (the file Cairn's agents wrote in Amazon's case) or an
+  `authorized_keys` file, by upload or by rename. It reads the servers' own
+  lines: vsftpd's `OK UPLOAD` and `OK RENAME`, and OpenSSH internal-sftp's
+  `open ... flags WRITE` and `rename`. Both depend on settings that are off
+  by default:
+  - vsftpd writes transfers only with `xferlog_enable=YES`, and with
+    `syslog_enable=YES` writes them to syslog instead of its own file,
+    which is what Sentinel's `Syslog` table and the Splunk placeholder
+    `<FTP_INDEX>` read.
+  - OpenSSH logs SFTP file operations only at `INFO`:
+    `Subsystem sftp internal-sftp -l INFO` in `sshd_config`. Without it a
+    session shows its log-on and nothing it did.
+
+  The patterns were tested on lines vsftpd 3.0.5 and OpenSSH 9.6p1 wrote
+  (`scripts/tests/nonweb-hunt-log-lines.txt`). A session is the run of lines
+  from one server process, split at each SFTP log-on.
+- **Citrix NetScaler, ICA through the gateway.** H-AGT-081 lists an ICA
+  launch (`SSLVPN ICASTART`) from an address the same user's gateway log-on
+  (`SSLVPN LOGIN`) did not come from in the 24 hours before: a launch
+  ticket used from somewhere else. The line formats are Citrix's syslog
+  reference for NetScaler 13.0, read through Microsoft's `CitrixADCEvent`
+  parser on Sentinel. Citrix (CTX550269) shows the launch line carries no
+  session ID, so the hunt joins on name and address, and a user whose NAT
+  address changes is listed too. No line is written when an application
+  closes.
+- **Not hunted, worth a manual look.** Zeek's `ssh.log` records each
+  client's version banner in `client`. Python's paramiko announces itself
+  there (`SSH-2.0-paramiko_<version>`), as do other libraries an agent may
+  use instead of an interactive client. Ordinary automation uses the same
+  libraries, so no hunt reads the banner: compare the clients reaching your
+  SSH servers with the ones you expect.
+
+What these cannot see: anything inside an encrypted session (SFTP, FTPS,
+RDP, ICA), what a database connection did (only that it was allowed), and a
+log-on that worked at the first try with a stolen credential.
+
+**Drift between this pack, Morpheus and threat-intel.**
+
+- R-B-AGT-005 named `tomcat9.exe` and `php-fpm`, which miss Tomcat 10 and
+  11's service binaries (Tomcat10 and Tomcat11 in Apache's Windows service
+  how-to) and Debian's `php-fpm8.2`. Its lists now read as the hunts' do,
+  names plus `php` and `tomcat` by prefix, and H-AGT-013 and H-AGT-065
+  gained `tomcat`, since Tomcat's Windows service runs Java inside it. Its
+  Sentinel copy remembers 14 days against Splunk's 30, the most a scheduled
+  rule may read, and both judge novelty per host where Morpheus also asks
+  the host's peer group.
+- R-B-AGT-005-M read `parent_image_path`, a column Morpheus's layer 7
+  contract does not carry; it now reads `endpoint_pair`, the
+  `parent -> child` text the contract does. R-C-AGT-003-M regains three
+  conditions of the Morpheus rule it ports, R-C-002: the settled host, the
+  `community_id` join and the 120 second tolerance.
+- H-AGT-067 now reads the approval-off flags each vendor documents for
+  Claude Code, Codex, Gemini CLI, Copilot CLI, Kiro and Amazon Q, Aider and
+  Grok Build (where Cursor's CLI documentation now redirects). Its comment
+  names those left out and why: flags other programs take too, and Codex's
+  `--full-auto`, which is removed and kept the sandbox on.
+
 ## Developments since 2026-12-04 (as of 2026-12-05)
 
 Added in a review on 2026-12-05 that went back to defaults Elastic Security
@@ -886,7 +978,8 @@ the ATT&CK 20.1 catalogue.
   [splunk-savedsearches.conf](../../examples/agentic-ai-attacks/splunk-savedsearches.conf)
   (CIM-based Splunk saved searches and baseline builders, plus two chained
   rules), [splunk-morpheus-native.conf](../../examples/agentic-ai-attacks/splunk-morpheus-native.conf)
-  (variants for an estate running the NVIDIA Morpheus behavioral pipeline),
+  (variants for an estate running the kj299/Morpheus behavioral pipeline,
+  a fork of NVIDIA Morpheus),
   [sentinel-rules.yaml](../../examples/agentic-ai-attacks/sentinel-rules.yaml)
   (Microsoft Sentinel scheduled analytic rules), and
   [hunting.kql](../../examples/agentic-ai-attacks/hunting.kql) -- including
