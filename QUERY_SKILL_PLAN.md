@@ -1236,7 +1236,21 @@ grading, the first run since the nineteenth with no spec change. Fixtures 8
 to 10 load skills whose files did not change and were not re-run. No answer
 drew on the new section, and no fixture asks about it.
 
-Twelve fixture defects and two skill-content gaps across twenty-two runs. Both gaps
+Twenty-third run, 2026-12-07, by subagents, because agentic-ai-attacks.md
+changed: a sourcing correction, not new content. Every claim, indicator,
+hunt leg and technique row that rested only on a source the pack no longer
+cites was re-sourced to a non-excluded one (the framework's own source
+code, Elastic, The Hunter's Ledger, Microsoft, Hunt.io) or dropped, and a
+section dated 2026-12-07 lists what went where. Fixtures 1 to 7 and 11 to 21
+re-run from rebuilt inputs, one fresh subagent each: 18 of 18 on the first
+grading, no spec change. Two technique-table cells (T1047, T1071.001) were
+reworded after the inputs were built; the inputs were rebuilt at once, but
+most answers had already been written from the earlier wording. No fixture
+asks about either row, and no answer names them. Fixtures 8 to 10 load
+skills whose files did not change and were not re-run. No answer drew on
+the new section, and no fixture asks about it.
+
+Twelve fixture defects and two skill-content gaps across twenty-three runs. Both gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
 hunt. Nothing on the list of uncovered items remains; what a fixture still
