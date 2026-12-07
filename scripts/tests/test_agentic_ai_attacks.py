@@ -1889,7 +1889,6 @@ class FileEventActionTests(unittest.TestCase):
 
     # A detection that only asks whether a file or a hash was ever seen may read every action.
     ANY_FILE_ACTION = {
-        "H-AGT-014": "implant file names: presence in any event is the signal",
         "H-AGT-019": "task artifact paths: presence in any event is the signal",
         "R-D-AGT-006": "side-load artifact names: presence is the signal",
         "R-D-AGT-012": "hash sweep: a listed hash in any file event is a match",
