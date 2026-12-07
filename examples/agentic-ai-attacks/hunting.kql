@@ -71,15 +71,17 @@ DeviceFileEvents
 | where DatabaseWrites > 0 or Files >= 3
 | order by DatabaseWrites desc, Files desc, Deleted desc
 
-// --- H-AGT-014  CyberStrikeAI implant artifacts (Kaspersky Securelist 2026-11-02) -------------
-// Beacon and tool names, the SystemUpdate persistence pair, comsvcs MiniDump of LSASS and certutil
-// payload decoding, scored by how many distinct signals a host shows. The strongest network tell,
-// the X-Implant-Token header on every implant HTTP request, needs proxy or NDR logs that keep
-// request headers, so it is not queried here.
-let names = dynamic(["svchosts.exe", "svcmon32.exe", "wdiag2.exe"]);
+// --- H-AGT-014  CyberStrikeAI implant persistence and operator steps (source; Elastic 2026-11-13; The Hunter's Ledger 2026-11-12)
+// The implant's two Windows persistence options, both named SystemUpdate: an onlogon scheduled task
+// (schtasks /create /tn "SystemUpdate") and a value under the HKCU Run key (beacon.go.tmpl in the
+// framework's source; Elastic lists the same name). Beside them, two steps an independent
+// researcher saw in one CyberStrikeAI operator's open directory (The Hunter's Ledger, INV-2026-080):
+// rundll32 comsvcs.dll, MiniDump against LSASS, run through a remote service named LsassDump, and
+// certutil -decode of base64 pushed in 900- and 4,000-character chunks. Each alone is common; the
+// hunt scores how many distinct signals a host shows. The strongest network tell, the
+// X-Implant-Token header on every beacon request, needs proxy or NDR logs that keep request headers;
+// H-AGT-015 reads it there.
 union
-  (DeviceFileEvents | where TimeGenerated > ago(30d) | where FileName in~ (names)
-     | project TimeGenerated, DeviceName, Signal = strcat("file ", tolower(FileName)), Detail = FolderPath),
   (DeviceProcessEvents | where TimeGenerated > ago(30d)
      | where (FileName =~ "schtasks.exe" and ProcessCommandLine has "SystemUpdate" and ProcessCommandLine has "create")
           or (FileName =~ "rundll32.exe" and ProcessCommandLine has "comsvcs" and ProcessCommandLine has "MiniDump")
@@ -98,8 +100,9 @@ union
 // logs request headers (<PROXY_HEADERS_TABLE>, e.g. a Zscaler/Netskope custom table or Defender
 // for Cloud Apps); the domain and user-agent matches run on standard tables. A host of yours
 // emitting any of these is likely running the framework. The header leg also reads X-Implant-Token,
-// which CyberStrikeAI's implant sends on every request to its C2 with a value fixed per server
-// (Kaspersky 2026-11-02): a host sending it carries the implant.
+// which CyberStrikeAI's beacon sets on every request to its listener (beacon.go.tmpl in the
+// framework's source, read in the Sycun/CyberStrikeAI fork): a host sending it carries the implant.
+// The listener also accepts the token in a Cookie, for malleable profiles, and that form is not read.
 let fw_hosts = dynamic(["strix.ai", "strix.gateway.scarf.sh", "update.pentagi.com", "support.pentagi.com"]);
 let fw_ua = dynamic(["langfuse golang sdk", "artex-selfupdate"]);
 union isfuzzy=true
@@ -1560,7 +1563,7 @@ _Im_WebSession(starttime=ago(7d))
 | where Families >= 3 and Requests >= 20
 | order by Requests desc
 
-// ===== Added 2026-12-05: framework defaults read at source (Elastic, Kaspersky, Cairn, HexStrike, PentAGI)
+// ===== Added 2026-12-05: framework defaults read at source (Elastic, CyberStrikeAI, Cairn, HexStrike, PentAGI)
 // ===== that the pack had cited and not hunted, and Elastic's user-agent rule ported to identity logs ===
 
 // --- H-AGT-067  Coding-agent CLI run headless with its approval prompts off (Elastic 2026-11-13; Cairn source)
@@ -1693,12 +1696,12 @@ union
 | extend ShellsOrInterpreters = array_length(set_intersect(Processes, shells))
 | order by ShellsOrInterpreters desc, Connections desc
 
-// --- H-AGT-070  Beacon persistence in a crontab @reboot entry or in ~/.bashrc (Kaspersky 2026-11-02; Elastic 2026-11-13)
-// Kaspersky, on CyberStrikeAI in the wild: "Agent persistence on Linux systems is also implemented in
-// two ways - by adding the entry @reboot <path_to_beacon> & to the user's crontab ... or by adding
-// the line (nohup <path_to_beacon> &>/dev/null &) to ~/.bashrc", and the connected model chooses
-// which. Elastic, from the framework's source: "a .bashrc line ending in # cs, or an @reboot cron
-// entry that launches the implant binary and carries no marker of its own". Two signals per host: a
+// --- H-AGT-070  Beacon persistence in a crontab @reboot entry or in ~/.bashrc (source; Elastic 2026-11-13)
+// CyberStrikeAI's beacon persists on Linux in one of two ways (beacon.go.tmpl in the framework's
+// source): the cron entry "@reboot <path> &", added through crontab -l | sort -u | crontab -, or the
+// line "(nohup <path> &>/dev/null &) # cs" appended to ~/.bashrc. Elastic, from the same source:
+// "a .bashrc line ending in # cs, or an @reboot cron entry that launches the implant binary and
+// carries no marker of its own". Two signals per host: a
 // command line that writes either, and a write to .bashrc or to a cron spool file by any process,
 // named with its writer. Configuration management, package installs and a person editing their own
 // .bashrc write these files too, so read the writer before the file.
@@ -1914,9 +1917,10 @@ union isfuzzy=true
 // that nothing else read: the three JA4 client fingerprints WorkOS published for the ARTEX agent
 // (2026-11-06); the self-signed certificate on an ARTEX console, subject and issuer C=CN, O=ARTEX
 // (S-RM 2026-11-04); its basic-auth challenge, WWW-Authenticate: Basic realm="ARTEX" (Unit 42
-// 2026-10-30); and the certificate CyberStrikeAI's control panel generates at every start with the
-// framework's name in subject and issuer (Kaspersky 2026-11-02), matched by the name because the
-// certificate is made new each time. No ASIM schema carries a JA4 value, a certificate subject or a
+// 2026-10-30); and the certificate CyberStrikeAI's web panel makes for itself in its self-signed
+// mode, subject and issuer CN=CyberStrikeAI (internal/app/main_server_tls.go in the framework's
+// source), matched by the name because its key and dates differ on every panel. The C2 listener's
+// own certificate takes the listener's name instead, so it is not matched. No ASIM schema carries a JA4 value, a certificate subject or a
 // response header, and the logs that do (Zeek, an NDR sensor, a TLS-inspecting firewall or proxy)
 // name their columns differently, so this reads a placeholder table across every column, with
 // placeholder columns for the two ends. To find the table, a JA4 value starts t13d for TLS 1.3 to a

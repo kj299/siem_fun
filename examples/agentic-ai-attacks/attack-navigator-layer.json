@@ -6,7 +6,7 @@
   "layer": "4.5"
  },
  "domain": "enterprise-attack",
- "description": "Techniques observed in public reporting of operators using open-source agentic offensive frameworks. Score = number of independent evidence rows in examples/agentic-ai-attacks and the reference doc splunk-sentinel-query-builder/references/agentic-ai-attacks.md. Built against ATT&CK v20; T1574.001 (DLL) covers what earlier versions called T1574.002 DLL Side-Loading. Refreshed 2026-11-24: each report published after 2026-11-07 adds one to the score of every technique it evidences; the FBI FLASH consolidates vendor reporting, so it adds rows only for techniques not already present. Refreshed 2026-11-27 for six reports (Microsoft 2026-11-25, Wiz 2026-11-23, Unit 42 2026-11-24 and 2026-11-12, Datadog 2026-11-09, GTIG 2026-11-16) by the same rule. Unit 42 2026-11-24 found no behavioral marker tying its campaigns to a framework and ties one of them to CyberStrikeAI by infrastructure only; its rows are marked unattributed. Corrected 2026-11-28: pairs the sources did not support were removed or moved to a better-fitting technique, evidenced ones that had been left out were added, an entry that only restates a report the row already cites is not counted, tactics use the ATT&CK 20.1 names, and each comment names the Frameworks and Sources of its row in the reference table, which now carries every source earlier comments named (carried forward from those comments, not re-read against their reports; the reference says which rows). A second correction the same day names each report by its date, stops counting Microsoft 2026-11-25 on T1078.004 (it restates Microsoft 2026-10-21), credits Microsoft on all three interpreters its T1059 entry names, and adds T1578.002 for GTIG's jump-host instances. Refreshed 2026-12-04 for Microsoft 2026-12-01 by the same rule: its ISP intrusion, which Microsoft links to a CyberStrikeAI console, adds one to eight techniques and two new ones (T1082, T1090.001); the T1213 it prints is counted on T1213.006 because its text names database queries; its seven other intrusions name no framework and add none. Refreshed 2026-12-05 for Elastic Security Labs 2026-11-13 by the same rule: it read the frameworks' source rather than an intrusion, so it is counted only where the row does not already cite that source; it adds one to T1053.003 and T1546.004 (the # cs marker and the @reboot entry, which Kaspersky saw in the wild) and, with PentAGI's README, adds T1571 for the callback ports each PentAGI flow opens for reverse shells. Its five-second beacon restates the CyberStrikeAI source T1071.001 already cites and adds nothing there.",
+ "description": "Techniques observed in public reporting of operators using open-source agentic offensive frameworks. Score = number of independent evidence rows in examples/agentic-ai-attacks and the reference doc splunk-sentinel-query-builder/references/agentic-ai-attacks.md. Built against ATT&CK v20; T1574.001 (DLL) covers what earlier versions called T1574.002 DLL Side-Loading. Refreshed 2026-11-24: each report published after 2026-11-07 adds one to the score of every technique it evidences; the FBI FLASH consolidates vendor reporting, so it adds rows only for techniques not already present. Refreshed 2026-11-27 for six reports (Microsoft 2026-11-25, Wiz 2026-11-23, Unit 42 2026-11-24 and 2026-11-12, Datadog 2026-11-09, GTIG 2026-11-16) by the same rule. Unit 42 2026-11-24 found no behavioral marker tying its campaigns to a framework and ties one of them to CyberStrikeAI by infrastructure only; its rows are marked unattributed. Corrected 2026-11-28: pairs the sources did not support were removed or moved to a better-fitting technique, evidenced ones that had been left out were added, an entry that only restates a report the row already cites is not counted, tactics use the ATT&CK 20.1 names, and each comment names the Frameworks and Sources of its row in the reference table, which now carries every source earlier comments named (carried forward from those comments, not re-read against their reports; the reference says which rows). A second correction the same day names each report by its date, stops counting Microsoft 2026-11-25 on T1078.004 (it restates Microsoft 2026-10-21), credits Microsoft on all three interpreters its T1059 entry names, and adds T1578.002 for GTIG's jump-host instances. Refreshed 2026-12-04 for Microsoft 2026-12-01 by the same rule: its ISP intrusion, which Microsoft links to a CyberStrikeAI console, adds one to eight techniques and two new ones (T1082, T1090.001); the T1213 it prints is counted on T1213.006 because its text names database queries; its seven other intrusions name no framework and add none. Refreshed 2026-12-05 for Elastic Security Labs 2026-11-13 by the same rule: it read the frameworks' source rather than an intrusion, so it is counted only where the row does not already cite that source; it adds one to T1053.003 and T1546.004 (the # cs marker and the @reboot entry) and, with PentAGI's README, adds T1571 for the callback ports each PentAGI flow opens for reverse shells. Its five-second beacon restates the CyberStrikeAI source T1071.001 already cites and adds nothing there. Refreshed 2026-12-07 when sources based in excluded nations were removed: Kaspersky Securelist 2026-11-02 is no longer cited, so each row that cited it loses the one it added; T1016, T1558.001 and T1558.004 rested on it alone and are gone. Its CyberStrikeAI rows were re-sourced where another source supports them: The Hunter's Ledger 2026-11-12 (one operator's open directory, observed rows only, and T1047 marked inferred) adds one to every row it evidences, Elastic Security Labs 2026-11-13 is counted on T1053.005 and T1547.001, which cite no other reading of the source, and the CyberStrikeAI source is counted on T1113 and is not counted again on T1546.004, where Elastic already reads it.",
  "sorting": 3,
  "layout": {
   "layout": "side",
@@ -18,21 +18,21 @@
   {
    "techniqueID": "T1003.001",
    "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: The Hunter's Ledger 2026-11-12.",
    "enabled": true,
    "showSubtechniques": true
   },
   {
    "techniqueID": "T1003.002",
    "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: The Hunter's Ledger 2026-11-12.",
    "enabled": true,
    "showSubtechniques": true
   },
   {
    "techniqueID": "T1003.006",
-   "score": 3,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: GTIG 2026-10-30; Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-25.",
+   "score": 2,
+   "comment": "Frameworks: ARTEX. Sources: GTIG 2026-10-30; Microsoft Threat Intelligence 2026-11-25.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -46,7 +46,7 @@
   {
    "techniqueID": "T1005",
    "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: The Hunter's Ledger 2026-11-12.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -54,13 +54,6 @@
    "techniqueID": "T1014",
    "score": 1,
    "comment": "Frameworks: CyberStrikeAI. Sources: Wiz 2026-11-23.",
-   "enabled": true,
-   "showSubtechniques": true
-  },
-  {
-   "techniqueID": "T1016",
-   "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -74,7 +67,7 @@
   {
    "techniqueID": "T1021.002",
    "score": 2,
-   "comment": "Frameworks: CyberStrikeAI, unattributed. Sources: Kaspersky Securelist 2026-11-02; Unit 42 2026-11-24.",
+   "comment": "Frameworks: CyberStrikeAI, unattributed. Sources: The Hunter's Ledger 2026-11-12; Unit 42 2026-11-24.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -87,8 +80,8 @@
   },
   {
    "techniqueID": "T1021.006",
-   "score": 2,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-25.",
+   "score": 1,
+   "comment": "Frameworks: ARTEX. Sources: Microsoft Threat Intelligence 2026-11-25.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -102,7 +95,7 @@
   {
    "techniqueID": "T1027",
    "score": 3,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI, unattributed. Sources: Kaspersky Securelist 2026-11-02; F5 Labs 2026-11-23; Unit 42 2026-11-24.",
+   "comment": "Frameworks: ARTEX, CyberStrikeAI, unattributed. Sources: The Hunter's Ledger 2026-11-12; F5 Labs 2026-11-23; Unit 42 2026-11-24.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -122,15 +115,15 @@
   },
   {
    "techniqueID": "T1036.005",
-   "score": 2,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: CrowdStrike 2026-10-29; Kaspersky Securelist 2026-11-02.",
+   "score": 1,
+   "comment": "Frameworks: ARTEX. Sources: CrowdStrike 2026-10-29.",
    "enabled": true,
    "showSubtechniques": true
   },
   {
    "techniqueID": "T1041",
    "score": 2,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02; Zscaler ThreatLabz 2026-10-14.",
+   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: The Hunter's Ledger 2026-11-12; Zscaler ThreatLabz 2026-10-14.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -144,7 +137,7 @@
   {
    "techniqueID": "T1047",
    "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: The Hunter's Ledger 2026-11-12.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -157,15 +150,15 @@
   },
   {
    "techniqueID": "T1053.003",
-   "score": 2,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02; Elastic Security Labs 2026-11-13.",
+   "score": 1,
+   "comment": "Frameworks: CyberStrikeAI. Sources: Elastic Security Labs 2026-11-13.",
    "enabled": true,
    "showSubtechniques": true
   },
   {
    "techniqueID": "T1053.005",
-   "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "score": 2,
+   "comment": "Frameworks: CyberStrikeAI. Sources: The Hunter's Ledger 2026-11-12; Elastic Security Labs 2026-11-13.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -186,7 +179,7 @@
   {
    "techniqueID": "T1059.001",
    "score": 3,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI, unattributed. Sources: Kaspersky Securelist 2026-11-02; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-11-25.",
+   "comment": "Frameworks: ARTEX, CyberStrikeAI, unattributed. Sources: The Hunter's Ledger 2026-11-12; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-11-25.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -228,7 +221,7 @@
   {
    "techniqueID": "T1071.001",
    "score": 2,
-   "comment": "Frameworks: CyberStrikeAI. Sources: CyberStrikeAI source (internal/c2); Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: CyberStrikeAI source (internal/c2); The Hunter's Ledger 2026-11-12.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -291,7 +284,7 @@
   {
    "techniqueID": "T1087.002",
    "score": 3,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: GTIG 2026-10-30; Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-25.",
+   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: GTIG 2026-10-30; The Hunter's Ledger 2026-11-12; Microsoft Threat Intelligence 2026-11-25.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -360,8 +353,8 @@
   },
   {
    "techniqueID": "T1105",
-   "score": 6,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI, unattributed. Sources: GTIG 2026-10-30; Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01.",
+   "score": 5,
+   "comment": "Frameworks: ARTEX, CyberStrikeAI, unattributed. Sources: GTIG 2026-10-30; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -396,7 +389,7 @@
   {
    "techniqueID": "T1113",
    "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: CyberStrikeAI source (internal/c2).",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -438,7 +431,7 @@
   {
    "techniqueID": "T1140",
    "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: The Hunter's Ledger 2026-11-12.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -521,8 +514,8 @@
   },
   {
    "techniqueID": "T1518.001",
-   "score": 3,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI, unattributed. Sources: CrowdStrike 2026-10-29; Kaspersky Securelist 2026-11-02; Unit 42 2026-11-24.",
+   "score": 2,
+   "comment": "Frameworks: ARTEX, unattributed. Sources: CrowdStrike 2026-10-29; Unit 42 2026-11-24.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -549,8 +542,8 @@
   },
   {
    "techniqueID": "T1546.004",
-   "score": 2,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02; Elastic Security Labs 2026-11-13.",
+   "score": 1,
+   "comment": "Frameworks: CyberStrikeAI. Sources: Elastic Security Labs 2026-11-13; CyberStrikeAI source (internal/c2).",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -564,7 +557,7 @@
   {
    "techniqueID": "T1547.001",
    "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: CyberStrikeAI. Sources: Elastic Security Labs 2026-11-13.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -591,8 +584,8 @@
   },
   {
    "techniqueID": "T1552.001",
-   "score": 7,
-   "comment": "Frameworks: ARTEX, CAIRN, CyberStrikeAI, PentAGI, unattributed. Sources: Check Point Research 2026-11-05; Kaspersky Securelist 2026-11-02; CERT-In CIAD-2026-0058 via The Hacker News; Amazon Threat Intelligence 2026-11 (MadPot); Microsoft Threat Intelligence 2026-11-25; Wiz 2026-11-23; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01.",
+   "score": 6,
+   "comment": "Frameworks: ARTEX, CAIRN, CyberStrikeAI, PentAGI, unattributed. Sources: Check Point Research 2026-11-05; CERT-In CIAD-2026-0058 via The Hacker News; Amazon Threat Intelligence 2026-11 (MadPot); Microsoft Threat Intelligence 2026-11-25; Wiz 2026-11-23; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -646,23 +639,9 @@
    "showSubtechniques": true
   },
   {
-   "techniqueID": "T1558.001",
-   "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
-   "enabled": true,
-   "showSubtechniques": true
-  },
-  {
    "techniqueID": "T1558.003",
    "score": 3,
-   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: GTIG 2026-10-30; Kaspersky Securelist 2026-11-02; Microsoft Threat Intelligence 2026-11-25.",
-   "enabled": true,
-   "showSubtechniques": true
-  },
-  {
-   "techniqueID": "T1558.004",
-   "score": 1,
-   "comment": "Frameworks: CyberStrikeAI. Sources: Kaspersky Securelist 2026-11-02.",
+   "comment": "Frameworks: ARTEX, CyberStrikeAI. Sources: GTIG 2026-10-30; The Hunter's Ledger 2026-11-12; Microsoft Threat Intelligence 2026-11-25.",
    "enabled": true,
    "showSubtechniques": true
   },
@@ -968,11 +947,11 @@
  "metadata": [
   {
    "name": "generated",
-   "value": "2026-12-05"
+   "value": "2026-12-07"
   },
   {
    "name": "evidence_rows",
-   "value": "279"
+   "value": "269"
   },
   {
    "name": "attack_catalogue_checked",
