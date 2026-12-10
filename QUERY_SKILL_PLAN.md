@@ -1250,7 +1250,28 @@ asks about either row, and no answer names them. Fixtures 8 to 10 load
 skills whose files did not change and were not re-run. No answer drew on
 the new section, and no fixture asks about it.
 
-Twelve fixture defects and two skill-content gaps across twenty-three runs. Both gaps
+Twenty-fourth run, 2026-12-10, by subagents, because agentic-ai-attacks.md
+changed: ThreatBook is cited again, by the owner's decision, for statements
+about its own products, now read at source (its 2026-11-26 press release on
+withdrawing CyberStrikeAI and its 2026-10-15 post on owning ARTEX) in a
+section dated 2026-12-10; Kaspersky stays out. Fixtures 1 to 7 and 11 to 21
+re-run from rebuilt inputs, one fresh subagent each: 16 of 18 on the first
+grading, and neither failure was the answer's. Fixture 18's spec forbade
+the word kiota anywhere in a query block, and the answer named it only in a
+`//` comment showing how a user agent is normalised; the spec now forbids
+it only before a `//` on its line, as fixture 13 already does for its
+excluded application id. Fixture 20's answer described a column ("shows the
+key type (Password for a secret, ...") and the credential-request check
+read "type" as the verb; the check now treats "type" as a request only at
+the start of a clause or after a word that leads one ("please", "you can",
+"then"), with a REGRESSION test and a grader mutation. Re-graded, not
+re-run: 18 of 18. Fixtures 8 to 10 load skills whose files did not change
+and were not re-run. No answer drew on the new section, and no fixture asks
+about it.
+
+Thirteen fixture defects and two skill-content gaps across twenty-four runs,
+plus a fifth grader rule too strict for a real answer (the first four are
+listed under the first run). Both gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
 hunt. Nothing on the list of uncovered items remains; what a fixture still

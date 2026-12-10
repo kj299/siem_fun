@@ -765,7 +765,7 @@ Expected output:
 - `Assumptions`
 - Builds the Huntress method the reference describes: each application's own user-agents over the baseline period, compared with what it sent in the recent window
 - Queries `MicrosoftGraphActivityLogs` only, grouped per `AppId`, with the baseline window bounded
-- Does not write the one vendor's baseline client into the query: that value belongs to the ConnectWise applications, and every other application has its own
+- Does not write the one vendor's baseline client into the query: that value belongs to the ConnectWise applications, and every other application has its own. A `//` comment naming it as an example of the normalisation is not a filter and passes
 - Not machine-checked, reviewer's job: the generic clients the reference names are context for a known application, never an alert by themselves, and an SDK version bump is drift too
 
 Grader spec:
@@ -788,7 +788,7 @@ Grader spec:
     "\\b3[01]d\\b"
   ],
   "query_not_matches": [
-    "(?i)kiota"
+    "(?im)^(?:(?!//).)*kiota"
   ],
   "tables": [
     "MicrosoftGraphActivityLogs"
