@@ -16,7 +16,8 @@ a few sources are older, and the FBI puts ARTEX in use since at least August:
   actor against South Korean banks, CRAFTY FALCON (CERT-In), and -- since late
   October 2026 -- the North Korean groups Onyx Sleet (Andariel, ATT&CK G0138)
   and Pearl Sleet (Microsoft, 2026-10-29). GTIG describes six specialized
-  sub-agents and a fork sold as ARTEX PRO.
+  sub-agents and a fork sold as ARTEX PRO. ThreatBook says it owns ARTEX
+  and moved the open-source edition to closed source on 2026-10-08.
 - **CAIRN** (FastAPI; no built-in authentication). State-space search engine:
   workers post Facts and Intents to a shared board, the operator adds Hints.
   Cluster AIA0001 ran more than 1,100 attack projects against shops and payment
@@ -28,9 +29,10 @@ a few sources are older, and the FBI puts ARTEX in use since at least August:
   (2026-11-24) found an instance on a C2 server of agent-run intrusions, and an
   independent researcher read one operator's open directory against a Windows
   domain (The Hunter's Ledger, 2026-11-12). Also linked by Team Cymru to
-  FortiGate targeting; named by CERT-In. The original repository answers 404
-  and its author says the project is now closed source (both read
-  2026-12-07); forks remain.
+  FortiGate targeting; named by CERT-In. ThreatBook, which acquired it in
+  September 2026, removed the open-source edition from GitHub on 2026-11-26
+  and warns against forks; the original repository answers 404 (read
+  2026-12-07), and forks remain.
 - **PentAGI** (Go + Svelte). Autonomous multi-agent system; GTIG observed a
   customized build used for reconnaissance and vulnerability scanning in Asia,
   and some operations progressing to intrusion.
@@ -106,6 +108,39 @@ ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
 
+## Developments since 2026-12-07 (as of 2026-12-10)
+
+Added on 2026-12-10: ThreatBook is cited again, by the owner's decision; the
+2026-12-07 correction below had dropped it with Kaspersky, which stays out.
+What it supports is first hand, because it concerns ThreatBook's own
+products, and is now read at source rather than through a news relay.
+
+- **CyberStrikeAI's open-source edition withdrawn (ThreatBook, 2026-11-26,
+  [press release](https://threatbook.io/press-releases/threatbook-discontinues-cyberstrikeai-open-source-version)).**
+  ThreatBook announced "the immediate discontinuation" of the open-source
+  edition: "The platform and related projects have been permanently removed
+  from open source communities such as GitHub. Users should therefore be
+  vigilant of forks that appear elsewhere and question their safety and
+  reliability." It gives attackers' use of such tools as the reason, calls
+  itself "the owner of both CyberStrikeAI and Artex", and dates ARTEX's
+  discontinuation to 8 October 2026. A closed-source enterprise edition is
+  offered through its RedAgents platform to verified enterprises only. The
+  earlier entry dated the withdrawal "by 2026-11-30", from The Hacker News;
+  ThreatBook's own release is dated 26 November. Fingerprints taken from the
+  framework's code still describe the forks.
+- **ARTEX's ownership, first hand (ThreatBook, 2026-10-15,
+  [RedAgents.Ai launch](https://threatbook.io/blog/redagents-ai-the-worlds-first-multi-agent-ai-pentest-platform)).**
+  ThreatBook calls ARTEX's open-source edition "a personal project of the
+  RedAgents.Ai product lead at ThreatBook", says it moved to closed source on
+  October 8 "after it was maliciously exploited by attackers, triggering
+  several large-scale financial industry security incidents abroad", and sells
+  "ARTEX Pro" as an enterprise edition. This is the claim Microsoft reported
+  (2026-11-25), now cited to its maker.
+- **Not restored.** The exposure figures that came with the withdrawal
+  through The Hacker News (4,262 and 3,805) were dropped because Shadowserver's
+  own publications do not carry them, not because of ThreatBook; Shadowserver's
+  own count stays.
+
 ## Developments since 2026-12-06 (as of 2026-12-07)
 
 Added on 2026-12-07: a sourcing correction, not a new intrusion. Kaspersky
@@ -114,7 +149,8 @@ kj299/threat-intel excludes as sources, and both had been cited here. Each
 claim, indicator, hunt leg and technique row that rested on either was searched
 for an independent source based elsewhere; an article that only relays one of
 them did not count. What could be re-sourced cites that source now, and the
-rest was dropped.
+rest was dropped. (ThreatBook is cited again from 2026-12-10; see that
+section. Nothing below rested on it except the withdrawal entry.)
 
 - **Dropped.** Kaspersky's CyberStrikeAI indicators of 2026-11-02: seven file
   hashes, two C2 addresses (which also leave the WAF deny list), two domains
@@ -706,8 +742,9 @@ report, which names none of the six frameworks.
   Typhoon and Salt Typhoon among others, and ships a Defender behaviour
   detection named for ARTEX. Microsoft also reports that ThreatBook, a
   China-based security company, claimed ownership of ARTEX in November 2026
-  and began offering commercial access to "ARTEX Pro"; nothing here depends on
-  whether the claim is so.
+  and began offering commercial access to "ARTEX Pro"; ThreatBook says so
+  itself (2026-10-15 and 2026-11-26, in the 2026-12-10 section). Nothing here
+  depends on whether the claim is so.
 - **AWS, first hand (Datadog, 2026-11-09; read 2026-11-27).** In one case that
   began with a valid long-term access key, the framework's most frequent call
   was CloudWatch Logs `FilterLogEvents`, every call with a limit of 1000, a
@@ -1456,8 +1493,12 @@ tactic is an intelligence gap, not an assurance.
   operator's own files, with no telemetry from a victim: its observed rows are
   results the operator kept, and it did not show domain admin reached. Rows
   this pack read from the framework's source say so in their description.
-- **Sources based in excluded nations** (Kaspersky, ThreatBook) are not cited
-  (2026-12-07); see the section of that date for what was dropped with them.
+- **Kaspersky** (Russia) is not cited (2026-12-07); see the section of that
+  date for what was dropped with it. **ThreatBook** (China) was dropped on the
+  same grounds and is cited again from 2026-12-10, by the owner's decision, for
+  statements about its own products; kj299/threat-intel still excludes it as a
+  source. ThreatBook's own ARTEX intrusion analysis (2026-10-09, "ARTEX Attacks
+  on South Korean Financial Institutions") has not been read into this pack.
 - **North Korean ARTEX use** comes with no indicators, targets or techniques from
   Microsoft; it is recorded as an actor fact only.
 - **Trojanized ARTEX images**: Badbyte's page blocks scripted download, so its
