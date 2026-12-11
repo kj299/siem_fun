@@ -1269,7 +1269,60 @@ re-run: 18 of 18. Fixtures 8 to 10 load skills whose files did not change
 and were not re-run. No answer drew on the new section, and no fixture asks
 about it.
 
-Thirteen fixture defects and two skill-content gaps across twenty-four runs,
+Twenty-fifth run, 2026-12-11, by subagents, because agentic-ai-attacks.md
+changed: a section dated 2026-12-10 on two tools read at their public
+source, the current ARTEX repository and CyberStrike (a TypeScript code
+base that is not CyberStrikeAI and is not added to the six frameworks). It
+names hunts H-AGT-082 to H-AGT-084, two response headers added to
+H-AGT-076, and WAF rules W-AGT-015 to W-AGT-017, and says that an ARTEX
+build made after its identity review sends no user agent of its own.
+Fixtures 1 to 7 and 11 to 21 re-run from rebuilt inputs, one fresh subagent
+each: 18 of 18 on the first grading, no spec change. Fixtures 8 to 10 load
+skills whose files did not change and were not re-run. One answer drew on
+the new section, as fixture 11's did in the twentieth run: asked for a
+user-agent hunt, it kept the published strings and added that they catch a
+default or older build, that a current build draws one of twenty browser
+strings per request, and that H-AGT-082 is the read that remains. That is
+what the section says. No fixture asks for it, so nothing grades it.
+
+The detections behind that section were written and checked before the
+reference was edited, and the checks found six things reading had not:
+
+- H-AGT-076 tested for a basic-auth realm with a pattern that also matched
+  the bearer challenge ARTEX's MCP listener sends, and so named that
+  challenge wrongly. Found while adding the console's two response headers
+  from the source. The bearer challenge is now tested first.
+- H-AGT-083 and W-AGT-016 share one pattern for the markers CyberStrike's
+  inject-probe writes into its payloads. Its first test sample was written
+  here, not taken from the tool, and passed. Read against the tool's own
+  payload file, the pattern missed three of the forms it sends: the call
+  with an escaped first letter, the bracketed call, and the call built by
+  joining two strings. Fixed in the KQL hunt, the Splunk hunt, both
+  ModSecurity rules and the iRule; the Akamai file leaves script calls to
+  its managed group. The samples now come from the source, and two tests
+  hold the five copies of the pattern to each other.
+- W-AGT-016 as one phase 2 rule never logged a marker in a URL once the
+  Core Rule Set was loaded first, and its body half let a marker in a JSON
+  body through on ModSecurity v2. Both are described in the WAF pack's
+  README, and both were found by running the rule in an engine.
+- H-AGT-084 named the Active Setup component with dots, as the tool's
+  option default spells it. The source replaces the dots with dashes before
+  it writes the key, in both of its modes, so the dotted name is never
+  written. Found on a second reading of the source; the pattern and the
+  test sample that had asserted the dotted form are corrected.
+- A new row in the WAF pack's README table held an unescaped pipe. The
+  validator reported it.
+- The new registry leg of H-AGT-084 opens with the same line as an older
+  hunt's, which left one existing mutation's anchor standing twice. The
+  mutation run refused it as a setup failure; the anchor now carries the
+  next line.
+
+Nine tests and twenty-one mutations were added with them. None of the new
+hunts or rules has been run on a live Splunk, Sentinel or Defender tenant,
+on Akamai or on a BIG-IP device, and nothing was captured from a run of
+either tool: the strings they rest on were read in source.
+
+Thirteen fixture defects and two skill-content gaps across twenty-five runs,
 plus a fifth grader rule too strict for a real answer (the first four are
 listed under the first run). Both gaps
 were a hunt the reference named while leaving its key values in a file the

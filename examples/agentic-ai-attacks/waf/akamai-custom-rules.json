@@ -1,5 +1,5 @@
 {
-  "_status": "needs_validation. Field names, condition types and enum values were checked on 2026-11-24 against Akamai's Application Security API reference (techdocs.akamai.com, 'Create a custom rule' and 'Create a rate policy'). Nothing here has been imported into an Akamai configuration. Two things the reference leaves open: it documents valueWildcard for requestHeaderMatch only, although its own example sets it on cookie, query and extension conditions, and its argsPostMatch example carries no wildcard flag at all - so validate the pathMatch, uriQueryMatch and argsPostMatch rules in alert before trusting them. The same caution applies to name '*' with nameWildcard on uriQueryMatch and argsPostMatch (documented for requestHeaderMatch only: if it is not honoured those rules look for a parameter literally named '*' and never match), and to valueRecursive on the W-AGT-008 filenameMatch (documented, default not stated; set true here so files below the root folder match). Whether pathMatch sees the path as sent or normalized is not documented on the public pages, so the encoded and ';parameter' forms the other two files were tested against are unverified here.",
+  "_status": "needs_validation. Field names, condition types and enum values were checked on 2026-11-24 against Akamai's Application Security API reference (techdocs.akamai.com, 'Create a custom rule' and 'Create a rate policy'). Nothing here has been imported into an Akamai configuration. Two things the reference leaves open: it documents valueWildcard for requestHeaderMatch only, although its own example sets it on cookie, query and extension conditions, and its argsPostMatch example carries no wildcard flag at all - so validate the pathMatch, uriQueryMatch and argsPostMatch rules in alert before trusting them. The same caution applies to name '*' with nameWildcard on uriQueryMatch and argsPostMatch (documented for requestHeaderMatch only: if it is not honoured those rules look for a parameter literally named '*' and never match), and to valueRecursive on the W-AGT-008 filenameMatch (documented, default not stated; set true here so files below the root folder match). Whether pathMatch sees the path as sent or normalized is not documented on the public pages, so the encoded and ';parameter' forms the other two files were tested against are unverified here. Added 2026-12-10 (W-AGT-015 to W-AGT-017), checked against the same reference that day: requestMethodMatch is a listed condition type whose example names only the standard methods, so W-AGT-015 may be refused on import; and W-AGT-017 relies on a requestHeaderMatch with positiveMatch false and no value to mean 'header absent', which the reference does not state. Both ship as alert.",
   "_usage": "Each entry under customRules has a recommended action and a rule body. POST the rule body, then set the action per security policy. operation AND requires every condition; values inside one condition are ORed. Start every rule in alert. The structured builder matches ? and * wildcards, not regular expressions, so W-AGT-007, W-AGT-008 and W-AGT-011 are approximations of the regex versions in the other files. Custom rules are active for 30 days by default: set effectiveTimePeriod or renew them.",
   "_network_list": "W-AGT-010: load blocklist-ipv4.txt as a Network List and deny it in IP/Geo Firewall. No custom rule needed.",
   "_tls_fingerprint": "The reference lists a clientTlsFingerprintMatch condition and a tls-fingerprint rate-policy client identifier. The three JA4 values in iocs.csv are deliberately not shipped as a rule: they identify an HTTP client library seen on a researcher's instance. Use them in an alert-only rule of your own if you want the signal.",
@@ -589,6 +589,188 @@
             ],
             "valueCase": false,
             "valueWildcard": true
+          }
+        ]
+      }
+    },
+    {
+      "action": "alert",
+      "rule": {
+        "name": "W-AGT-015 CyberStrike verb-tampering probe method",
+        "description": "CyberStrike (github.com/CyberStrikeus/CyberStrike, a different project from CyberStrikeAI), read 2026-12-10: its verb-tampering probe replays a request as HEAD, OPTIONS, GET and the made-up method CSPROBE, a literal in tool/inject-probe/probe/verb.ts. The API reference's example for requestMethodMatch lists only the standard methods and does not say whether another string is accepted, so this rule may be refused on import: if it is, refuse unknown methods in the security policy instead.",
+        "operation": "AND",
+        "structured": true,
+        "version": 1,
+        "tag": [
+          "agentic-ai"
+        ],
+        "conditions": [
+          {
+            "type": "requestMethodMatch",
+            "positiveMatch": true,
+            "value": [
+              "CSPROBE"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "action": "alert",
+      "rule": {
+        "name": "W-AGT-016a CyberStrike inject-probe marker in query string",
+        "description": "CyberStrike (github.com/CyberStrikeus/CyberStrike, a different project from CyberStrikeAI), read 2026-12-10: markers its inject-probe writes into payloads. The nonce is the letter m and ten hex digits (tool/inject-probe/send.ts). Wildcard approximation of the regex in the other files (? is any character, not a hex digit): the reflection tag attribute data-p=<nonce>, the response-splitting cookie crlf<nonce>=1, and the template-arithmetic probes 7919*6841 (written 7919?6841 here because * is the wildcard) and 7919191|add:6841. The script-call forms (alert(<nonce>) and kin) are left to the Adaptive Security Engine cross-site-scripting group.",
+        "operation": "AND",
+        "structured": true,
+        "version": 1,
+        "tag": [
+          "agentic-ai"
+        ],
+        "conditions": [
+          {
+            "type": "uriQueryMatch",
+            "positiveMatch": true,
+            "name": "*",
+            "nameWildcard": true,
+            "value": [
+              "*data-p=m??????????>*",
+              "*crlfm??????????=1*",
+              "*7919?6841*",
+              "*7919191|add:6841*"
+            ],
+            "valueCase": false,
+            "valueWildcard": true
+          }
+        ]
+      }
+    },
+    {
+      "action": "alert",
+      "rule": {
+        "name": "W-AGT-016b CyberStrike inject-probe marker in POST body",
+        "description": "The same markers as W-AGT-016a in form arguments.",
+        "operation": "AND",
+        "structured": true,
+        "version": 1,
+        "tag": [
+          "agentic-ai"
+        ],
+        "conditions": [
+          {
+            "type": "argsPostMatch",
+            "positiveMatch": true,
+            "name": "*",
+            "nameWildcard": true,
+            "value": [
+              "*data-p=m??????????>*",
+              "*crlfm??????????=1*",
+              "*7919?6841*",
+              "*7919191|add:6841*"
+            ],
+            "valueCase": false,
+            "valueWildcard": true
+          }
+        ]
+      }
+    },
+    {
+      "action": "alert",
+      "rule": {
+        "name": "W-AGT-016c CyberStrike upload-probe file requested",
+        "description": "CyberStrike (github.com/CyberStrikeus/CyberStrike, a different project from CyberStrikeAI), read 2026-12-10: its upload probe names every file cs_up<nonce>.<extension> (tool/inject-probe/payloads/file-upload.ts) and fetches an accepted one back by its stored path. A hit means the upload was accepted: find the file. The multipart file name itself is not visible to a custom rule (see _not_expressible).",
+        "operation": "AND",
+        "structured": true,
+        "version": 1,
+        "tag": [
+          "agentic-ai"
+        ],
+        "conditions": [
+          {
+            "type": "pathMatch",
+            "positiveMatch": true,
+            "value": [
+              "*/cs_upm??????????.*"
+            ],
+            "valueCase": false,
+            "valueWildcard": true
+          }
+        ]
+      }
+    },
+    {
+      "action": "alert",
+      "rule": {
+        "name": "W-AGT-016d CyberStrike host-header probe marker",
+        "description": "CyberStrike (github.com/CyberStrikeus/CyberStrike, a different project from CyberStrikeAI), read 2026-12-10: its host-header probe sets ma<nonce>.poison.test in X-Forwarded-Host, X-Forwarded-Server, X-Host, X-Original-Host, X-HTTP-Host-Override and Forwarded (tool/inject-probe/probe/host-header.ts). Any header is read.",
+        "operation": "AND",
+        "structured": true,
+        "version": 1,
+        "tag": [
+          "agentic-ai"
+        ],
+        "conditions": [
+          {
+            "type": "requestHeaderMatch",
+            "positiveMatch": true,
+            "name": "*",
+            "nameWildcard": true,
+            "value": [
+              "*mam??????????.poison.test*"
+            ],
+            "valueCase": false,
+            "valueWildcard": true
+          }
+        ]
+      }
+    },
+    {
+      "action": "alert",
+      "rule": {
+        "name": "W-AGT-017 browser user-agent with a script client header set",
+        "description": "Context only, never deny. ARTEX (FailSafe distribution, github.com/failsafe-security/artex, read 2026-12-10) draws its User-Agent from twenty browser strings, and its own note says nothing else in the request changes. Sent on 2026-12-10 the way its code builds them: Python's urllib sent Accept-Encoding: identity and no Accept; Go's net/http sent Accept-Encoding: gzip and no Accept. Chromium 158 sent Accept on every request; Firefox and Safari were not checked. Any urllib or Go program wearing a browser name matches. Not confirmed from the API reference: that a requestHeaderMatch with positiveMatch false and no value means the header is absent.",
+        "operation": "AND",
+        "structured": true,
+        "version": 1,
+        "tag": [
+          "agentic-ai"
+        ],
+        "conditions": [
+          {
+            "type": "requestHeaderMatch",
+            "positiveMatch": true,
+            "name": "User-Agent",
+            "value": [
+              "Mozilla/5.0 (*"
+            ],
+            "valueCase": false,
+            "valueWildcard": true
+          },
+          {
+            "type": "requestHeaderMatch",
+            "positiveMatch": false,
+            "name": "User-Agent",
+            "value": [
+              "*compatible;*"
+            ],
+            "valueCase": false,
+            "valueWildcard": true
+          },
+          {
+            "type": "requestHeaderMatch",
+            "positiveMatch": false,
+            "name": "Accept",
+            "nameWildcard": false
+          },
+          {
+            "type": "requestHeaderMatch",
+            "positiveMatch": true,
+            "name": "Accept-Encoding",
+            "value": [
+              "identity",
+              "gzip"
+            ],
+            "valueCase": false,
+            "valueWildcard": false
           }
         ]
       }

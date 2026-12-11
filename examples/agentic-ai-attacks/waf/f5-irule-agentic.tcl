@@ -26,6 +26,11 @@ when RULE_INIT {
     # 1 = refuse management endpoints (Spring Boot Actuator, Go pprof) to clients outside
     # agt_internal_nets (W-AGT-021). /actuator/health stays open for load balancers.
     set static::agt_block_mgmt 1
+    # W-AGT-016: markers CyberStrike's inject-probe writes into its payloads; see the rule
+    # below. Kept here so the URI test and the body test cannot drift apart. Matched on
+    # lower-cased, percent-decoded text. Tcl has no \b for a word boundary, so the end of the
+    # nonce is written out.
+    set static::agt_probe_rx {data-p=m[0-9a-f]{10}($|[^0-9a-z])|(lert|'ert'\]|confirm|print|prompt)\)?(\(|&#40;)(unescape\()?[`/]?m[0-9a-f]{10}($|[^0-9a-z])|crlfm[0-9a-f]{10}=1|cs_upm[0-9a-f]{10}|7919\*6841|7919191\|add:6841}
 }
 
 proc agt_act { rule detail enforce } {
@@ -59,6 +64,20 @@ when HTTP_REQUEST {
         if { [call agt_act "W-AGT-010" "ioc-ip" 1] } { return }
     }
 
+    # W-AGT-015: the request method CSPROBE. CyberStrike (github.com/CyberStrikeus/CyberStrike,
+    # a different project from CyberStrikeAI) replays a request as HEAD, OPTIONS, GET and this
+    # one made-up method: a literal in tool/inject-probe/probe/verb.ts, read 2026-12-10.
+    if { [HTTP::method] eq "CSPROBE" } {
+        if { [call agt_act "W-AGT-015" "method-csprobe" 1] } { return }
+    }
+    # W-AGT-016 in a header: the same tool's host-header probe sets ma<nonce>.poison.test in
+    # these six headers (tool/inject-probe/probe/host-header.ts). The nonce is m and ten hex.
+    foreach agt_h {X-Forwarded-Host X-Forwarded-Server X-Host X-Original-Host X-HTTP-Host-Override Forwarded} {
+        if { [regexp {mam[0-9a-f]{10}\.poison\.test} [string tolower [join [HTTP::header values $agt_h] " "]]] } {
+            if { [call agt_act "W-AGT-016" "host-header-marker" 1] } { return }
+        }
+    }
+
     # W-AGT-001: user-agents compiled into the frameworks (default builds only), and the
     # framework's own name at the start of a word. F5 Labs (2026-11-23) lists 46 user-agents
     # it tied to ARTEX; the agent makes them up per task and 44 carry the name. Matched as a
@@ -89,6 +108,19 @@ when HTTP_REQUEST {
         call agt_act "W-AGT-003" $agt_ua 0
     }
 
+    # W-AGT-017: a browser's User-Agent on a request with a script client's headers. Never
+    # enforced. ARTEX (FailSafe distribution) now draws its User-Agent from twenty browser
+    # strings, and nothing else in its requests changes: sent here on 2026-12-10 the way its
+    # code builds them, urllib sent "Accept-Encoding: identity" and no Accept, and Go's
+    # net/http sent "Accept-Encoding: gzip" and no Accept. Chromium 158 sent Accept on every
+    # request. Firefox and Safari were not checked. "compatible;" declares a crawler.
+    if { $agt_ua starts_with "mozilla/5.0 (" && !($agt_ua contains "compatible;") && ![HTTP::header exists "Accept"] } {
+        set agt_ae [string tolower [string trim [join [HTTP::header values "Accept-Encoding"] ","]]]
+        if { $agt_ae eq "identity" || $agt_ae eq "gzip" } {
+            call agt_act "W-AGT-017" "browser-ua-script-headers" 0
+        }
+    }
+
     # W-AGT-004: canary probes, OAuth junk state, metadata-service SSRF, in path or query.
     # _i<counter>_probe_missing (an SSRF canary path in the Bitrise incident, Wiz's Black
     # October list) needs a pattern, so it is matched here rather than in the data group.
@@ -110,6 +142,14 @@ when HTTP_REQUEST {
     # is the one Wiz (2026-11-25) saw from i49 to i808807, so two to seven digits.
     if { [regexp {i[0-9]{2,7}probe[0-9]{10}@} $agt_uri] } {
         if { [call agt_act "W-AGT-007" $agt_uri 1] } { return }
+    }
+
+    # W-AGT-016: CyberStrike inject-probe markers in the path or query: the reflection tag
+    # attribute data-p=<nonce>, a script call carrying the nonce, the response-splitting
+    # cookie crlf<nonce>=1, the upload name cs_up<nonce> fetched back, and the two
+    # template-arithmetic probes. The pattern is static::agt_probe_rx, set in RULE_INIT.
+    if { [regexp $static::agt_probe_rx $agt_uri] } {
+        if { [call agt_act "W-AGT-016" $agt_uri 1] } { return }
     }
 
     # W-AGT-008: request for a script named like an agent task artifact, i<number>.<ext>.
@@ -205,6 +245,10 @@ when HTTP_REQUEST_DATA {
     }
     if { [regexp {i[0-9]{2,7}probe[0-9]{10}@} $agt_body] } {
         if { [call agt_act "W-AGT-007" "body-probe-account" 1] } { return }
+    }
+    # W-AGT-016 in a body, which includes a multipart file name (cs_up<nonce>.<ext>).
+    if { [regexp $static::agt_probe_rx $agt_body] } {
+        if { [call agt_act "W-AGT-016" "body-probe-marker" 1] } { return }
     }
     # W-AGT-014 in a form body: a parameter value that climbs directories. Form bodies only;
     # JSON and XML carry ../ legitimately too often (relative links, import paths).

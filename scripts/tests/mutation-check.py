@@ -705,9 +705,31 @@ WAF_MUTS = [
     ("waf: the ARTEX name pattern loses its right boundary",
      "(?:^|[^a-z])artex(?:$|[^a-z]|probe|bot)",
      "(?:^|[^a-z])artex"),
+    ("waf: W-AGT-016 reads the URL in phase 2, behind the Core Rule Set's blocking rule",
+     '"id:9907016,phase:1,deny,',
+     '"id:9907016,phase:2,deny,'),
+    ("waf: the W-AGT-016 body rule reads ARGS_POST, which holds no JSON values on v2",
+     'SecRule ARGS|ARGS_NAMES|REQUEST_BODY|FILES "@rx (?i)(?:data-p=',
+     'SecRule ARGS_POST|ARGS_POST_NAMES|REQUEST_BODY|FILES "@rx (?i)(?:data-p='),
+    ("waf: the W-AGT-016 body rule matches its arguments as sent",
+     '"id:9907216,phase:2,deny,status:403,log,setvar:tx.agt_deny=1,t:none,t:urlDecodeUni,',
+     '"id:9907216,phase:2,deny,status:403,log,setvar:tx.agt_deny=1,t:none,'),
+    ("waf: the W-AGT-016 URL rule reads alert( only as spelled out, missing three of the tool's forms",
+     "SecRule REQUEST_URI|ARGS_GET|ARGS_GET_NAMES \"@rx (?i)(?:data-p=m[0-9a-f]{10}(?:$|[^0-9a-z])|(?:lert|'ert'\\]|",
+     "SecRule REQUEST_URI|ARGS_GET|ARGS_GET_NAMES \"@rx (?i)(?:data-p=m[0-9a-f]{10}(?:$|[^0-9a-z])|(?:alert|"),
+    ("waf: the W-AGT-016 pattern in the body rule loses the upload file name",
+     "|crlfm[0-9a-f]{10}=1|cs_upm[0-9a-f]{10}|7919\\*6841|7919191\\|add:6841)\" \\\n"
+     "    \"id:9907216,",
+     "|crlfm[0-9a-f]{10}=1|7919\\*6841|7919191\\|add:6841)\" \\\n"
+     "    \"id:9907216,"),
 ]
 for label, old, new in WAF_MUTS:
     unit_mutation(label, WAF_CONF, old, new, grader_suite)
+
+# The same pattern in the F5 iRule: the static test compares the two files.
+unit_mutation("waf (F5): the W-AGT-016 pattern in the iRule drifts from the ModSecurity one",
+              "examples/agentic-ai-attacks/waf/f5-irule-agentic.tcl",
+              "|crlfm[0-9a-f]{10}=1|cs_upm[0-9a-f]{10}|", "|crlfm[0-9a-f]{10}=1|cs_up[0-9a-f]{10}|", grader_suite)
 
 # The Splunk saved searches. One shape is checkable without a Splunk: a doubled
 # dollar sign, which savedsearches.conf reads as an escaped dollar.
@@ -818,7 +840,10 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, "| sort 0 +first_seen \\\n| convert ctime(first_seen) ctime(last_seen)",
      "| convert ctime(first_seen) ctime(last_seen) \\\n| sort 0 +first_seen"),
     ("hunts (KQL): one union leg reads all retention",
-     HUNTS, '  (DeviceRegistryEvents | where TimeGenerated > ago(30d)\n', '  (DeviceRegistryEvents\n'),
+     # The anchor carries the next line too: H-AGT-084 opens a second leg with the same first line,
+     # and an anchor that stands twice is refused as a setup failure rather than guessed at.
+     HUNTS, '  (DeviceRegistryEvents | where TimeGenerated > ago(30d)\n     | where RegistryKey has @"\\CurrentVersion\\Run"',
+     '  (DeviceRegistryEvents\n     | where RegistryKey has @"\\CurrentVersion\\Run"'),
     ("hunts (KQL): a table on the union's own line is not catalogued",
      HUNTS, 'AWSCloudTrail\n| where TimeGenerated > ago(14d) and EventName == "FilterLogEvents"',
      'union AWSCloudtrail, AWSCloudTrail\n| where TimeGenerated > ago(14d) and EventName == "FilterLogEvents"'),
@@ -906,6 +931,12 @@ ASSET_MUTS = [
      AKAMAI, '"i4??.*",', '"i4??.x",'),
     ("waf (Akamai): W-AGT-008 no longer matches i18n.php, which the README names as accepted",
      AKAMAI, '"i1??",', '"i10?",'),
+    ("waf (Akamai): the W-AGT-016c upload name loses the letter that starts the nonce",
+     AKAMAI, '"*/cs_upm??????????.*"', '"*/cs_up??????????.*"'),
+    ("waf (Akamai): W-AGT-015 names a method every browser sends",
+     AKAMAI, '"CSPROBE"', '"HEAD"'),
+    ("waf (Akamai): W-AGT-017 no longer requires the Accept header to be absent",
+     AKAMAI, '"positiveMatch": false,\n            "name": "Accept",', '"positiveMatch": true,\n            "name": "Accept",'),
     ("hunts: a term dropped from the Splunk side of H-AGT-064",
      SPLUNK_HUNTS, ' OR Processes.process="*petitpotam*"', ''),
     ("hunts: H-AGT-065 groups by a hash that can be empty",
@@ -1008,6 +1039,39 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, ' OR Processes.process="*--trust-all-tools*"', ''),
     ("hunts (KQL): H-AGT-067 reads codex's sandbox but not its approval policy",
      HUNTS, 'cmd contains "danger-full-access" or cmd contains "--ask-for-approval never" or cmd contains "--ask-for-approval=never"', 'cmd contains "danger-full-access"'),
+    # Added 2026-12-10: H-AGT-082 to H-AGT-084 and the two new H-AGT-076 signals, read from the
+    # source of ARTEX (failsafe-security/artex) and CyberStrike (CyberStrikeus/CyberStrike).
+    ("hunts (KQL): H-AGT-076 tests the basic-auth realm first, which also matches the bearer one",
+     HUNTS,
+     '                       Row matches regex @"(?i)realm=\\W{0,2}artex-mcp\\b", "ARTEX MCP endpoint bearer challenge",\n'
+     '                       Row matches regex @"(?i)\\bx-artex-auth\\b", "ARTEX console auth header",\n'
+     '                       Row matches regex @"(?i)realm=\\W{0,2}artex\\b", "ARTEX basic-auth challenge",\n',
+     '                       Row matches regex @"(?i)realm=\\W{0,2}artex\\b", "ARTEX basic-auth challenge",\n'
+     '                       Row matches regex @"(?i)realm=\\W{0,2}artex-mcp\\b", "ARTEX MCP endpoint bearer challenge",\n'
+     '                       Row matches regex @"(?i)\\bx-artex-auth\\b", "ARTEX console auth header",\n'),
+    ("hunts: the console auth header dropped from the Splunk side of H-AGT-076",
+     SPLUNK_HUNTS, ' match(_raw, "(?i)\\bx-artex-auth\\b"), "ARTEX console auth header",', ''),
+    ("hunts (KQL): a browser string in the H-AGT-082 pool that ARTEX's source does not hold",
+     HUNTS, 'Version/27.1 Safari/605.1.15', 'Version/27.0 Safari/605.1.15'),
+    ("hunts: the H-AGT-082 threshold lowered on Splunk only",
+     SPLUNK_HUNTS, 'where user_agents >= 8 AND (requests <= 5 * user_agents OR pool_agents >= 8)',
+     'where user_agents >= 6 AND (requests <= 5 * user_agents OR pool_agents >= 8)'),
+    ("hunts: the H-AGT-083 pattern on Splunk loses the bracketed call, (alert)(",
+     SPLUNK_HUNTS, 'prompt)\\)?(\\(|&#40;)', 'prompt)(\\(|&#40;)'),
+    ("hunts (KQL): H-AGT-083 reads alert( only as spelled out",
+     HUNTS, '(lert|\\x27ert\\x27\\]|confirm', '(alert|confirm'),
+    ("hunts (KQL): the first filter of H-AGT-083 no longer admits two spellings its pattern reads",
+     HUNTS, ' or Url contains "ert"', ' or Url contains "alert"'),
+    ("hunts: the upload name dropped from the Splunk base search of H-AGT-083",
+     SPLUNK_HUNTS, ' OR Web.url="*cs_upm*"', ''),
+    ("hunts (KQL): the H-AGT-084 name list loses a task name the tool's source fixes",
+     HUNTS, '|cs_ppid|', '|'),
+    ("hunts: a term dropped from the Splunk base search of H-AGT-084",
+     SPLUNK_HUNTS, ' OR Processes.process="*csupload*"', ''),
+    ("hunts (KQL): H-AGT-084 no longer names a BITS job given a command to run",
+     HUNTS, 'Cmd contains "bitsadmin" and Cmd contains "/setnotifycmdline", "BITS job given a command to run",', ''),
+    ("hunts: a file-name prefix dropped from the Splunk side of H-AGT-084",
+     SPLUNK_HUNTS, 'Filesystem.file_name=".cs_*" OR ', ''),
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)

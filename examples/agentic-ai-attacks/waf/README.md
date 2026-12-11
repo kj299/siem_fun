@@ -5,8 +5,9 @@ ModSecurity SecLang, built from the indicators in [../iocs.csv](../iocs.csv)
 and the reporting summarised in
 [agentic-ai-attacks.md](../../../splunk-sentinel-query-builder/references/agentic-ai-attacks.md)
 (intelligence as of 2026-11-24, with additions from reports read on
-2026-11-27). They target ARTEX and CAIRN first, and the
-other four frameworks that document covers where they leave an edge-visible
+2026-11-27, and three rules read from two tools' public source code on
+2026-12-10). They target ARTEX and CAIRN first, and the
+other frameworks that document covers where they leave an edge-visible
 fingerprint.
 
 **Status: `needs_validation`.** No file here has seen production traffic, so
@@ -50,6 +51,27 @@ Transfer-Encoding header) were run again the same way, each with a request
 that should match and one that should not, and each new matching case was
 confirmed to fail against the previous files. The Akamai file changed in
 step and, as before, was only read.
+
+On 2026-12-10 three rules were added, W-AGT-015 to W-AGT-017, and run the
+same way: each with requests that should match and requests that should not,
+in both engines alone and after Core Rule Set 3.3.5, in the iRule stand-in,
+and (for Akamai, which was again only read) through a stand-in of the match
+conditions the rules use. Every matching case was confirmed to fail against
+the previous files. Running them found two more defects that reading had not:
+
+- W-AGT-016 was first written as one phase 2 rule. Loaded after the Core Rule
+  Set, it never logged a marker in a URL: most of the payloads are
+  cross-site-scripting strings the Core Rule Set refuses, and its blocking
+  rule ended phase 2 first. The request was refused either way, but the log
+  did not name the tool. The path and query are now read in phase 1.
+- Split in two, the body half was written with `ARGS_POST` and let a marker
+  in a JSON body through on ModSecurity v2, which puts the values of a JSON
+  body in `ARGS` only. It reads `ARGS`.
+
+Where the Core Rule Set refuses a request for what is in its body, that
+refusal is still its own and W-AGT-016 does not log: of the body cases, the
+upload of a `.php` probe file, the entity-encoded script call and the
+response-splitting cookie in JSON went that way here.
 
 The request cases are in
 [scripts/tests/test_waf_engines.py](../../../scripts/tests/test_waf_engines.py)
@@ -171,6 +193,9 @@ engine tests above are what run them.
 | W-AGT-012 | Upload filename containing `../`, or named `sitecustomize.py` or `usercustomize.py` | Multipart body | Amazon 2026-11-20: Cairn agents found a path-traversal zero-day in an upload filename parameter in about 11 minutes and wrote a Python auto-import file for a root shell | Low. On Akamai this is left to the managed attack groups. |
 | W-AGT-014 | Path traversal in the path or a parameter: `../`, a backslash form, and the encoded forms (`%2e%2e`, `..%2f`, `..%5c`, half-encoded, double-encoded and overlong dots), and `..;` in the path (not the query), which Tomcat and Spring resolve as `..` | Path, query, form body | Amazon 2026-11-20: Cairn agents found traversal in an upload endpoint's filename parameter and reached arbitrary file write in about 11 minutes | Low in a path, where a browser resolves dot-segments before sending. Medium in parameters: an application that passes relative paths or redirect targets in a parameter will trip it, so read the log-only week before enforcing. Your managed rule set already covers this class; this keeps it on when that set runs permissively. |
 | W-AGT-013 | `isCliRequest` request header | Header | Amazon, November 2026: authentication bypass in the ARTEX playbook against One API family LLM gateways | Log only. Relevant only in front of such a gateway. |
+| W-AGT-015 | The request method `CSPROBE` | Request method | CyberStrike source, `tool/inject-probe/probe/verb.ts`, read 2026-12-10: the verb-tampering probe replays a request as HEAD, OPTIONS, GET and this one made-up method | None for the literal. Core Rule Set 3.3.5 refused the method by itself here (rule 911100, method not allowed by policy); this rule names the tool and feeds W-AGT-034. On Akamai it ships as alert and may be refused on import: the API reference's example for the method condition lists only the standard methods. |
+| W-AGT-016 | Markers the same tool's inject-probe writes into its payloads. Its nonce is the letter `m` and ten hex digits. Matched: the reflection tag attribute `data-p=<nonce>`; a script call carrying the nonce (`alert(<nonce>)`, also `confirm`, `print`, `prompt`, with a backtick, a slash, `unescape(` or the entity `&#40;`, and `alert` also written `\u0061lert`, `(alert)` and `top['al'+'ert']`); the response-splitting cookie `crlf<nonce>=1`; the upload file name `cs_up<nonce>.<ext>`, uploaded or fetched back; the template-arithmetic probes `7919*6841` and `7919191\|add:6841`; and the host-header marker `ma<nonce>.poison.test` | Path, query, body, upload filename; request headers for the host marker | CyberStrike source, `tool/inject-probe/` (`send.ts`, `probe/xss.ts`, `probe/crlf.ts`, `probe/host-header.ts`, `payloads/xss.ts`, `payloads/ssti.ts`, `payloads/file-upload.ts`), read 2026-12-10 | Low. These are the literals of the tool's built-in probes; an operator who has the agent write its own payloads sends none of them. A bare nonce as a parameter value is left to hunt H-AGT-083. On Akamai the wildcard forms are looser (`?` is any character), the script-call forms are left to the managed cross-site-scripting group, and all four rules ship as alert. A fetch of `cs_up<nonce>` that is answered with a file means the upload was accepted: find the file. |
+| W-AGT-017 | A User-Agent that begins `Mozilla/5.0 (` and does not say `compatible;`, on a request with no `Accept` header whose `Accept-Encoding` is exactly `identity` or exactly `gzip` | Request headers | ARTEX source (FailSafe distribution), `internal/httpidentity/useragent.go` and `HTTP_USER_AGENT.md`, read 2026-12-10: the User-Agent is drawn from twenty browser strings and, in the project's words, the change "does not change TLS, cookies, or other browser characteristics". Sent here that day the way its code builds them: Python's urllib sent `Accept-Encoding: identity` and no `Accept`; Go's net/http, with only the User-Agent set as `enrich/enrich.go` sets it, sent `Accept-Encoding: gzip` and no `Accept`. Headless Chromium 158 sent `Accept` and `Accept-Encoding: gzip, deflate, br, zstd` on every request | Log only, and a lead: any urllib or Go program that wears a browser name matches, and Firefox and Safari were not checked. ARTEX routes the Go request through its own recording proxy, which was not examined. Its request repeater copies whatever headers the operator supplies, so a replayed browser request does not match. Core Rule Set 3.3.5 tests for a missing `Accept` header only at paranoia level 2 (rule 920300, a notice), and that rule exempts any User-Agent containing `AppleWebKit` or `Android`, which is 17 of ARTEX's twenty strings. |
 
 W-AGT-004 matches the metadata address only as written (169.254.169.254 and
 the Google name). Other spellings of the same address, the decimal form among
@@ -378,6 +403,15 @@ either as complete:
   request filter.
 - Your own hosts turned into agent infrastructure: egress rules R-B-AGT-004
   and R-D-AGT-016.
+- A client that changes its browser user agent on every request, which is
+  what a current ARTEX build does in place of naming itself: H-AGT-082 reads
+  it across requests, where W-AGT-017 sees one request's headers at a time.
+- The same probe markers W-AGT-015 and W-AGT-016 match, found afterwards in
+  web, proxy and WAF access logs: H-AGT-083. It sees the method, the path
+  and the query; a marker in a body, an upload's file name or a header is
+  seen here and nowhere else.
+- What the same tool leaves on a host it reached: H-AGT-084, for its default
+  persistence and staging names.
 
 Microsoft (2026-11-06) adds a control this pack does not ship: decoys and
 tarpits, which in its testing consumed the agent's time and budget and cut
@@ -412,3 +446,29 @@ refuses automated clients, so only search summaries were seen, and each use
 above says so), Sophos, CERT-EU and the Cloud Security Alliance notes.
 Unit 42's CL-STA-1238 report was read on 2026-11-27; its two addresses are in
 `iocs.csv` as alert, not block, so no WAF rule denies them.
+
+## Sources read for the 2026-12-10 additions
+
+W-AGT-015 to W-AGT-017 rest on two tools' public source code, read on
+2026-12-10, and on requests sent on one machine that day. No published
+incident report ties any of the three to an intrusion, and a build that
+changes a literal is not matched.
+
+- **CyberStrike**, github.com/CyberStrikeus/CyberStrike (TypeScript, npm
+  package `cyberstrike`). It is a different project and code base from
+  CyberStrikeAI (Go), whose web-shell manager W-AGT-002 matches. Read: under
+  `packages/cyberstrike/src/tool/inject-probe/`, the files `send.ts`,
+  `probe/verb.ts`, `probe/xss.ts`, `probe/crlf.ts`, `probe/host-header.ts`,
+  `probe/hpp.ts`, `probe/file-upload.ts`, `payloads/xss.ts`,
+  `payloads/ssti.ts` and `payloads/file-upload.ts`.
+- **ARTEX**, the FailSafe distribution, github.com/failsafe-security/artex.
+  Read: `internal/httpidentity/useragent.go`, `HTTP_USER_AGENT.md`,
+  `enrich/enrich.go`, `server/repeater.go` and
+  `skills/api-recon/scripts/harvest_static.py`.
+- **Sent here, not read:** one request built with the same calls as
+  `harvest_static.py` on Python 3.13.18, one built as `enrich/enrich.go`
+  builds it on Go 1.24.7, and a page load, a script fetch and a `fetch()`
+  call from headless Chromium 158.0.8127.88. Headless Chromium sent no
+  `Accept-Language`, so W-AGT-017 does not test for that header.
+- Akamai's Application Security API reference ("Create a custom rule" and
+  the condition-type list), read 2026-12-10 for the method condition.

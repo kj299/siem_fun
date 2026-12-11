@@ -114,6 +114,54 @@ t "020 swagger-ui outside" {uri /swagger-ui/index.html} 403 W-AGT-020
 t "020 js.map outside" {uri /static/app.js.map} 403 W-AGT-020
 t "020 openapi inside" {uri /openapi.json ip 192.168.1.9} pass {}
 set static::agt_block_specs 0
+# W-AGT-015 to W-AGT-017: CyberStrike's inject-probe and ARTEX's browser user agents
+set N m0a1b2c3d4e
+t "015 CSPROBE method" {method CSPROBE} 403 W-AGT-015
+t "015 CSPROBE method on another path" {method CSPROBE uri /api/orders/7} 403 W-AGT-015
+t "015 HEAD allowed" {method HEAD} pass {}
+t "015 OPTIONS allowed" {method OPTIONS} pass {}
+t "015 lower-case csprobe is another method" {method csprobe} pass {}
+t "016 reflection tag" [list uri "/search?q=%3Csvg/data-p=$N%3E"] 403 W-AGT-016
+t "016 break-out tag" [list uri "/search?q=%22%3E%3Csvg%20data-p=$N%3E"] 403 W-AGT-016
+t "016 script call" [list uri "/search?q=%3Cimg%20src=x%20onerror=alert($N)%3E"] 403 W-AGT-016
+t "016 script call, backticks" [list uri "/search?q=%3Csvg%20onload=alert(%60$N%60)%3E"] 403 W-AGT-016
+t "016 script call, regex literal" [list uri "/search?q=%3Csvg%20onload=alert(/$N/.source)%3E"] 403 W-AGT-016
+t "016 script call through unescape" [list uri "/search?q=alert(unescape(%60$N%60))"] 403 W-AGT-016
+# As URL.searchParams.set encodes them (the tool's mutate.ts): + for a space, %3D for =.
+t "016 reflection tag as the tool encodes it" [list uri "/search?q=%3Csvg%2Fdata-p%3D$N%3E"] 403 W-AGT-016
+t "016 script call, unicode escape" [list uri "/search?q=%3Csvg+onload%3D%5Cu0061lert%28$N%29%3E"] 403 W-AGT-016
+t "016 script call, split property name" [list uri "/search?q=%3Csvg+onload%3Dtop%5B%27al%27%2B%27ert%27%5D%28$N%29%3E"] 403 W-AGT-016
+t "016 script call, name in brackets" [list uri "/search?q=%3Csvg+onload%3D%28alert%29%28$N%29%3E"] 403 W-AGT-016
+t "016 confirm, print and prompt" [list uri "/search?q=%3Csvg%20onload=prompt($N)%3E"] 403 W-AGT-016
+t "016 entity-encoded call in a form body" [list method POST uri /login body "q=%22+onerror%3Dalert%26%2340%3B$N%26%2341%3B+x%3D%22"] 403 W-AGT-016
+t "016 response-splitting cookie" [list uri "/r?next=1%0d%0aSet-Cookie:%20crlf$N=1"] 403 W-AGT-016
+t "016 response-splitting cookie in JSON" [list method POST uri /api headers {Content-Type application/json} body "{\"next\":\"1\\r\\nSet-Cookie: crlf$N=1\"}"] 403 W-AGT-016
+t "016 template arithmetic" {uri "/search?q=%7B%7B7919*6841%7D%7D"} 403 W-AGT-016
+t "016 template arithmetic, encoded star" {uri "/search?q=%24%7B7919%2A6841%7D"} 403 W-AGT-016
+t "016 template add filter in a form body" {method POST uri /login body "q=%7B%7B+7919191%7Cadd%3A6841+%7D%7D"} 403 W-AGT-016
+t "016 uploaded probe script" [list method POST uri /up headers {Content-Type "multipart/form-data; boundary=x"} body "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cs_up$N.php\"\r\n\r\nx\r\n--x--"] 403 W-AGT-016
+t "016 the probe's control upload" [list method POST uri /up headers {Content-Type "multipart/form-data; boundary=x"} body "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cs_up$N.gif\"\r\n\r\nGIF89a;up$N\r\n--x--"] 403 W-AGT-016
+t "016 probe file fetched back" [list uri "/uploads/cs_up$N.phtml"] 403 W-AGT-016
+t "016 host-header marker" [list headers [list X-Forwarded-Host "ma$N.poison.test"]] 403 W-AGT-016
+t "016 host-header marker in Forwarded" [list headers [list Forwarded "host=ma$N.poison.test"]] 403 W-AGT-016
+t "016 host-header marker in X-Original-Host" [list headers [list X-Original-Host "ma$N.poison.test"]] 403 W-AGT-016
+t "016 data-p with another value allowed" {uri "/search?q=data-p=menu-item-12"} pass {}
+t "016 nonce one digit short allowed" {uri "/search?q=data-p=m0a1b2c3d4"} pass {}
+t "016 nonce one digit long allowed" {uri "/search?q=data-p=m0a1b2c3d4ef%3E"} pass {}
+t "016 script call with another argument allowed" {uri "/search?q=alert(message)"} pass {}
+t "016 bracketed call with another argument allowed" {uri "/search?q=(alert)(1)"} pass {}
+t "016 other arithmetic allowed" {uri "/calc?e=7919*6842"} pass {}
+t "016 ordinary upload name allowed" {method POST uri /up headers {Content-Type "multipart/form-data; boundary=x"} body "--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cs_update_notes.pdf\"\r\n\r\nx\r\n--x--"} pass {}
+t "016 marker domain without the nonce allowed" {headers {X-Forwarded-Host www.poison.test}} pass {}
+t "017 browser name, urllib headers" {headers {Accept-Encoding identity}} pass W-AGT-017
+t "017 browser name, Go headers" {headers {Accept-Encoding gzip}} pass W-AGT-017
+t "017 Firefox name, urllib headers" {headers {User-Agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0" Accept-Encoding identity}} pass W-AGT-017
+t "017 Chromium's header set is not logged" {headers {Accept "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" Accept-Encoding "gzip, deflate, br, zstd"}} pass {}
+t "017 browser Accept-Encoding with no Accept is not logged" {headers {Accept-Encoding "gzip, deflate, br, zstd"}} pass {}
+t "017 gzip with an Accept header is not logged" {headers {Accept */* Accept-Encoding gzip}} pass {}
+t "017 no Accept-Encoding is not logged" {} pass {}
+t "017 a script client under its own name is not logged" {headers {User-Agent Python-urllib/3.13 Accept-Encoding identity}} pass {}
+t "017 a declared crawler is not logged" {headers {User-Agent "Mozilla/5.0 (compatible; ExampleBot/2.1; +http://example.test/bot)" Accept-Encoding gzip}} pass {}
 # body size and transfer encoding
 set big [string repeat "a=b&" 20000]
 t "body: canary beyond the first 64 KB is not seen (documented limit)" [list method POST uri /login body "${big}username=zz_no_such_user_9f3a"] pass {}
