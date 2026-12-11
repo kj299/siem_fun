@@ -1920,7 +1920,14 @@ union isfuzzy=true
 // 2026-10-30); and the certificate CyberStrikeAI's web panel makes for itself in its self-signed
 // mode, subject and issuer CN=CyberStrikeAI (internal/app/main_server_tls.go in the framework's
 // source), matched by the name because its key and dates differ on every panel. The C2 listener's
-// own certificate takes the listener's name instead, so it is not matched. No ASIM schema carries a JA4 value, a certificate subject or a
+// own certificate takes the listener's name instead, so it is not matched. Two response headers
+// read in the ARTEX source at github.com/failsafe-security/artex on 2026-12-10 are matched too. Its
+// console answers a request that has not passed basic auth with 401 and X-Artex-Auth: basic, and
+// on a page outside most of /api/ with WWW-Authenticate: Basic realm="Restricted"
+// (server/basic_auth.go), a realm the pattern for Unit 42's header does not match; its MCP endpoint
+// answers a failed token check with WWW-Authenticate: Bearer realm="artex-mcp"
+// (server/mcp_server.go), which that pattern did match and this hunt called a basic-auth challenge
+// until it was given its own name. No ASIM schema carries a JA4 value, a certificate subject or a
 // response header, and the logs that do (Zeek, an NDR sensor, a TLS-inspecting firewall or proxy)
 // name their columns differently, so this reads a placeholder table across every column, with
 // placeholder columns for the two ends. To find the table, a JA4 value starts t13d for TLS 1.3 to a
@@ -1936,6 +1943,8 @@ let ja4 = dynamic(["t13d3013h1_1d37bd780c83_8537cf56674e", "t13d3013h2_1d37bd780
 | extend Row = tostring(pack_all())
 | extend Signal = case(Row has_any (ja4), "ARTEX JA4 client fingerprint",
                        Row matches regex @"(?i)cyberstrikeai", "CyberStrikeAI name (certificate or user agent)",
+                       Row matches regex @"(?i)realm=\W{0,2}artex-mcp\b", "ARTEX MCP endpoint bearer challenge",
+                       Row matches regex @"(?i)\bx-artex-auth\b", "ARTEX console auth header",
                        Row matches regex @"(?i)realm=\W{0,2}artex\b", "ARTEX basic-auth challenge",
                        Row matches regex @"(?i)\bO=ARTEX\b", "ARTEX console certificate", "")
 | where Signal != ""
@@ -2118,3 +2127,176 @@ launches
 | summarize Launches = count(), Applications = make_set(Application, 10), Vdas = make_set(Vda, 10), FirstSeen = min(LaunchTime),
             LastSeen = max(LaunchTime) by Computer, Name, Address
 | order by FirstSeen asc
+
+// ===== Added 2026-12-10: what two tools' public source code says they send and write: ARTEX at
+// ===== github.com/failsafe-security/artex and CyberStrike at github.com/CyberStrikeus/CyberStrike ====
+
+// --- H-AGT-082  One address under eight or more browser user agents in one minute
+// ARTEX's requests to a target no longer name the tool. HTTP_USER_AGENT.md in the source at
+// github.com/failsafe-security/artex (read 2026-12-10) says its review removed artex-enrich/1.0,
+// artex-egress-probe/1.0, artex-selfupdate and the two spa-api-recon values, and replaced the
+// norma/0.4 its built-in WebFetch sent. R-D-AGT-011 and the WAF user-agent lists match those
+// strings, so they see nothing of a build made after that review. In their place
+// internal/httpidentity/useragent.go holds twenty desktop browser user agents, and the same file
+// says "Go draws once per logical HTTP request" and WebFetch once per tool call, unless
+// ARTEX_HTTP_USER_AGENT fixes one value; the Python collection scripts draw once per run, so a run
+// of theirs shows one agent and is not found here. A browser keeps its user agent from one request
+// to the next, so the draw is the trace: ten requests drawn from twenty show about eight different
+// values, twenty requests about thirteen. Listed: a source address with eight or more different
+// browser user agents in one minute, where either the minute holds five requests or fewer per
+// agent, or eight or more of the agents are among the twenty in the source. Eight and five are
+// this pack's starting values, not figures from the source or from a report. The second test holds
+// only while a build carries this list, which the file dates 2026-11-11 (Chrome 154 to 157, Edge
+// 156 and 157, Firefox 159, Safari 27.1); those are current browsers, so one of them alone says
+// nothing. An office or carrier gateway, and a cloud proxy's egress address, put many real
+// browsers behind one address and are listed too: read Requests against Minutes and
+// MaxUserAgents, and what the address asked for. The file also says the change "does not change
+// TLS, cookies, or other browser characteristics"; W-AGT-017 reads at the WAF the header set that
+// Go's and Python's HTTP clients sent here under such a user agent. ATT&CK T1595.002.
+let artex_pool = dynamic([
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.1 Safari/605.1.15"]);
+_Im_WebSession(starttime=ago(7d))
+| where HttpUserAgent startswith "Mozilla/5.0 (" and HttpUserAgent !contains "compatible;"
+| summarize Requests = count(), UserAgents = dcount(HttpUserAgent), PoolAgents = dcountif(HttpUserAgent, HttpUserAgent in (artex_pool)),
+            Sample = make_set(HttpUserAgent, 20), Sites = make_set(coalesce(DstHostname, DstIpAddr), 5)
+            by SrcIpAddr, Minute = bin(TimeGenerated, 1m)
+| where UserAgents >= 8 and (Requests <= 5 * UserAgents or PoolAgents >= 8)
+| summarize Minutes = count(), Requests = sum(Requests), MaxPoolAgents = max(PoolAgents), FirstSeen = min(Minute), LastSeen = max(Minute),
+            arg_max(UserAgents, Sample, Sites) by SrcIpAddr
+| extend Direction = iff(ipv4_is_private(SrcIpAddr) == true, "from a client of yours", "from an outside client")
+| project FirstSeen, LastSeen, Direction, SrcIpAddr, Minutes, MaxUserAgents = UserAgents, MaxPoolAgents, Requests, Sites, Sample
+| order by MaxPoolAgents desc, MaxUserAgents desc
+
+// --- H-AGT-083  CyberStrike inject-probe markers in web, proxy and WAF logs
+// CyberStrike (github.com/CyberStrikeus/CyberStrike, the cyberstrike package on npm; a different
+// code base from CyberStrikeAI, which R-D-AGT-011, H-AGT-014 and H-AGT-074 read) tests a parameter
+// with fixed strings around a random marker, the letter m and ten lower-case hex digits, made new
+// for each test (packages/cyberstrike/src/tool/inject-probe, read 2026-12-10). What a request line
+// carries:
+//   the method CSPROBE, sent beside HEAD, OPTIONS and GET to test verb tampering (probe/verb.ts);
+//   an HTML attribute data-p=<marker> on a script, img, svg, body, style, details, a, marquee,
+//     input, iframe or image tag, and a script call around the marker: alert(, confirm(, print( or
+//     prompt(, with a backtick, a slash, &#40; or unescape( in the bypass forms, and alert also
+//     written \u0061lert, (alert) and top['al'+'ert'] (probe/xss.ts, payloads/xss.ts). The pattern
+//     reads lert and 'ert'] for those, and the first filter reads ert, which every one contains;
+//   Set-Cookie: crlf<marker>=1 after an encoded line break (probe/crlf.ts);
+//   an uploaded file named cs_up<marker> and an extension, fetched back by that name when the
+//     response says where it was stored (probe/file-upload.ts);
+//   the template arithmetic 7919*6841 in nine wrappers, and 7919191|add:6841 (payloads/ssti.ts);
+//   the bare marker as a parameter's whole value, sent twice per parameter before any payload to
+//     see whether it comes back (send.ts). One such value is any eleven-character token, so three
+//     or more different ones from a client to a site are asked for; three is this pack's starting
+//     value, not a figure from the source.
+// The pattern is the one W-AGT-016 matches at the WAF, and the method is W-AGT-015's. A request
+// body, an upload's file name and a request header are not in these logs: the markers sent there,
+// the host-header test's ma<marker>.poison.test among them, are seen only by the WAF. The ASIM
+// schema lists HttpRequestMethod as enumerated and names nine standard methods; what each parser
+// does with another value was not checked here, so no CSPROBE row is not proof that none was sent.
+// The strings are the tool's defaults and anyone can run it: a hit says this tool tested the site,
+// not who ran it or why. Read the direction column as in H-AGT-074. ATT&CK T1595.002, T1190.
+let probe = @"(data-p=m[0-9a-f]{10}($|[^0-9a-z])|(lert|\x27ert\x27\]|confirm|print|prompt)\)?(\(|&#40;)(unescape\()?[\x60/]?m[0-9a-f]{10}($|[^0-9a-z])|crlfm[0-9a-f]{10}=1|cs_upm[0-9a-f]{10}|7919\*6841|7919191\|add:6841)";
+_Im_WebSession(starttime=ago(14d))
+| where HttpRequestMethod =~ "CSPROBE" or Url contains "data-p" or Url contains "crlfm" or Url contains "cs_upm" or Url contains "7919"
+     or Url contains "=m" or Url contains "ert" or Url contains "confirm" or Url contains "print" or Url contains "prompt"
+| extend Lower = tolower(coalesce(url_decode(Url), Url)), Csprobe = iff(HttpRequestMethod =~ "CSPROBE", 1, 0)
+| extend Marker = extract(probe, 1, Lower), Nonce = extract(@"[?&][^=&#]*=(m[0-9a-f]{10})([&#]|$)", 1, Lower)
+| where Csprobe == 1 or isnotempty(Marker) or isnotempty(Nonce)
+| summarize Requests = count(), CsprobeRequests = sum(Csprobe), Markers = make_set_if(Marker, isnotempty(Marker), 20),
+            Nonces = dcountif(Nonce, isnotempty(Nonce)), NonceValues = make_set_if(Nonce, isnotempty(Nonce), 10), DstIp = take_any(DstIpAddr),
+            UserAgents = make_set(HttpUserAgent, 5), Statuses = make_set(EventResultDetails, 5),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr)
+| where CsprobeRequests > 0 or array_length(Markers) > 0 or Nonces >= 3
+| extend Signals = array_concat(
+    iff(CsprobeRequests > 0, dynamic(["CSPROBE method"]), dynamic([])),
+    iff(array_length(Markers) > 0, dynamic(["probe marker"]), dynamic([])),
+    iff(Nonces >= 3, dynamic(["three or more bare markers"]), dynamic([])))
+| extend Direction = iff(ipv4_is_private(SrcIpAddr) == true, "from a client of yours", "from an outside client")
+| project FirstSeen, LastSeen, Direction, SrcIpAddr, Dst, DstIp, Signals, CsprobeRequests, Markers, Nonces, NonceValues, Requests, UserAgents, Statuses
+| order by Direction asc, FirstSeen asc
+
+// --- H-AGT-084  CyberStrike's default names for persistence and staging on Windows and Linux hosts
+// CyberStrike's host modules (packages/cyberstrike/src/tool/winhook and linuxhook in the source at
+// github.com/CyberStrikeus/CyberStrike, read 2026-12-10) install under names the source fixes or
+// defaults to. This reads process command lines, registry events and file writes for them:
+//   Windows (winhook/persistence.ts): the Run value CyberStrikeUpdate; the WMI subscription objects
+//     CS_Filter_<name> and CS_Consumer_<name>, or %TEMP%\cs.mof compiled with mofcomp (the cmd
+//     mode prints those commands for the operator or agent to run; it does not run them); the task
+//     definition %TEMP%\cs_task_<name>.xml; the default names CyberStrikeMon (print monitor),
+//     CyberStrikeHelper (netsh helper) and CyberStrikeTimeProvider (time provider); the Active
+//     Setup component {Microsoft-Update-Security}, the --name default with its dots written as
+//     dashes; a Winlogon Notify key CyberStrike; and a payload copied into a Startup
+//     folder as WindowsUpdate.exe, or a shortcut WindowsUpdate.lnk made there. From evasion.ts,
+//     hybrid.ts and exfil.ts: a task cs_ppid, a service csRdpHijack, a BITS job csupload and
+//     %TEMP%\cs-b64.txt.
+//   Linux (linuxhook/persistence.ts, exfil.ts): /etc/cron.d/cs_persist,
+//     /etc/udev/rules.d/99-cs-persist.rules, /etc/apt/apt.conf.d/99cs-update,
+//     /etc/systemd/system/cs-sock.socket and cs-sock@.service, /etc/xinetd.d/cs_backdoor,
+//     /etc/logrotate.d/cs_persist with /var/log/cs_persist.log, /etc/ld.so.conf.d/cs_persist.conf,
+//     an archive cs_stage_<epoch>.tar.gz, and /dev/shm/.cs_sock_, .cs_in_, .cs_out_ and .cs_pipe_
+//     followed by a process id; and, where --name is not given, the units cs-update.service and
+//     cs-user-update.service, /etc/init.d/cs-daemon and /etc/update-motd.d/99-cs-update.
+//   Three actions the source writes out in full, whatever name the operator gives: bitsadmin
+//     /setnotifycmdline, a BITS job that runs a command (the default job name is
+//     WindowsUpdateCheck); schtasks /Create of a task directly under \Microsoft\Windows\, where
+//     Windows keeps its own tasks one folder further down; and reg add of an SD value under
+//     Schedule\TaskCache\Tree, the --hide step the source reports as "Task hidden via SD
+//     modification".
+// Most of the names can be changed with --name, so a clean result rules nothing out. The short cs_
+// names are matched only after a character that is not a letter or a digit, and still need
+// reading: a developer's cs_task_ file is a hit too. These are an open tool's defaults: a hit says
+// one of its modules ran on the host, not who ran it. The four Linux names that are only defaults
+// are matched with the directory or the .service ending the source writes beside them, not alone.
+// The XDG autostart module's default, system-update, is left out: it names nothing.
+// ATT&CK T1547.001, T1546.003, T1197, T1053.005, T1053.003, T1546.017, T1543.002.
+let cs_names = @"cyberstrike(update|mon|helper|timeprovider)|notify.cyberstrike|\{microsoft-update-security\}|(^|[^a-z0-9])(cs_filter_|cs_consumer_|cs_task_|cs_ppid|csrdphijack|csupload|cs-b64\.txt|cs\.mof|cs_persist|99-cs-persist\.rules|99cs-update|cs-sock[.@]|cs_backdoor|cs_stage_|\.cs_(sock|in|out|pipe)_|cs-(user-)?update\.service)|init\.d/cs-daemon|update-motd\.d/99-cs-update|startup.windowsupdate\.(exe|lnk)";
+union
+  (DeviceProcessEvents | where TimeGenerated > ago(30d)
+     | where ProcessCommandLine contains "cyberstrike" or ProcessCommandLine contains "cs_" or ProcessCommandLine contains "cs-"
+          or ProcessCommandLine contains "cs.mof" or ProcessCommandLine contains "csrdphijack" or ProcessCommandLine contains "csupload"
+          or ProcessCommandLine contains "99cs" or ProcessCommandLine contains "update.security" or ProcessCommandLine contains "update-security"
+          or ProcessCommandLine contains "windowsupdate." or ProcessCommandLine contains "setnotifycmdline" or ProcessCommandLine contains "schtasks"
+          or ProcessCommandLine contains "taskcache"
+     | extend Cmd = tolower(ProcessCommandLine)
+     | extend Signal = case(Cmd matches regex cs_names, "CyberStrike default name in a command line",
+                            Cmd contains "bitsadmin" and Cmd contains "/setnotifycmdline", "BITS job given a command to run",
+                            Cmd contains "schtasks" and Cmd contains "/create"
+                              and Cmd matches regex @"/tn\s+(\x22\x5cmicrosoft\x5cwindows\x5c[^\x5c\x22]+\x22|\x5cmicrosoft\x5cwindows\x5c[^\x5c\x22\s]+(\s|$))",
+                              "task created at the top of the Microsoft Windows task folder",
+                            Cmd contains "taskcache" and Cmd contains "tree" and Cmd matches regex @"/v\s+sd(\s|$)", "SD value written under the TaskCache tree",
+                            "")
+     | where Signal != ""
+     | project TimeGenerated, DeviceName, Signal, Detail = ProcessCommandLine),
+  (DeviceRegistryEvents | where TimeGenerated > ago(30d)
+     | where RegistryKey contains "cyberstrike" or RegistryValueName contains "cyberstrike" or RegistryKey contains "Active Setup"
+     | where tolower(strcat(RegistryKey, " ", RegistryValueName)) matches regex cs_names
+     | project TimeGenerated, DeviceName, Signal = "CyberStrike default name in the registry",
+               Detail = strcat(RegistryKey, " ", RegistryValueName, " = ", RegistryValueData)),
+  (DeviceFileEvents | where TimeGenerated > ago(30d)
+     | where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+     | where FileName startswith "cs" or FileName startswith ".cs_" or FileName startswith "99" or FileName startswith "WindowsUpdate."
+     | extend Path = tolower(strcat(FolderPath, "/", FileName))
+     | where Path matches regex cs_names
+     | project TimeGenerated, DeviceName, Signal = "CyberStrike default file name", Detail = Path)
+| summarize Events = count(), Signals = make_set(Signal, 6), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+            by DeviceName
+| extend SignalCount = array_length(Signals)
+| order by SignalCount desc, FirstSeen asc

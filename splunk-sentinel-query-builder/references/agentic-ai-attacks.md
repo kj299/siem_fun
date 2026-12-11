@@ -108,6 +108,153 @@ ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
 
+## Two tools read at source (2026-12-10)
+
+Added on 2026-12-10 and separate from the entry of the same date that
+follows it. No intrusion is reported here and nothing in this section comes
+from a vendor's report. The owner supplied three technique catalogues: one
+for a tool named ARTEX, one for a tool named CyberStrike, and a comparison
+of the two. Each was traced to a public repository, and the detections
+below were written from that repository's code as read on 2026-12-10, not
+from the catalogue's description of it.
+
+- **CyberStrike** is github.com/CyberStrikeus/CyberStrike (TypeScript, run
+  with Bun; the npm package `cyberstrike`). It is a different project and a
+  different code base from **CyberStrikeAI** (Go) in the list that opens
+  this document, and it is not added to that list, because no report of its
+  use in an intrusion was read. Do not carry CyberStrikeAI's fingerprints,
+  reporting or ownership over to it, or the reverse.
+- **ARTEX** here is github.com/failsafe-security/artex. Its `go.mod` names
+  the module `github.com/Autumn-27/artex`, the author handle this document
+  gives for ARTEX. That code was not compared with any other copy of ARTEX,
+  so what follows is said of this repository on that date.
+- None of the three catalogues names ThreatBook, RedAgents or CyberStrikeAI.
+  Nothing in this section relates either repository to any of them, and the
+  entry that follows this one is about a different matter.
+
+**A current ARTEX build has no user agent of its own.** `HTTP_USER_AGENT.md`
+in that repository records a review that removed `artex-enrich/1.0`,
+`artex-egress-probe/1.0`, `artex-selfupdate` and the two `spa-api-recon`
+values, and replaced the `norma/0.4` its built-in WebFetch sent. R-D-AGT-011
+and the WAF rules W-AGT-001 and W-AGT-003 match those strings, so they see
+a build made before that review and nothing of one made after it; they
+stay, for the older build. In place of the removed strings
+`internal/httpidentity/useragent.go` holds twenty desktop browser user
+agents (Chrome 154 to 157, Edge 156 and 157, Firefox 159, Safari 27.1), and
+the review says "Go draws once per logical HTTP request" unless
+`ARTEX_HTTP_USER_AGENT` fixes one value; its Python collection scripts draw
+once per run. Asked for a user agent that identifies a build made after
+that review, say there is none, and offer the two reads that remain:
+
+- **H-AGT-082** lists a source address under eight or more different
+  browser user agents in one minute, where the minute holds five requests
+  or fewer per agent or eight or more of the agents are among the twenty in
+  the source. A browser keeps its user agent from one request to the next,
+  so the draw is the trace. Eight and five are this pack's starting values,
+  not figures from the source or from a report. An office or carrier
+  gateway and a cloud proxy's egress address put many real browsers behind
+  one address and are listed too, and a run of the Python scripts shows one
+  agent and is not found.
+- **W-AGT-017** logs, at the WAF, a browser user agent on a request with no
+  `Accept` header whose `Accept-Encoding` is exactly `identity` or exactly
+  `gzip`. The review says the change "does not change TLS, cookies, or
+  other browser characteristics". Requests were sent here on 2026-12-10 the
+  way the code builds them: Python's urllib sent `Accept-Encoding: identity`
+  and no `Accept`, Go's net/http sent `Accept-Encoding: gzip` and no
+  `Accept`, and headless Chromium 158 sent `Accept` on every request. Only
+  Chromium was run; Firefox's and Safari's headers were not checked. It is
+  log only: any urllib or Go program that wears a browser name matches.
+
+**ARTEX's console, two more response headers (H-AGT-076).** The console
+answers a request that has not passed basic auth with 401 and
+`X-Artex-Auth: basic` (`server/basic_auth.go`), and its MCP endpoint
+answers a failed token check with `WWW-Authenticate: Bearer
+realm="artex-mcp"` (`server/mcp_server.go`). Both are now signals of
+H-AGT-076 and rows of `iocs.csv`. One correction came with them: the
+hunt's pattern for the basic-auth realm Unit 42 published also matched the
+bearer realm, and the hunt reported it as a basic-auth challenge until it
+was given its own name. These are seen on a host of yours that runs the
+console, or in an inspecting proxy's record of a response, not in an
+attack on you.
+
+**CyberStrike at the edge (H-AGT-083, W-AGT-015, W-AGT-016).** Its
+inject-probe tool (`packages/cyberstrike/src/tool/inject-probe`) tests a
+parameter with fixed strings around a random marker, the letter `m` and
+ten lower-case hex digits, made new for each test:
+
+- the request method `CSPROBE`, sent beside HEAD, OPTIONS and GET to test
+  verb tampering (W-AGT-015, and a leg of H-AGT-083);
+- an HTML attribute `data-p=<marker>` and a script call around the marker
+  (`alert(`, `confirm(`, `print(`, `prompt(`, with the bypass spellings the
+  hunt's comment lists);
+- `crlf<marker>=1` after an encoded line break, an uploaded file named
+  `cs_up<marker>` and an extension, the template arithmetic `7919*6841`,
+  and the bare marker as a parameter's whole value, sent twice per
+  parameter before any payload.
+
+W-AGT-016 and H-AGT-083 share one pattern for these. A request body, an
+upload's file name and a request header are not in web, proxy or WAF access
+logs, so the markers sent there, the host-header test's
+`ma<marker>.poison.test` among them, are seen only by the WAF rule. One
+bare marker is any eleven-character token, so the hunt asks for three or
+more different ones from a client to a site; three is a starting value.
+The ASIM web session schema lists the request method as enumerated; what
+each parser does with another value was not checked, so no `CSPROBE` row
+is not proof that none was sent. The strings are the tool's defaults and
+anyone can run it: a hit says this tool tested the site, not who ran it or
+why.
+
+**CyberStrike on a host (H-AGT-084).** Its `winhook` and `linuxhook`
+modules install persistence and stage data under names the source fixes or
+defaults to. H-AGT-084 reads `DeviceProcessEvents`, `DeviceRegistryEvents`
+and `DeviceFileEvents`, and the Splunk hunt of the same number the
+Endpoint data model, for those names: the Run value `CyberStrikeUpdate`,
+the WMI objects `CS_Filter_` and `CS_Consumer_`, the default names
+`CyberStrikeMon`, `CyberStrikeHelper` and `CyberStrikeTimeProvider`, the
+Active Setup component `{Microsoft-Update-Security}`, the Linux files
+`/etc/cron.d/cs_persist` and `/etc/udev/rules.d/99-cs-persist.rules`, and
+the rest in the hunt's comment. Three things to know before writing a
+query against this tool:
+
+- Most of the names can be changed with `--name`, so a clean result rules
+  nothing out, and a hit says one of its modules ran on the host, not who
+  ran it.
+- The tool's default on Windows is PowerShell
+  (`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass
+  -Command <script>`), not `cmd.exe`. With any of its stealth settings the
+  script arrives as `-WindowStyle Hidden -EncodedCommand <base64>`, and
+  then no name is in the process command line: read the registry and file
+  events, which carry the key, the value and the path whatever started
+  the write.
+- H-AGT-084 matches names, not behaviour. This pack has no hunt that reads
+  the autostart registry keys themselves (Winlogon Notify, Active Setup,
+  print monitors, time providers, LSA security and notification packages,
+  AppInit, netsh helpers, the screensaver, the logon script, boot execute,
+  silent process exit, a service DLL) for a writer that renamed
+  everything. kj299/threat-intel carries that read as
+  two starters in its `siem-queries.md` (registry autostart keys beyond
+  Run, and Linux boot, login and loader files written), and kj299/Morpheus
+  names the same persistence from agent command lines under AAH-004.
+
+**Indicators.** `iocs.csv` gained rows for all of the above, each marked
+`verified-in-source`: the five retired ARTEX user agents with what retired
+them, the two console response headers, the `CSPROBE` method, the probe
+markers, and CyberStrike's default persistence and file names. None is a
+network address. The method and the markers name a WAF rule that refuses
+the request, which this pack allows only on a row read at its source; the
+user agents and the console headers are alert and hunt only, and the
+persistence and file names are hunted on hosts.
+
+**Not covered, and not checked.** Nothing here was captured from a run of
+either tool, and no new hunt was run on a live Splunk, Sentinel or
+Defender tenant. Both tools can use out-of-band callback services to
+confirm a blind finding; no hunt reads for those. No hunt looks for either
+tool running inside your own estate beyond H-AGT-084's names and
+H-AGT-076's console headers. The Akamai forms of W-AGT-015 to W-AGT-017
+were read against the API reference and not imported, and the F5 iRule
+was run in a Tcl stand-in, not on a BIG-IP. The ModSecurity rules were run
+in both engines, alone and after the Core Rule Set.
+
 ## Developments since 2026-12-07 (as of 2026-12-10)
 
 Added on 2026-12-10: ThreatBook is cited again, by the owner's decision; the

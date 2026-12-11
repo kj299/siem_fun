@@ -7,6 +7,7 @@ are stdlib unittest, like the rest of the repo, and need no network: the ATT&CK 
 built against is vendored as a list of IDs, names and tactics (attack-enterprise-20.1.tsv beside this
 file), so a technique ID is checked against it rather than for its shape only.
 """
+import urllib.parse
 import csv
 import json
 import pathlib
@@ -1276,15 +1277,217 @@ class TwinHuntTests(unittest.TestCase):
         self.assertEqual(set(re.search(r'match\(_raw, "(t13d[^"]+)"\)', s).group(1).split("|")), ja4)
         # The other signals, read with the hunt's own patterns against the rows they stand for.
         kql_rx = dict((b, a) for a, b in re.findall(r'Row matches regex @"([^"]+)", "([^"]+)"', k))
-        self.assertEqual(len(kql_rx), 3)
-        header = next(r["value"] for r in rows if r["type"] == "http_header" and "realm" in r["value"])
+        self.assertEqual(len(kql_rx), 5)
+        headers = [r["value"] for r in rows if r["type"] == "http_header"]
+        header = next(v for v in headers if 'realm="ARTEX"' in v)
+        bearer = next(v for v in headers if "artex-mcp" in v)
+        console = next(v for v in headers if v.startswith("X-Artex-Auth"))
         subject = next(r["value"] for r in rows if r["type"] == "tls_subject")
         for name, hit, miss in (("ARTEX basic-auth challenge", header, 'WWW-Authenticate: Basic realm="ARTEXPO"'),
+                                ("ARTEX MCP endpoint bearer challenge", bearer, 'WWW-Authenticate: Bearer realm="artex-mcpx"'),
+                                ("ARTEX console auth header", console, "X-Artex-Authority: basic"),
                                 ("ARTEX console certificate", subject, "C=US, O=ARTEXIA"),
                                 ("CyberStrikeAI name (certificate or user agent)", "CN=CyberStrikeAI", "CN=CyberStrike")):
             self.assertRegex(hit, kql_rx[name], name)
             self.assertNotRegex(miss, kql_rx[name], name)
             self.assertIn('match(_raw, "%s"), "%s"' % (kql_rx[name], name), s)
+
+    def test_h_agt_076_names_the_bearer_challenge_before_the_basic_one(self):
+        # REGRESSION: the pattern written for Unit 42's Basic realm="ARTEX" ends at a word boundary,
+        # so it also matches Bearer realm="artex-mcp", the header ARTEX's MCP endpoint sends
+        # (server/mcp_server.go in failsafe-security/artex), and from 2026-12-05 the hunt reported
+        # that header as a basic-auth challenge. case() returns its first match, so the bearer
+        # pattern has to stand first on both platforms. The same source's console sends
+        # Basic realm="Restricted", which neither realm pattern matches; the X-Artex-Auth header
+        # sent with it is what the hunt reads.
+        k, s = self.kql["H-AGT-076"], self.spl["H-AGT-076"]
+        kql_rx = dict((b, a) for a, b in re.findall(r'Row matches regex @"([^"]+)", "([^"]+)"', k))
+        bearer, basic = 'WWW-Authenticate: Bearer realm="artex-mcp"', kql_rx["ARTEX basic-auth challenge"]
+        self.assertRegex(bearer, basic, "the premise of this test: the basic pattern matches the bearer header")
+        for text in (k, s):
+            self.assertLess(text.index("ARTEX MCP endpoint bearer challenge"), text.index("ARTEX basic-auth challenge"))
+        restricted = 'WWW-Authenticate: Basic realm="Restricted", charset="UTF-8"'
+        for name in ("ARTEX basic-auth challenge", "ARTEX MCP endpoint bearer challenge"):
+            self.assertNotRegex(restricted, kql_rx[name], name)
+
+    # ----- H-AGT-082 to H-AGT-084, added 2026-12-10 from two tools' public source code -----
+
+    def test_the_user_agent_pool_of_h_agt_082_is_the_same(self):
+        # Twenty strings copied from internal/httpidentity/useragent.go in failsafe-security/artex,
+        # whose HTTP_USER_AGENT.md counts them: 12 Chrome, 4 Edge, 3 Firefox, 1 Safari. One string
+        # mistyped on one platform and that platform counts one pool agent fewer.
+        k, s = self.kql["H-AGT-082"], self.spl["H-AGT-082"]
+        pool = self._let(k, "artex_pool")
+        self.assertEqual(len(pool), 20)
+        spl = {v.lower() for v in re.findall(r'"([^"]+)"', re.search(r"in\(http_user_agent, ([^|]*?)\), 1, 0\)", s).group(1))}
+        self.assertEqual(spl, pool)
+        edge = {v for v in pool if "edg/" in v}
+        firefox = {v for v in pool if "firefox/" in v}
+        safari = {v for v in pool if "version/" in v}
+        self.assertEqual((len(pool - edge - firefox - safari), len(edge), len(firefox), len(safari)), (12, 4, 3, 1))
+        # Both platforms keep the same user agents before counting: a browser's, and not a crawler's.
+        self.assertIn('HttpUserAgent startswith "Mozilla/5.0 (" and HttpUserAgent !contains "compatible;"', k)
+        self.assertIn('Web.http_user_agent="Mozilla/5.0 (*" Web.http_user_agent!="*compatible;*"', s)
+        for v in pool:
+            self.assertTrue(v.startswith("mozilla/5.0 (") and "compatible;" not in v, v)
+
+    @staticmethod
+    def _twin_rx(rx):
+        """A Splunk expression as the KQL one: \\z for the end, and no group name."""
+        return re.sub(r"\(\?<\w+>", "(", rx).replace("\\z", "$")
+
+    def test_the_probe_pattern_of_h_agt_083_is_the_waf_rule_s_and_reads_what_the_tool_sends(self):
+        # One pattern in four places: W-AGT-016 in the ModSecurity file and the iRule (pinned to
+        # each other in test_waf_engines), and this hunt on both platforms. The strings are built
+        # as packages/cyberstrike/src/tool/inject-probe builds them in CyberStrikeus/CyberStrike.
+        k, s = self.kql["H-AGT-083"], self.spl["H-AGT-083"]
+        kx = re.search(r'let probe = @"([^"]+)";', k).group(1)
+        sx = re.search(r'rex field=lower_url "(\(\?<marker>[^"]+)"', s).group(1)
+        self.assertEqual(self._twin_rx(sx), kx)
+        waf = (ASSETS / "waf" / "modsecurity-agentic.conf").read_text()
+        wx = re.search(r'"@rx \(\?i\)\(\?:(data-p=[^"]+)\)" \\\n\s+"id:9907016,', waf).group(1)
+        self.assertEqual("(" + wx.replace("(?:", "(").replace("`", "\\x60").replace("'", "\\x27") + ")", kx)
+        n = "m0a1b2c3d4e"
+        # Every spelling of a script call in payloads/xss.ts, one line each, and the other probes'
+        # strings as their files write them. REGRESSION: the first version of this list was written
+        # from memory, held three forms the tool does not send, and missed three it does (the
+        # alert, (alert) and top['al'+'ert'] spellings), which the pattern did not match.
+        payloads = ["<svg/data-p=%s>" % n, "\"><svg data-p=%s>" % n, "</textarea><svg data-p=%s>" % n,
+                    "<svg onload=alert(%s)>" % n, "<a href=javascript:alert(%s)>x</a>" % n,
+                    "<svg onload=\\u0061lert(%s)>" % n, "<svg onload=top['al'+'ert'](%s)>" % n,
+                    "<svg onload=(alert)(%s)>" % n, "\" onerror=alert&#40;%s&#41; x=\"" % n,
+                    "<svg onload=confirm(%s)>" % n, "<img src=x onerror=print(%s)>" % n,
+                    "<svg onload=prompt(%s)>" % n, "<svg onload=alert(`%s`)>" % n,
+                    "<svg onload=alert(/%s/.source)>" % n, "\";alert(unescape(`%s`))//" % n,
+                    "1\r\nSet-Cookie: crlf%s=1" % n, "{{7919*6841}}", "<%= 7919*6841 %>", "[[${7919*6841}]]",
+                    "{{ 7919191|add:6841 }}", "{% set _p=7919*6841 %}{{_p}}"]
+        # The tool sets a query parameter with URL.searchParams.set (mutate.ts), which writes a
+        # space as + and encodes every character but letters, digits and * - . _ ; the hunts decode
+        # and lower-case the URL before the pattern reads it.
+        sent = ["/search?q=" + urllib.parse.quote_plus(p, safe="*") for p in payloads] + ["/uploads/cs_up%s.php" % n]
+        for url in sent:
+            for decode in (urllib.parse.unquote, urllib.parse.unquote_plus):
+                self.assertRegex(decode(url).lower(), kx, url)
+        for url in ("/p?x=data-p=m0a1b2c3d4", "/p?x=data-p=m0a1b2c3d4ef", "/p?x=alert(1)", "/p?x=alert(document.cookie)",
+                    "/p?x=alert(message)", "/p?x=(alert)(1)", "/p?x=crlf%s=2" % n, "/uploads/cs_up.php", "/p?x=7919-6841",
+                    "/static/main.m0a1b2c3d4e.js", "/p?x=expert(%s" % n[:-1]):
+            self.assertNotRegex(url, kx, url)
+        # The bare marker, a parameter's whole value. Three or more different ones are asked for.
+        kn = re.search(r'Nonce = extract\(@"([^"]+)", 1, Lower\)', k).group(1)
+        sn = re.search(r'rex field=lower_url "(\[\?&\][^"]+)"', s).group(1)
+        self.assertEqual(self._twin_rx(sn), kn)
+        for url, want in (("/p?q=%s" % n, n), ("/p?a=1&q=%s&b=2" % n, n), ("/p?q=%s#top" % n, n), ("/p?q=%sf" % n, None),
+                          ("/p?q=x%s" % n, None), ("/p/%s" % n, None), ("/p?q=m0a1b2c3d4", None)):
+            m = re.search(kn, url)
+            self.assertEqual(m.group(1) if m else None, want, url)
+        # What the base search lets through is what the pattern can match: each string sent holds
+        # one of the short strings both platforms filter on first, and the two lists are one list.
+        stems = set(re.findall(r'Url contains "([^"]+)"', k))
+        self.assertEqual(set(re.findall(r'Web\.url="\*([^"*]+)\*"', s)), stems)
+        for url in sent + ["/p?q=%s" % n]:
+            self.assertTrue(any(stem in url for stem in stems), url)
+        for text in (k, s):
+            self.assertIn("CSPROBE", text)
+
+    CS_COMMANDS = (
+        # (command line as packages/cyberstrike/src/tool builds it, the signal it must be given)
+        (r'reg add "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v CyberStrikeUpdate /t REG_SZ /d "c:\p.exe" /f', "CyberStrike default name in a command line"),
+        (r'mofcomp C:\Users\a\AppData\Local\Temp\cs.mof', "CyberStrike default name in a command line"),
+        (r"powershell -c Set-WmiInstance -Class __EventFilter -Arguments @{Name='CS_Filter_upd'}", "CyberStrike default name in a command line"),
+        (r'schtasks /Create /TN \Microsoft\Windows\upd /XML C:\Users\a\AppData\Local\Temp\cs_task_upd.xml /F', "CyberStrike default name in a command line"),
+        (r'schtasks /create /tn "cs_ppid" /tr "cmd.exe /c whoami" /sc once /st 00:00 /ru SYSTEM /f', "CyberStrike default name in a command line"),
+        (r'sc create csRdpHijack binPath= "cmd.exe /c tscon 2 /dest:console" start= demand', "CyberStrike default name in a command line"),
+        (r'certutil -encode "c:\secret.txt" "C:\Users\a\AppData\Local\Temp\cs-b64.txt"', "CyberStrike default name in a command line"),
+        (r'bitsadmin /create csupload', "CyberStrike default name in a command line"),
+        (r'cmd /c copy "c:\p.exe" "C:\Users\a\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\WindowsUpdate.exe" /Y', "CyberStrike default name in a command line"),
+        (r'reg add "HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components\{Microsoft-Update-Security}" /v StubPath /d c:\p.exe /f', "CyberStrike default name in a command line"),
+        ("sh -c echo '* * * * * root /tmp/p' > /etc/cron.d/cs_persist", "CyberStrike default name in a command line"),
+        ("tee /etc/udev/rules.d/99-cs-persist.rules", "CyberStrike default name in a command line"),
+        ("tee /etc/apt/apt.conf.d/99cs-update", "CyberStrike default name in a command line"),
+        ("systemctl enable cs-sock.socket", "CyberStrike default name in a command line"),
+        ("tar czf /tmp/out/cs_stage_1765300000.tar.gz /home", "CyberStrike default name in a command line"),
+        ("mkfifo /dev/shm/.cs_pipe_4312", "CyberStrike default name in a command line"),
+        # The four Linux names that are only defaults, with what the source writes beside them.
+        ("systemctl enable cs-update.service", "CyberStrike default name in a command line"),
+        ("systemctl --user enable cs-user-update.service", "CyberStrike default name in a command line"),
+        ("sh -c cat > /etc/init.d/cs-daemon", "CyberStrike default name in a command line"),
+        ("chmod +x /etc/update-motd.d/99-cs-update", "CyberStrike default name in a command line"),
+        (r'bitsadmin /setnotifycmdline "WindowsUpdateCheck" "cmd.exe" "cmd.exe /c c:\p.exe"', "BITS job given a command to run"),
+        (r'schtasks /Create /TN "\Microsoft\Windows\upd" /TR "cmd.exe /c c:\p.exe" /SC ONLOGON /RU "SYSTEM" /RL HIGHEST /F',
+         "task created at the top of the Microsoft Windows task folder"),
+        (r'schtasks /Create /TN \Microsoft\Windows\upd /XML C:\t.xml /F', "task created at the top of the Microsoft Windows task folder"),
+        (r'reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\Microsoft\Windows\upd" /v SD /t REG_BINARY /d 0100 /f',
+         "SD value written under the TaskCache tree"),
+        # What must be given no signal.
+        (r'schtasks /Create /TN "\Microsoft\Windows\Defrag\ScheduledDefrag" /TR defrag.exe /SC WEEKLY', None),
+        (r'schtasks /Create /TN "\MyCompany\Backup" /TR backup.exe /SC DAILY', None),
+        (r'schtasks /Query /TN "\Microsoft\Windows\upd"', None),
+        (r'bitsadmin /create /download job1', None),
+        (r'reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\Microsoft\Windows\upd" /v SDDL', None),
+        (r'python manage.py docs_task_runner', None),
+        (r'msbuild app.csproj /p:Configuration=Release', None),
+        (r'C:\Windows\System32\wuauclt.exe /UpdateDeploymentProvider WindowsUpdate.dll', None),
+    )
+
+    def test_h_agt_084_names_each_command_the_tool_s_source_writes(self):
+        k, s = self.kql["H-AGT-084"], self.spl["H-AGT-084"]
+        names = re.search(r'let cs_names = @"([^"]+)";', k).group(1)
+        # The same expression in each place it is used: three legs in Splunk, three in KQL by name.
+        self.assertEqual(k.count("matches regex cs_names"), 3)
+        self.assertEqual(s.count('"' + names + '"'), 3)
+        tn = re.search(r'and Cmd matches regex @"(/tn[^"]+)"', k).group(1)
+        sd = re.search(r'Cmd contains "tree" and Cmd matches regex @"([^"]+)"', k).group(1)
+        self.assertIn('match(cmd, "%s")' % tn.replace("$", "\\z"), s)
+        self.assertIn('match(cmd, "%s")' % sd.replace("$", "\\z"), s)
+
+        def signal(cmd):
+            c = cmd.lower()
+            if re.search(names, c):
+                return "CyberStrike default name in a command line"
+            if "bitsadmin" in c and "/setnotifycmdline" in c:
+                return "BITS job given a command to run"
+            if "schtasks" in c and "/create" in c and re.search(tn, c):
+                return "task created at the top of the Microsoft Windows task folder"
+            if "taskcache" in c and "tree" in c and re.search(sd, c):
+                return "SD value written under the TaskCache tree"
+            return None
+
+        stems = set(re.findall(r'ProcessCommandLine contains "([^"]+)"', k))
+        self.assertGreater(len(stems), 10)
+        self.assertEqual(set(re.findall(r'Processes\.process="\*([^"*]+)\*"', s)), stems)
+        for cmd, want in self.CS_COMMANDS:
+            self.assertEqual(signal(cmd), want, cmd)
+            if want:
+                # The base search has to let the command through before the pattern can name it.
+                self.assertTrue(any(stem in cmd.lower() for stem in stems), cmd)
+                self.assertIn('"%s"' % want, k)
+                self.assertIn('"%s"' % want, s)
+        # Registry keys and value names, and file paths, as the two other legs build their text.
+        for text in (r"hklm\software\microsoft\windows\currentversion\run cyberstrikeupdate",
+                     r"hklm\system\currentcontrolset\control\print\monitors\cyberstrikemon driver",
+                     r"hklm\software\microsoft\netsh cyberstrikehelper",
+                     r"hklm\system\currentcontrolset\services\w32time\timeproviders\cyberstriketimeprovider dllname",
+                     r"hklm\software\microsoft\active setup\installed components\{microsoft-update-security} stubpath",
+                     r"hklm\software\microsoft\windows nt\currentversion\winlogon\notify\cyberstrike dllname",
+                     "/etc/cron.d/cs_persist", "/etc/xinetd.d/cs_backdoor", "/etc/systemd/system/cs-sock@.service",
+                     "/etc/logrotate.d/cs_persist", "/var/log/cs_persist.log", "/dev/shm/.cs_sock_812",
+                     "/etc/systemd/system/cs-update.service", "/home/a/.config/systemd/user/cs-user-update.service",
+                     "/etc/init.d/cs-daemon", "/etc/update-motd.d/99-cs-update",
+                     r"c:\users\a\appdata\roaming\microsoft\windows\start menu\programs\startup/windowsupdate.lnk"):
+            self.assertRegex(text, names, text)
+        for text in (r"hklm\software\microsoft\active setup\installed components\{89820200-ecbd-11cf-8b85-00aa005b4383} stubpath",
+                     r"c:\windows\softwaredistribution\download/windowsupdate.log", "/etc/cron.d/docs_persist",
+                     "/home/a/src/metrics_task_runner.py", r"c:\program files\cyberstrikeai\panel.exe",
+                     "/etc/systemd/system/docs-update.service", "/usr/bin/cs-update", "/etc/init.d/docs-daemon",
+                     "/etc/update-motd.d/99-update"):
+            self.assertNotRegex(text, names, text)
+        # The file legs let through the same names on both platforms, and every name the source fixes.
+        prefixes = set(re.findall(r'FileName startswith "([^"]+)"', k))
+        self.assertEqual(set(re.findall(r'Filesystem\.file_name="([^"*]+)\*"', s)), prefixes)
+        for name in ("cs_persist", "cs.mof", "cs-b64.txt", "cs_task_upd.xml", "cs-sock.socket", "cs_backdoor", "cs_stage_1.tar.gz",
+                     ".cs_sock_812", "99-cs-persist.rules", "99cs-update", "WindowsUpdate.exe", "WindowsUpdate.lnk",
+                     "cs-update.service", "cs-user-update.service", "cs-daemon", "99-cs-update"):
+            self.assertTrue(any(name.lower().startswith(p.lower()) for p in prefixes), name)
 
 class PerimeterHuntTests(unittest.TestCase):
     """A SIEM that holds only WAF, firewall, proxy and TLS logs has to find what the indicator file
@@ -1293,7 +1496,8 @@ class PerimeterHuntTests(unittest.TestCase):
     X-Implant-Token, and no SIEM hunt read the W-AGT hits the pack's own WAF rules write. Each row
     said where to hunt; nothing compared what the rows ask for with what the queries read."""
 
-    PERIMETER_TYPES = {"uri_path", "http_header", "canary_string", "sql_string", "tls_subject", "ja4", "url", "email_pattern"}
+    PERIMETER_TYPES = {"uri_path", "http_header", "http_method", "canary_string", "sql_string", "tls_subject", "ja4", "url",
+                       "email_pattern"}
     ALWAYS = {"uri_path", "ja4", "tls_subject"}
     PERIMETER_WORDS = ("web", "waf", "proxy", "tls", "ndr", "own estate", "egress")
     # value -> (the text a query writes for it, where that is not the value itself; why).
@@ -1308,6 +1512,12 @@ class PerimeterHuntTests(unittest.TestCase):
         "zzq.nonexistent9x7": ("zzq.nonexistent", "same"),
         "precheck.not-a-user@example.invalid": ("precheck.not-a-user", "the at sign is encoded in a query string"),
         "/_i6084_probe_missing": ("_probe_missing", "the intent counter changes per task"),
+        "X-Artex-Auth: basic": ("x-artex-auth", "H-AGT-076 matches the header's name, whatever value follows"),
+        'WWW-Authenticate: Bearer realm="artex-mcp"': ("artex-mcp", "H-AGT-076 matches the realm by pattern, quoted or not"),
+        "data-p=<marker>": ("data-p=m[0-9a-f]{10}", "the marker is random; W-AGT-016 and H-AGT-083 match its shape"),
+        "crlf<marker>=1": ("crlfm[0-9a-f]{10}=1", "same"),
+        "cs_up<marker>": ("cs_upm[0-9a-f]{10}", "same"),
+        "ma<marker>.poison.test": ("mam[0-9a-f]{10}.poison.test", "same; a request header, so only the WAF rules read it"),
     }
     WAF_FILES = ("modsecurity-agentic.conf", "akamai-custom-rules.json", "f5-irule-agentic.tcl",
                  "f5-data-groups.tmsh", "ua-block.txt", "ua-alert.txt")

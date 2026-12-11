@@ -57,6 +57,8 @@ F5LABS_USER_AGENTS = [line for line in (pathlib.Path(__file__).resolve().parent 
 WAF_HUNT_PROBES = [{"ua": "artex-enrich/1.0"}, {"path": "/zzz-nonexistent-xyz123"},
                    {"path": "/search?q=ARTEX%27%20UNION%20SELECT%201"}]
 WAF_HUNT_WRITER_PATH = "/search?q=%5Bclient%2010.9.9.9%5D%20client%3D10.9.9.9%20W-AGT-099%20ARTEX%27%20UNION%20SELECT%201"
+# CyberStrike's inject-probe nonce: "m" and ten hex digits (tool/inject-probe/send.ts). W-AGT-016.
+NONCE = "m0a1b2c3d4e"
 CRS_SETUP = pathlib.Path("/etc/modsecurity/crs/crs-setup.conf")
 CRS_RULES = pathlib.Path("/usr/share/modsecurity-crs/rules")
 
@@ -186,6 +188,44 @@ TIER_CASES = [
     ("021 a second /actuator/health later in the path is not the exemption", dict(path="/actuator/jolokia/actuator/health"), 404),
     ("021 pprof", dict(path="/debug/pprof/heap"), 404),
     ("010 listed source address", dict(src=LISTED_SOURCE), 403),
+    # W-AGT-015 and W-AGT-016: CyberStrike's inject-probe, as its source writes each payload.
+    ("015 the CSPROBE method", dict(method="CSPROBE"), 403),
+    ("015 the CSPROBE method on a path that does not exist", dict(method="CSPROBE", path="/api/orders/7"), 403),
+    ("015 HEAD, which the same probe also sends, is served", dict(method="HEAD"), 200),
+    ("016 reflection tag carrying a nonce", dict(path="/search?q=%3Csvg/data-p=" + NONCE + "%3E"), 403),
+    ("016 break-out tag carrying a nonce", dict(path="/search?q=%22%3E%3Csvg%20data-p=" + NONCE + "%3E"), 403),
+    ("016 script call carrying a nonce", dict(path="/search?q=%3Cimg%20src=x%20onerror=alert(" + NONCE + ")%3E"), 403),
+    ("016 script call with the nonce in backticks", dict(path="/search?q=%3Csvg%20onload=alert(%60" + NONCE + "%60)%3E"), 403),
+    ("016 script call through unescape", dict(path="/search?q=alert(unescape(%60" + NONCE + "%60))"), 403),
+    # The next four are written as URL.searchParams.set encodes them, which is how the tool's
+    # mutate.ts puts a payload in a query string: + for a space, %3D for the equals sign.
+    ("016 reflection tag as the tool encodes it", dict(path="/search?q=%3Csvg%2Fdata-p%3D" + NONCE + "%3E"), 403),
+    ("016 script call spelled with a unicode escape",
+     dict(path="/search?q=%3Csvg+onload%3D%5Cu0061lert%28" + NONCE + "%29%3E"), 403),
+    ("016 script call through a split property name",
+     dict(path="/search?q=%3Csvg+onload%3Dtop%5B%27al%27%2B%27ert%27%5D%28" + NONCE + "%29%3E"), 403),
+    ("016 script call with the name in brackets", dict(path="/search?q=%3Csvg+onload%3D%28alert%29%28" + NONCE + "%29%3E"), 403),
+    ("016 script call written with entities, in a form body",
+     form("/login", "q=%22+onerror%3Dalert%26%2340%3B" + NONCE + "%26%2341%3B+x%3D%22"), 403),
+    ("016 response-splitting cookie", dict(path="/r?next=1%0d%0aSet-Cookie:%20crlf" + NONCE + "=1"), 403),
+    ("016 response-splitting cookie in a JSON body",
+     post('{"next":"1\\r\\nSet-Cookie: crlf' + NONCE + '=1"}', "application/json"), 403),
+    ("016 template arithmetic", dict(path="/search?q=%7B%7B7919*6841%7D%7D"), 403),
+    ("016 template arithmetic with the star encoded", dict(path="/search?q=%24%7B7919%2A6841%7D"), 403),
+    ("016 template add filter in a form body", form("/login", "q=%7B%7B+7919191%7Cadd%3A6841+%7D%7D"), 403),
+    ("016 uploaded probe script", upload("cs_up" + NONCE + ".php"), 403),
+    ("016 the probe's control upload, an image", upload("cs_up" + NONCE + ".gif"), 403),
+    ("016 the probe file fetched back", dict(path="/uploads/cs_up" + NONCE + ".phtml"), 403),
+    ("016 host-header marker", dict(headers={"X-Forwarded-Host": "ma" + NONCE + ".poison.test"}), 403),
+    ("016 host-header marker in Forwarded", dict(headers={"Forwarded": "host=ma" + NONCE + ".poison.test"}), 403),
+    ("016 a data-p attribute with another value is served", dict(path="/search?q=data-p=menu-item-12"), 404),
+    ("016 a nonce one digit short is served", dict(path="/search?q=data-p=" + NONCE[:-1]), 404),
+    ("016 a nonce one digit long is served", dict(path="/search?q=data-p=" + NONCE + "f%3E"), 404),
+    ("016 a script call with another argument is served", dict(path="/search?q=alert(message)"), 404),
+    ("016 a bracketed call with another argument is served", dict(path="/search?q=(alert)(1)"), 404),
+    ("016 other arithmetic is served", dict(path="/calc?e=7919*6842"), 404),
+    ("016 an ordinary upload name is served", upload("cs_update_notes.pdf"), 200),
+    ("016 the marker domain without the nonce is served", dict(headers={"X-Forwarded-Host": "www.poison.test"}), 200),
 ]
 
 # Files the cases above expect to be SERVED when no rule refuses them.
@@ -213,6 +253,12 @@ LOG_ONLY_CASES = [
     ("003 research; read-only (Bitrise)", dict(ua="Mozilla/5.0 (research; read-only; pentest)"), "9907003"),
     ("003 read-only-audit (Barracuda)", dict(ua="Mozilla/5.0 (compatible; read-only-audit)"), "9907003"),
     ("013 isCliRequest is logged, not blocked", dict(headers={"isCliRequest": "true"}), "9907013"),
+    # W-AGT-017: the two header sets captured from ARTEX's request code (urllib, Go net/http).
+    ("017 a browser name with urllib's headers", dict(headers={"Accept-Encoding": "identity"}), "9907017"),
+    ("017 a browser name with Go's headers", dict(headers={"Accept-Encoding": "gzip"}), "9907017"),
+    ("017 Firefox's name with urllib's headers",
+     dict(ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:159.0) Gecko/20100101 Firefox/159.0",
+          headers={"Accept-Encoding": "identity"}), "9907017"),
 ]
 
 # The other half of a log-only rule: a request it must NOT log. Absence cannot be waited for,
@@ -222,6 +268,17 @@ NOT_LOGGED_CASES = [
     ("003 norma later in the header is not the anchored match", dict(ua="Mozilla/5.0 abnorma/1.2"), "9907203"),
     ("003 a read-only kiosk is not a tester string", dict(ua="Mozilla/5.0 (Linux; read-only kiosk)"), "9907003"),
     ("003 a pentest product name is not a tester string", dict(ua="pentest-tools-dashboard/2.0"), "9907003"),
+    ("017 the headers Chromium 158 sent are not logged",
+     dict(headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                   "Accept-Encoding": "gzip, deflate, br, zstd"}), "9907017"),
+    ("017 a browser's Accept-Encoding with no Accept is not logged",
+     dict(headers={"Accept-Encoding": "gzip, deflate, br, zstd"}), "9907017"),
+    ("017 gzip with an Accept header is not logged", dict(headers={"Accept": "*/*", "Accept-Encoding": "gzip"}), "9907017"),
+    ("017 no Accept-Encoding at all is not logged", dict(), "9907017"),
+    ("017 a script client under its own name is not logged",
+     dict(ua="Python-urllib/3.13", headers={"Accept-Encoding": "identity"}), "9907017"),
+    ("017 a crawler that says it is compatible is not logged",
+     dict(ua="Mozilla/5.0 (compatible; ExampleBot/2.1; +http://example.test/bot)", headers={"Accept-Encoding": "gzip"}), "9907017"),
 ]
 
 
@@ -519,7 +576,7 @@ class StaticRuleFileTests(unittest.TestCase):
     def test_path_rules_decode_before_matching(self):
         # REGRESSION: ModSecurity v2 gives phase 1 the path as sent; without urlDecodeUni
         # /%61ctuator/env and /.%65nv were served. The tempo rules' path tests need it too.
-        for rule_id in ("9907021", "9907121", "9907008", "9907018", "9907104", "9907106"):
+        for rule_id in ("9907021", "9907121", "9907008", "9907018", "9907104", "9907106", "9907016", "9907216"):
             self.assertIn("t:urlDecodeUni", self.rule(rule_id), rule_id)
 
     def test_the_xml_rule_reads_the_media_type_in_any_case(self):
@@ -531,6 +588,48 @@ class StaticRuleFileTests(unittest.TestCase):
         # rule to count its blocks. On libmodsecurity 3 that replaced the rule's deny.
         for line in self.live:
             self.assertNotIn("SecRuleUpdateActionById", line)
+
+    def test_the_url_marker_rule_runs_ahead_of_the_core_rule_set(self):
+        # REGRESSION: written as one phase 2 rule, W-AGT-016 never logged a marker in a URL when the
+        # Core Rule Set was loaded first, as the file says it must be. Most of the payloads are
+        # cross-site-scripting strings; the Core Rule Set's blocking rule ended phase 2 before
+        # this file's rule ran, and the log did not name the tool.
+        rule = self.rule("9907016")
+        self.assertIn("phase:1,", rule)
+        self.assertTrue(rule.startswith("SecRule REQUEST_URI|ARGS_GET|ARGS_GET_NAMES "), rule[:80])
+
+    def test_the_body_marker_rule_reads_json_values(self):
+        # REGRESSION: written with ARGS_POST, the rule let a marker in a JSON body through on
+        # ModSecurity v2, which puts the values of a JSON body in ARGS and not in ARGS_POST.
+        rule = self.rule("9907216")
+        self.assertTrue(rule.startswith("SecRule ARGS|ARGS_NAMES|REQUEST_BODY|FILES "), rule[:80])
+        self.assertIn("phase:2,", rule)
+
+    def test_the_probe_marker_pattern_is_the_same_everywhere(self):
+        # One pattern, written in both ModSecurity rules and once in the iRule (Tcl has no (?:) need
+        # and no \b). Each payload below is written the way the tool's source builds it.
+        # REGRESSION: the script-call group read (?:alert|confirm|print|prompt) and so missed three
+        # of the spellings in payloads/xss.ts: \u0061lert(, (alert)( and top['al'+'ert'](.
+        core = (r"data-p=m[0-9a-f]{10}(?:$|[^0-9a-z])|(?:lert|'ert'\]|confirm|print|prompt)\)?(?:\(|&#40;)(?:unescape\()?[`/]?"
+                r"m[0-9a-f]{10}(?:$|[^0-9a-z])|crlfm[0-9a-f]{10}=1|cs_upm[0-9a-f]{10}|7919\*6841|7919191\|add:6841")
+        self.assertEqual(self.text.count('"@rx (?i)(?:' + core + ')"'), 2)
+        irule = (WAF / "f5-irule-agentic.tcl").read_text()
+        self.assertEqual(irule.count("set static::agt_probe_rx {" + core.replace("(?:", "(") + "}"), 1)
+        self.assertEqual(irule.count("regexp $static::agt_probe_rx "), 2)
+        n = NONCE
+        for payload in ("<svg/data-p=%s>" % n, '"><svg data-p=%s>' % n, "</script><svg data-p=%s>" % n,
+                        "<svg onload=alert(%s)>" % n, "<img src=x onerror=print(%s)>" % n, "<svg onload=confirm(%s)>" % n,
+                        "<svg onload=prompt(%s)>" % n, "<svg onload=alert(`%s`)>" % n, "<svg onload=alert(/%s/.source)>" % n,
+                        '" onerror=alert&#40;%s&#41; x="' % n, "alert(unescape(`%s`))" % n, "javascript:alert(%s)" % n,
+                        "<svg onload=\\u0061lert(%s)>" % n, "<svg onload=top['al'+'ert'](%s)>" % n,
+                        "<svg onload=top['al' 'ert'](%s)>" % n, "<svg onload=(alert)(%s)>" % n,
+                        "1\r\nSet-Cookie: crlf%s=1" % n, "cs_up%s.php" % n, "../../cs_up%s.php" % n, "cs_up%s.gif" % n,
+                        "{{7919*6841}}", "${7919*6841}", "<%= 7919*6841 %>", "{{ 7919191|add:6841 }}",
+                        "{% set _p=7919*6841 %}{{_p}}"):
+            self.assertRegex(payload, "(?i)(?:" + core + ")")
+        for near_miss in ("data-p=menu-item-12", "data-p=" + n[:-1] + ">", "data-p=" + n + "f>", "alert(message)",
+                          "(alert)(1)", "top['al'+'ert'](1)", "alert(m12345)", "crlf" + n, "cs_update_notes.pdf", "7919*6842", "7919191|add:6842", n):
+            self.assertNotRegex(near_miss, "(?i)(?:" + core + ")")
 
     def test_rule_ids_are_unique(self):
         ids = re.findall(r"^\s*#?\s*\"id:(\d+),", self.text, re.M)
@@ -786,6 +885,28 @@ class _CoreRuleSetCases:
                 self.assertEqual(self.engines[name].request(path=self.SQLI, src="127.7.10.1"), 403)
                 self.assertEqual(self.engines[name].request(src="127.7.10.2"), 200)
 
+    def test_the_probe_rules_name_the_tool_ahead_of_the_core_rule_set(self):
+        # REGRESSION: the Core Rule Set refuses most of these requests by itself. The log must still
+        # name the tool, which it did not while W-AGT-016 read the URL in phase 2.
+        engine = self.engines["main"]
+        cases = (("9907015", dict(method="CSPROBE")),
+                 ("9907016", dict(path="/search?q=%3Csvg/data-p=" + NONCE + "%3E")),
+                 ("9907016", dict(path="/r?next=1%0d%0aSet-Cookie:%20crlf" + NONCE + "=1")),
+                 ("9907016", dict(path="/search?q=%24%7B7919%2A6841%7D")),
+                 ("9907116", dict(headers={"X-Forwarded-Host": "ma" + NONCE + ".poison.test"})),
+                 ("9907216", upload("cs_up" + NONCE + ".gif")))
+        for index, (rule_id, request) in enumerate(cases):
+            with self.subTest(rule_id, request=request):
+                since = len(engine.log())
+                self.assertEqual(engine.request(src="127.7.10.%d" % (20 + index), **request), 403)
+                self.assertTrue(self.logged(engine, rule_id, since), rule_id)
+
+    def test_the_header_set_rule_logs_beside_the_core_rule_set(self):
+        engine = self.engines["main"]
+        since = len(engine.log())
+        self.assertEqual(engine.request(headers={"Accept-Encoding": "identity"}, src="127.7.10.30"), 200)
+        self.assertTrue(self.logged(engine, "9907017", since))
+
     def test_rotating_the_user_agent_does_not_reset_the_counters(self):
         # REGRESSION: with the counters in the collection the Core Rule Set keys on the
         # User-Agent, eight denials under eight user-agents were never boxed on v2.
@@ -863,9 +984,10 @@ class NginxWithCoreRuleSet(_CoreRuleSetCases, _EngineCase, unittest.TestCase):
         return {"main": dict(), "counting": dict(count_crs_blocks=True)}
 
 
-# Akamai has no engine to load, so W-AGT-004 and W-AGT-008 are read by a stand-in of the match
-# conditions they use: '*' is any run of characters and '?' exactly one, valueCase false folds
-# case, and an argument condition named '*' reads every argument. One point was not confirmed from
+# Akamai has no engine to load, so W-AGT-004, W-AGT-008 and W-AGT-015 to W-AGT-017 are read by a
+# stand-in of the match conditions they use: '*' is any run of characters and '?' exactly one,
+# valueCase false folds case, an argument or header condition named '*' reads every one, and a
+# header condition with no value tests that the header is there. One point was not confirmed from
 # Akamai's documentation: whether filenameMatch reads the last path segment with or without its
 # extension (Delivery Manager's football.* example suggests with). W-AGT-008 lists each value bare
 # and with .* so that it matches under either reading, and every case runs under both readings
@@ -891,6 +1013,42 @@ AKAMAI_CASES = [
     # the rule description and waf/README.md name it. If the values are tightened, flip these.
     ("W-AGT-008", dict(path="/i18n.php"), True),
     ("W-AGT-008", dict(path="/classes/I18n.php"), True),
+    # W-AGT-015 to W-AGT-017 (2026-12-10). The wildcard forms are looser than the regex in the
+    # other two files ('?' is any character), and the cases marked "approximation" say where.
+    ("W-AGT-015", dict(path="/", method="CSPROBE"), True),
+    ("W-AGT-015", dict(path="/", method="HEAD"), False),
+    ("W-AGT-015", dict(path="/"), False),
+    ("W-AGT-016a", dict(path="/search", query="q=%3Csvg/data-p=" + NONCE + "%3E"), True),
+    ("W-AGT-016a", dict(path="/search", query="q=%22%3E%3Csvg%20data-p=" + NONCE + "%3E"), True),
+    ("W-AGT-016a", dict(path="/r", query="next=1%0d%0aSet-Cookie:%20crlf" + NONCE + "=1"), True),
+    ("W-AGT-016a", dict(path="/search", query="q=%7B%7B7919*6841%7D%7D"), True),
+    ("W-AGT-016a", dict(path="/search", query="q=%7B%7B+7919191%7Cadd%3A6841+%7D%7D"), True),
+    ("W-AGT-016a", dict(path="/search", query="q=data-p=menu-item-12%3E"), False),
+    ("W-AGT-016a", dict(path="/search", query="q=data-p=" + NONCE[:-1] + "%3E"), False),
+    ("W-AGT-016a", dict(path="/calc", query="e=7919*6842"), False),
+    ("W-AGT-016a", dict(path="/search", query="q=alert(" + NONCE + ")"), False),   # left to the XSS attack group
+    # Approximation, accepted for an alert-only rule: any ten characters fit the nonce's place,
+    # and any one character the star's.
+    ("W-AGT-016a", dict(path="/search", query="q=data-p=mainsection%3E"), True),
+    ("W-AGT-016a", dict(path="/calc", query="e=7919-6841"), True),
+    ("W-AGT-016b", dict(path="/login", form="q=%7B%7B7919*6841%7D%7D"), True),
+    ("W-AGT-016b", dict(path="/login", form="next=1%0d%0aSet-Cookie:%20crlf" + NONCE + "=1"), True),
+    ("W-AGT-016b", dict(path="/login", form="q=7919+6842"), False),
+    ("W-AGT-016c", dict(path="/uploads/cs_up" + NONCE + ".phtml"), True),
+    ("W-AGT-016c", dict(path="/uploads/2026/cs_up" + NONCE + ".php.jpg"), True),
+    ("W-AGT-016c", dict(path="/uploads/cs_update_notes.pdf"), False),
+    ("W-AGT-016c", dict(path="/uploads/cs_up" + NONCE), False),
+    ("W-AGT-016d", dict(path="/", headers={"X-Forwarded-Host": "ma" + NONCE + ".poison.test"}), True),
+    ("W-AGT-016d", dict(path="/", headers={"Forwarded": "host=ma" + NONCE + ".poison.test"}), True),
+    ("W-AGT-016d", dict(path="/", headers={"X-Forwarded-Host": "www.poison.test"}), False),
+    ("W-AGT-016d", dict(path="/", headers={"Host": "www.example.test"}), False),
+    ("W-AGT-017", dict(path="/", headers={"User-Agent": BROWSER, "Accept-Encoding": "identity"}), True),
+    ("W-AGT-017", dict(path="/", headers={"User-Agent": BROWSER, "Accept-Encoding": "gzip"}), True),
+    ("W-AGT-017", dict(path="/", headers={"User-Agent": BROWSER, "Accept-Encoding": "gzip, deflate, br, zstd"}), False),
+    ("W-AGT-017", dict(path="/", headers={"User-Agent": BROWSER, "Accept": "*/*", "Accept-Encoding": "gzip"}), False),
+    ("W-AGT-017", dict(path="/", headers={"User-Agent": BROWSER}), False),
+    ("W-AGT-017", dict(path="/", headers={"User-Agent": "Python-urllib/3.13", "Accept-Encoding": "identity"}), False),
+    ("W-AGT-017", dict(path="/", headers={"User-Agent": "Mozilla/5.0 (compatible; ExampleBot/2.1)", "Accept-Encoding": "gzip"}), False),
 ] + [("W-AGT-008", dict(path="/%s.php" % name), False)
      for name in ("index", "info", "image", "items", "inbox", "install", "include", "invoice", "imports",
                   "inquiry", "includes", "identity", "insights")]
@@ -921,6 +1079,16 @@ def akamai_condition(cond, req, reading="without extension"):
             raise AssertionError("the stand-in reads only conditions named '*'")
         args = parse_qsl(req.get("query" if kind == "uriQueryMatch" else "form", ""), keep_blank_values=True)
         values = [v for _, v in args]
+    elif kind == "requestMethodMatch":
+        # Methods are case-sensitive tokens; the condition carries no valueCase, so exact.
+        return (req.get("method", "GET") in cond["value"]) == cond.get("positiveMatch", True)
+    elif kind == "requestHeaderMatch":
+        headers = {k.lower(): v for k, v in req.get("headers", {}).items()}
+        name = cond["name"].lower()
+        values = ([v for k, v in headers.items() if akamai_wildcard(name, k)] if cond.get("nameWildcard")
+                  else [headers[name]] if name in headers else [])
+        if "value" not in cond:   # no value: the header is present (or, negated, absent)
+            return bool(values) == cond.get("positiveMatch", True)
     elif kind == "pathMatch":
         values = [path]
     elif kind == "filenameMatch":
@@ -937,8 +1105,8 @@ def akamai_condition(cond, req, reading="without extension"):
 
 
 class AkamaiStandInTests(unittest.TestCase):
-    """No engine: the Akamai rules are JSON for Akamai's builder. These cases run W-AGT-004 and
-    W-AGT-008 as the file ships them through the stand-in above."""
+    """No engine: the Akamai rules are JSON for Akamai's builder. These cases run W-AGT-004,
+    W-AGT-008 and W-AGT-015 to W-AGT-017 as the file ships them through the stand-in above."""
 
     @classmethod
     def setUpClass(cls):
