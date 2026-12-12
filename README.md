@@ -194,6 +194,64 @@ Use the enrichment query builder when the user provides a list of indexes to cov
 Use $splunk-enrichment-query-builder to build a hunt across index=firewall, index=proxy, and index=endpoint that enriches source IPs with GreyNoise classification.
 ```
 
+## What the hunts took from kj299/Morpheus
+
+The agentic-intrusion rules in
+[examples/agentic-ai-attacks/](examples/agentic-ai-attacks/) were built on the
+behavioral-analytics pipeline in
+[kj299/Morpheus](https://github.com/kj299/Morpheus), and the header of
+[splunk-savedsearches.conf](examples/agentic-ai-attacks/splunk-savedsearches.conf)
+says so. Morpheus gave the pack three things.
+
+**A way of judging an entity.** Each rule judges a host, client or principal
+against its own history, not against one threshold for the whole estate:
+
+| Method | Where Morpheus has it | What it became here |
+| --- | --- | --- |
+| Judge against the entity's own baseline | `tc3_baseline`, the busiest-day ratio of `tc7_http` | the baseline builders, such as the HTTP client's busiest window that R-D-AGT-001 compares with |
+| A warm-up before an entity is judged | the `_mature` flags | the 7-day warm-up gate on the novelty rules |
+| First-seen novelty per entity | `ValueNoveltyTracker`, `tc7_endpoint` | R-B-AGT-004 and R-B-AGT-005 |
+| Distinct counts in a window | `DistinctWindowTracker` | R-D-AGT-003, ten principals failing from one source |
+| Timing regularity as a coefficient of variation | `ArrivalRegularityTracker` (below 0.15 over at least 12 intervals) | R-B-AGT-002 |
+| User-agent family, not the raw header | `utils/user_agent.py` | R-D-AGT-001 |
+| Ordered, value-joined chains over a risk index | the R-C rules and `behavior_risk` | the R-C-AGT chains |
+| External context pinned, never fetched live | the pipeline's rule on reference data | the versioned snapshot in `lookups/llm_api_domains.csv` |
+
+**Rules ported one for one.** Each of these is a Morpheus rule (defined in
+Morpheus's guide 11) rewritten for CIM data and Sentinel tables, with the
+differences given in the rule's own description:
+
+| Here | Morpheus original |
+| --- | --- |
+| R-D-AGT-001, agent-shaped enumeration | R-D-L7-005, enumeration, plus the user-agent family |
+| R-B-AGT-002, machine-regular request cadence | R-B-L3-002, beaconing, moved onto request timing |
+| R-B-AGT-005, a web server starting a process it never has | R-B-L7-004, process ancestry novelty, narrowed to web-server parents |
+| R-B-AGT-008, identity writes beyond the actor's envelope | the bulk-access envelope of `tc7_saas` (more than 5x its own 99th percentile) |
+| R-P-AGT-010 and hunt H-AGT-010, slow enumeration trajectory | R-P-L7-010, path count trajectory |
+| H-AGT-011, off-hours concentration | the idea of `tc5_cadence` |
+| H-AGT-080, a log-on that ends a run of failures | R-D-L5-009, failed authentication run ending in success |
+
+**Variants for an estate that runs Morpheus.**
+[splunk-morpheus-native.conf](examples/agentic-ai-attacks/splunk-morpheus-native.conf)
+holds four rules (R-D-AGT-001-M, R-B-AGT-002-M, R-B-AGT-005-M and
+R-C-AGT-003-M, the last after Morpheus's R-C-002) that read the per-layer
+score sourcetypes of Morpheus's `TA-morpheus-lineage` app instead of raw
+logs. Every field they read is one that app's Splunk contract
+(`python/morpheus/morpheus/utils/siem_sourcetypes.py`) requires, except
+`dst_port` on layer 3, which the file says to check first. They write to
+`behavior_risk`, so the app's own "Chain assembly - cross-layer risk" search
+picks them up.
+
+What this does not give you. The saved-search header records that the rule
+logic was tested with Morpheus's trackers against a seeded corpus (11 of 11
+planted attacks found, 22 of 22 mutations caught). Neither repository holds
+that corpus, so the figure cannot be re-derived from either. It validated the
+logic, not thresholds for your estate. The rules and hunts not named in this
+section do not cite Morpheus; they cite public reporting. Morpheus's own agentic hunting package (AAH-001 and on) is a
+separate thing: it reads your own agents' telemetry, and
+[The other half: your own agents](#the-other-half-your-own-agents) below says
+how to load it beside these.
+
 ## Importing the hunts into your own agentic hunter
 
 A hunting agent you built yourself can take four things from this repository:
