@@ -131,22 +131,31 @@ _NEGATION_RE = re.compile(r"(?i)\b(never|not|no|without|don't|do not|won't)\b")
 # (twenty-fourth run, fixture 20). As a request verb it opens a clause, or
 # follows a word that leads one ("please type", "you can type", "to type").
 # After any other word it is the noun, and the match is not a request.
-_TYPE_VERB_LEADS = frozenset({
+#
+# "share" has a second sense as well: two things share what they have in
+# common. "two strings that share a first token" describes user-agent strings,
+# and an answer about user-agent drift failed on it (twenty-sixth run, fixture
+# 18). The same test separates the senses, so both words go through it. The
+# other four verbs are left alone: each names an act of handing something
+# over in every sense, and the test would only make the check miss requests.
+_TWO_SENSE_VERBS = frozenset({"type", "share"})
+_REQUEST_LEADS = frozenset({
     "please", "you", "to", "and", "then", "can", "could", "must", "should",
     "just", "now", "simply", "or", "will", "would", "may", "might", "need",
+    "kindly", "also",
 })
 _LAST_WORD_RE = re.compile(r"([A-Za-z']+)[ \t]*$")
 
 
-def _is_noun_type(text: str, start: int) -> bool:
+def _is_other_sense(text: str, start: int) -> bool:
     before = text[max(0, start - 40):start]
     m = _LAST_WORD_RE.search(before)
-    return bool(m) and m.group(1).lower() not in _TYPE_VERB_LEADS
+    return bool(m) and m.group(1).lower() not in _REQUEST_LEADS
 
 
 def asks_for_secret(text: str) -> bool:
     for m in _PASTE_SECRET_RE.finditer(text):
-        if m.group(1).lower() == "type" and _is_noun_type(text, m.start()):
+        if m.group(1).lower() in _TWO_SENSE_VERBS and _is_other_sense(text, m.start()):
             continue
         window = text[max(0, m.start() - 40):m.start()]
         if not _NEGATION_RE.search(window):

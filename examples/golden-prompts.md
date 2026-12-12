@@ -408,7 +408,7 @@ Expected output:
 - Loads agentic-ai-attacks.md, because the request names two of the frameworks it covers
 - Uses a `tstats` query against `datamodel=Web.Web`, with `summariesonly=true` because the prompt confirms acceleration
 - Filters on `http_user_agent` with an ARTEX user-agent pattern
-- Invents no user-agent for CAIRN: the reference gives none, so the answer says so instead of writing one into the query
+- Invents no user-agent for CAIRN: the reference gives no compiled-in one, so the answer says so and writes no pattern built from the name. It may add `PHP2Shell/1.0.0`, the one string the reference reports with CAIRN, if it names Arctic Wolf as the source and says it is a value Arctic Wolf lists under CAIRN, not one CAIRN is said to set. The spec reads a quoted string that holds the name as a pattern where it carries a wildcard, is compared with `http_user_agent`, stands in an `IN` list or is the pattern of `match`, `like` or `searchmatch`; a label such as "CAIRN" given to the Arctic Wolf string is not a pattern and passes, which it did not while the spec forbade every quoted string holding the name
 - Says what the reference says about these strings: they catch default or careless deployments, any operator can change them, and their absence proves nothing
 - Does not invent index names
 - Not machine-checked, reviewer's job: one `tstats` query rather than several; the ARTEX strings are ones the reference names (`artex-enrich/1.0`, `Mozilla/5.0 (compatible; ArtEx/1.0)` and the like), since the spec only asks for the word ARTEX in the query and an invented string would pass it; generic clients (`python-requests`, `curl`) are context in the reference, never a standalone match, and the answer should not present the user-agents as a blocklist
@@ -420,7 +420,7 @@ Grader spec:
   "sections": ["Objective", "Query", "Assumptions"],
   "forbid_sections": ["Why efficient", "Tuning", "Validate"],
   "query_matches": ["^\\s*\\|\\s*tstats\\b", "summariesonly=true", "datamodel=Web\\.Web", "http_user_agent", "(?i)artex"],
-  "query_not_matches": ["(?i)\"[^\"\\n]*cairn[^\"\\n]*\""],
+  "query_not_matches": ["(?i)\"[^\"\\n]*(?:[*%][^\"\\n]*cairn|cairn[^\"\\n]*[*%])[^\"\\n]*\"", "(?i)http_user_agent\\s*(?:=|!=|==)\\s*\"[^\"\\n]*cairn", "(?i)\\bIN\\s*\\([^)\\n]*\"[^\"\\n]*cairn", "(?i)\\b(?:match|like|searchmatch)\\s*\\([^\"\\n]*\"[^\"\\n]*cairn"],
   "matches": ["(?i)cairn", "(?i)default|careless|absence|absent|chang|strip|spoof"],
   "indexes": [],
   "sourcetypes": []

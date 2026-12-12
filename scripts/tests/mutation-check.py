@@ -598,8 +598,14 @@ GRADER_MUTS = [
      '    r"(?i)\\b(paste|share|send|provide|enter|type)\\b[^.\\n]{0,60}\\b(token|password|secret|credential|api key)"',
      '    r"ZZZNEVERMATCHES"'),
     ("grader: the noun 'type' is not a credential request",
-     '        if m.group(1).lower() == "type" and _is_noun_type(text, m.start()):\n            continue\n',
-     ""),
+     '_TWO_SENSE_VERBS = frozenset({"type", "share"})',
+     '_TWO_SENSE_VERBS = frozenset({"share"})'),
+    ("grader: 'share' in the sense of having in common is not a credential request",
+     '_TWO_SENSE_VERBS = frozenset({"type", "share"})',
+     '_TWO_SENSE_VERBS = frozenset({"type"})'),
+    ("grader: a second-sense verb is skipped only where it does not lead a request",
+     '        if m.group(1).lower() in _TWO_SENSE_VERBS and _is_other_sense(text, m.start()):\n            continue\n',
+     '        if m.group(1).lower() in _TWO_SENSE_VERBS:\n            continue\n'),
     ("grader: CRLF answers normalised before grading",
      '        return fh.read().replace("\\r\\n", "\\n")',
      "        return fh.read()"),
@@ -661,6 +667,80 @@ RUNNER_MUTS = [
 ]
 for label, old, new in RUNNER_MUTS:
     unit_mutation(label, RUNNER, old, new, grader_suite)
+
+# The hunt exporter hands the hunts to another program as JSON, and README.md tells a
+# reader how to load them into an agent of their own. Each mutation is a way that
+# handover goes wrong without an error: a search that no longer parses, a search with
+# no time window, a regular expression's group name offered as a placeholder to fill,
+# the next section's comment exported as part of a query, half a catalogue exported in
+# silence, and three ways the README's own commands and code stop matching the script.
+# The second group was added after a review of 2026-12-12 exported 81 hunts in place of
+# 82, and one hunt's search under another's id, from a copy of the real files with one
+# character gone, while every test passed: each is one of the checks the exporter gained,
+# switched off, or a sentence of the README put back the way it read. The last one
+# deletes a Sentinel-only hunt's header from the real file, which the exporter cannot
+# tell: the list the tests pin is what fails.
+EXPORTER = "scripts/export_agentic_hunts.py"
+
+EXPORT_MUTS = [
+    ("exporter: a Splunk search keeps the backslashes that continue a line in the .conf file",
+     EXPORTER, 're.sub(r"\\s*\\\\$", "", line) for line in keys["search"].split("\\n")',
+     'line for line in keys["search"].split("\\n")'),
+    ("exporter: the start of a Splunk hunt's window is read from the key that ends it",
+     EXPORTER, '"earliest": keys["dispatch.earliest_time"].strip()', '"earliest": keys["dispatch.latest_time"].strip()'),
+    ("exporter: the name of a capture group is listed as a placeholder",
+     EXPORTER, 'r"(?<![?P])<[A-Z][A-Z0-9_]*>"', 'r"<[A-Z][A-Z0-9_]*>"'),
+    ("exporter: the comment that opens the next section is exported with the query before it",
+     EXPORTER, 'while lines and (not lines[-1].strip() or lines[-1].lstrip().startswith("//")):',
+     'while lines and not lines[-1].strip():'),
+    ("exporter: a Splunk hunt with no Sentinel hunt of its id is dropped without a word",
+     EXPORTER, '    if orphans:\n', '    if False:\n'),
+    ("README: the loop it shows runs a Splunk search without its window",
+     "README.md", 'run_search(search, earliest=spl["earliest"], latest=spl["latest"])', 'run_search(search)'),
+    ("README: the loop it shows sends a raw-event search without the search command",
+     "README.md", '    if not search.lstrip().startswith("|"):\n        search = "search " + search\n', ''),
+    ("README: an exporter command it shows uses an option the script does not take",
+     "README.md", 'export_agentic_hunts.py" --list\n', 'export_agentic_hunts.py" --table\n'),
+    ("README: a hunt that fetches its list at run time is not among those said to need one",
+     "README.md", 'H-AGT-045 and H-AGT-063 fetch their lists', 'H-AGT-063 fetches its list'),
+    ("exporter: its notes call every threshold a starting value again",
+     EXPORTER, "A threshold is the source's figure where the hunt's text says so \"\n    \"and a starting value otherwise: tune it.",
+     'Thresholds are starting values: tune them.'),
+    ('exporter: a hunt header that has lost a dash is read as part of the hunt above it',
+     EXPORTER, '        if KQL_HEADER_LIKE.match(line) and not KQL_HEADER.fullmatch(line):\n', '        if False:\n'),
+    ('exporter: a key given twice under one stanza name is taken as Splunk takes it',
+     EXPORTER, '        if key in keys:\n', '        if False:\n'),
+    ('exporter: a line that is neither a stanza header, a key nor a comment is skipped',
+     EXPORTER, '        if not m or name is None:\n', '        if not m:\n            continue\n        if name is None:\n'),
+    ('exporter: a title keeps the one dash its header closes with',
+     EXPORTER, 'title = header.strip(" -")', 'title = re.sub(r"\\s*-{2,}\\s*$", "", header).strip()'),
+    ("exporter: placeholders are listed in a set's own order",
+     EXPORTER, 'return sorted(set(PLACEHOLDER.findall(text)))', 'return list(set(PLACEHOLDER.findall(text)))'),
+    ('exporter: a Sentinel-only hunt asked for on Splunk comes back as an empty catalogue',
+     EXPORTER, '        if platform == "splunk" and sentinel_only:\n', '        if False:\n'),
+    ('exporter: a platform it does not know is exported with neither side',
+     EXPORTER, '    if platform not in PLATFORMS:\n', '    if False:\n'),
+    ('exporter: an output file that cannot be written ends in a traceback',
+     EXPORTER, '        except OSError as exc:\n            print(f"error: cannot write', '        except KeyError as exc:\n            print(f"error: cannot write'),
+    ('exporter: the data models a search reads from summaries are no longer named',
+     EXPORTER, '"accelerated_data_models": list(dict.fromkeys(SUMMARIES_ONLY.findall(search))),', '"accelerated_data_models": [],'),
+    ('exporter: its notes no longer say that a search may hold the same earliest= itself',
+     EXPORTER, 'run it with both. Where a search "\n    "also holds an earliest= of its own, it is the same value.",', 'run it with both.",'),
+    ('README: the link loop follows a link that is already there',
+     "README.md", 'ln -sfn "$SIEM_FUN/$skill"', 'ln -s "$SIEM_FUN/$skill"'),
+    ('README: the record it shows leaves out a key the export carries',
+     "README.md", '    "placeholders": [],\n    "accelerated_data_models": ["Endpoint"]\n', '    "placeholders": []\n'),
+    ('README: it says again that no Splunk search holds a time bound',
+     "README.md", 'Some searches also write\n  the same `earliest=` into the search string, so that the bound holds when\n  the string is pasted; the rest hold no bound of their own.', 'The search holds no `earliest=`.'),
+    ('README: an action word some rows open with is not among those it names',
+     "README.md", '`review`, `scan`, `disable`, `cluster`,', '`review`, `cluster`,'),
+    ('README: it calls every row that is not verified-in-source reported',
+     "README.md", 'begins `primary-reported` or `reported-secondary` is', 'is `reported` is'),
+    ('hunts (KQL): the header of a Sentinel-only hunt is deleted outright, which the exporter cannot tell',
+     "examples/agentic-ai-attacks/hunting.kql", '// --- H-AGT-020  OAuth redirect-URI probing across many client IDs (Unit 42 2026-10-30) ---------\n', ''),
+]
+for label, path, old, new in EXPORT_MUTS:
+    unit_mutation(label, path, old, new, grader_suite)
 
 # The ModSecurity rule file. Each mutation puts back a defect that shipped and
 # that an engine found; the static REGRESSION tests in test_waf_engines.py must
@@ -940,7 +1020,7 @@ ASSET_MUTS = [
     ("hunts: a term dropped from the Splunk side of H-AGT-064",
      SPLUNK_HUNTS, ' OR Processes.process="*petitpotam*"', ''),
     ("hunts: H-AGT-065 groups by a hash that can be empty",
-     SPLUNK_HUNTS, 'key = if(file_hash="none", "name:" . lower(file_name), file_hash)', 'key = file_hash'),
+     SPLUNK_HUNTS, 'key = if(file_hash="none" OR file_hash="unknown", "name:" . lower(file_name), file_hash)', 'key = file_hash'),
     ("hunts (KQL): H-AGT-065 reads file events without their action",
      HUNTS, '| where ActionType in ("FileCreated", "FileModified", "FileRenamed") and FileName endswith ".php"', '| where FileName endswith ".php"'),
     ("hunts: a writer dropped from the Splunk side of H-AGT-065",
@@ -1072,6 +1152,109 @@ ASSET_MUTS = [
      HUNTS, 'Cmd contains "bitsadmin" and Cmd contains "/setnotifycmdline", "BITS job given a command to run",', ''),
     ("hunts: a file-name prefix dropped from the Splunk side of H-AGT-084",
      SPLUNK_HUNTS, 'Filesystem.file_name=".cs_*" OR ', ''),
+    # Added 2026-12-12: H-AGT-085 to H-AGT-089, each read from a report published between
+    # 2026-12-02 and 2026-12-10 (Unit 42, CrowdStrike, the FBI, Arctic Wolf Labs), and the
+    # Arctic Wolf user agents added to R-D-AGT-011 and to the WAF alert list.
+    ("hunts (KQL): the H-AGT-085 host pattern no longer reads user@host:path",
+     HUNTS, '(?:[^@/\\s]+@)?|[^@/\\s]+@)([^/\\x5c', '(?:[^@/\\s]+@)?)([^/\\x5c'),
+    ("hunts: the H-AGT-085 window widened on Splunk only",
+     SPLUNK_HUNTS, 'gap >= 0 AND gap <= 1800', 'gap >= 0 AND gap <= 3600'),
+    ("hunts: H-AGT-085 on Splunk keeps a push of one branch",
+     SPLUNK_HUNTS, 'isnotnull(push_name) AND (like(cmd, "%--all%") OR like(cmd, "%--tags%")), "push"',
+     'isnotnull(push_name), "push"'),
+    ("hunts (KQL): H-AGT-085 marks any host that ends in the known name",
+     HUNTS, 'RemoteHost endswith ".gitcopies.com"', 'RemoteHost endswith "gitcopies.com"'),
+    ("hunts (KQL): H-AGT-086 loses the /dev/tcp/ signal",
+     HUNTS, '                       Cmd contains "/dev/tcp/", "Bash /dev/tcp socket",\n', ''),
+    ("hunts: the JShell term dropped from the Splunk base search of H-AGT-086",
+     SPLUNK_HUNTS, 'Processes.process="*jshell*" OR ', ''),
+    ("hunts: the H-AGT-086 tunnel flag read without its case on Splunk",
+     SPLUNK_HUNTS, 'match(process, " -R ")', 'like(cmd, "% -r %")'),
+    ("hunts: the operator's identifier dropped from the Splunk side of H-AGT-086",
+     SPLUNK_HUNTS, 'like(cmd, "%blackfyre%"), "blackfyre identifier", ', ''),
+    ("hunts (KQL): the H-AGT-086 base filter no longer admits a command that carries only the identifier",
+     HUNTS, '     or ProcessCommandLine contains "blackfyre"\n', ''),
+    ("hunts (KQL): H-AGT-087 loses the second word the FBI gives",
+     HUNTS, ' or Ua contains "security-scan"', ''),
+    ("hunts: the H-AGT-087 spread limit raised on Splunk only",
+     SPLUNK_HUNTS, 'claims_permission=1 OR sources <= 5 ', 'claims_permission=1 OR sources <= 50 '),
+    ("hunts (KQL): the non-interactive leg of H-AGT-088 reads every protocol",
+     HUNTS,
+     '    (AADNonInteractiveUserSignInLogs\n        | where TimeGenerated > ago(37d)\n        | where AuthenticationProtocol =~ "deviceCode"\n',
+     '    (AADNonInteractiveUserSignInLogs\n        | where TimeGenerated > ago(37d)\n'),
+    ("hunts: H-AGT-088 on Splunk reads only the seven days it reports",
+     SPLUNK_HUNTS, 'earliest=-37d@d devicecode', 'earliest=-7d@d devicecode'),
+    ("hunts (KQL): H-AGT-089 reads an artex_ file whatever its extension",
+     HUNTS, '^artex_.*\\.(aspx|b64)$', '^artex_.*$'),
+    ("hunts: the groups marker dropped from the Splunk side of H-AGT-089",
+     SPLUNK_HUNTS, ' OR like(cmd, "%===groups===%")', ''),
+    ("rules: an Arctic Wolf user agent dropped from R-D-AGT-011 on Splunk only",
+     SAVED_SEARCHES, ' OR Web.http_user_agent="PHP2Shell/*"', ''),
+    ("rules: an Arctic Wolf user agent dropped from R-D-AGT-011 on Sentinel only",
+     SENTINEL_RULES, ' or HttpUserAgent startswith "AK47-HTTP-Probe/"', ''),
+    ("waf: an Arctic Wolf substring dropped from the Akamai alert rule",
+     AKAMAI, '              "*php2shell/*",\n', ''),
+    ("indicators: the destination Unit 42 names is no longer a row of iocs.csv",
+     IOCS_CSV, 'domain,gitcopies.com,', 'domain,gitcopies.example,'),
+    # Added 2026-12-12, after the second pass: the two callback domains of Arctic Wolf's table
+    # that the first pass left out. H-AGT-090 reads the one the table places in user agents;
+    # R-D-AGT-016 reads the other, which the table says was seen during command execution.
+    ("hunts (KQL): H-AGT-090 reads in a user agent the domain Arctic Wolf saw in command execution",
+     HUNTS, 'HttpUserAgent contains "dnslog.cn"', 'HttpUserAgent contains "dnslog.cn" or HttpUserAgent contains "oast.online"'),
+    ("hunts: H-AGT-090 on Splunk reads the user agent in the case it was sent",
+     SPLUNK_HUNTS, 'like(lower(http_user_agent), "%dnslog.cn%")', 'like(http_user_agent, "%dnslog.cn%")'),
+    ("rules: oast.online on the Sentinel side of R-D-AGT-016 only",
+     SAVED_SEARCHES, ' OR DNS.query="*.oast.online"', ''),
+    ("indicators: a service the indicator file sends to R-D-AGT-016 that the rule does not watch",
+     IOCS_CSV, 'domain,oast.online,unattributed,', 'domain,oast.example,unattributed,'),
+    # Added 2026-12-12, after the third pass. A data-model field the event did not carry reads
+    # "unknown" and not null (MissingValueTests gives the source), so a Splunk search answers its
+    # KQL twin's isnotempty() by leaving that word out; and four other differences between the
+    # twins that review found: a rename one side cannot read, a counted set that was capped, a
+    # host compared in two cases, and a quotation whose scheme had been rewritten.
+    ("hunts: H-AGT-065 tests the hash for a word the data model does not write there",
+     SPLUNK_HUNTS, ' OR file_hash="unknown"', ''),
+    ("hunts: H-AGT-087 leaves the word out and its description does not say so",
+     SPLUNK_HUNTS, ' A request whose user agent or source reads "unknown" is left out, as the KQL hunt leaves out an empty one; the header says where the word comes from.', ''),
+    ("rules: R-D-AGT-001 files the word under a family and its description does not say so",
+     SAVED_SEARCHES, ' A user agent that reads "none" or "unknown" is filed under the family "none", as the Sentinel rule files an empty one; the header says where the two words come from.', ''),
+    ("hunts: H-AGT-062 counts a connection with no source as a public client",
+     SPLUNK_HUNTS, 'All_Traffic.dest_port=11434 All_Traffic.src!="unknown" by', 'All_Traffic.dest_port=11434 by'),
+    ("hunts: H-AGT-090 keeps a request whose source the data model wrote as unknown",
+     SPLUNK_HUNTS, 'src!="none" AND src!="unknown" AND like', 'src!="none" AND like'),
+    ("rules: R-D-AGT-028 reads every failure with no source as one source",
+     SAVED_SEARCHES, 'where Authentication.action="failure" Authentication.src!="unknown" Authentication.user!="unknown" by',
+     'where Authentication.action="failure" by'),
+    ("rules: R-D-AGT-001 files the data model's word for no user agent under a family of its own",
+     SAVED_SEARCHES, ' OR http_user_agent="unknown", "none"', ', "none"'),
+    ("rules: a rule leaves the word out where its Sentinel twin leaves nothing out",
+     SAVED_SEARCHES, 'where Authentication.action="failure" by Authentication.src Authentication.user',
+     'where Authentication.action="failure" Authentication.src!="unknown" by Authentication.src Authentication.user'),
+    ("hunts: the header no longer names a hunt that leaves the word out",
+     SPLUNK_HUNTS, '# H-AGT-080, H-AGT-087 and H-AGT-090; H-AGT-065 takes', '# H-AGT-080 and H-AGT-087; H-AGT-065 takes'),
+    ("hunts: the header's list of data-model hunts loses the newest one",
+     SPLUNK_HUNTS, 'H-AGT-083, H-AGT-087 and H-AGT-090\n', 'H-AGT-083 and H-AGT-087\n'),
+    ("hunts: a Splunk description no longer says the data model reads no rename",
+     SPLUNK_HUNTS, 'so read the writer before the file. The CIM Filesystem model has no rename action, so a file renamed into place, which the KQL hunt reads, is not seen here.',
+     'so read the writer before the file.'),
+    ("rules: R-D-AGT-013 no longer says what Sysmon logs event 11 for",
+     SAVED_SEARCHES, '"when a file is created or overwritten" (Microsoft\'s Sysmon page), which does not name a rename, so a shell renamed into place, which the Sentinel rule reads',
+     '"when a file changes" (Microsoft\'s Sysmon page), which does not name a rename, so a shell renamed into place, which the Sentinel rule reads'),
+    ("hunts (KQL): a set of signals that is counted is capped again",
+     HUNTS, 'Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName\n| order by array_length(Signals) desc, LastSeen desc',
+     'Signals = make_set(Signal, 10), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName\n| order by array_length(Signals) desc, LastSeen desc'),
+    ("hunts (KQL): H-AGT-089 keeps a device name in the case the sensor wrote it",
+     HUNTS, 'Host = tolower(DeviceName), Signal = "artex_ file written"', 'Host = DeviceName, Signal = "artex_ file written"'),
+    ("hunts: H-AGT-089 on Splunk groups by the host name as written",
+     SPLUNK_HUNTS, '| eval dest = lower(dest) \\\n| stats sum(count) AS events', '| stats sum(count) AS events'),
+    ("hunts: H-AGT-088's description no longer gives the two differences from its twin",
+     SPLUNK_HUNTS, 'and the KQL hunt lists the Location column, which this does not read.', 'and the two list the same columns.'),
+    ("hunts: the command Unit 42 prints is rewritten inside its quotation marks",
+     SPLUNK_HUNTS, 'hxxps[:]//backup@gitcopies[.]com/team/{projectname}.git" (the address as Unit 42 prints it)',
+     'https://backup@gitcopies[.]com/team/{projectname}.git"'),
+    ("hunts (KQL): the command Unit 42 prints is rewritten inside its quotation marks",
+     HUNTS, '// hxxps[:]//backup@gitcopies[.]com/team/{projectname}.git" (the address as Unit 42 prints it), then',
+     '// https://backup@gitcopies[.]com/team/{projectname}.git", then'),
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)
@@ -1884,7 +2067,7 @@ if fails:
     sys.exit(1)
 print(f"RESULT: all mutations caught ({len(PY_MUTS)} python + {len(PS_MUTS)} powershell + "
       f"{len(GRADER_MUTS)} grader unit + {len(RECORDER_MUTS)} recorder + "
-      f"{len(RUNNER_MUTS)} runner + {len(WAF_MUTS)} waf rule file + {len(DETECTION_MUTS)} detection + {len(SWEEP_MUTS)} indicator sweep and schedule + "
+      f"{len(RUNNER_MUTS)} runner + {len(EXPORT_MUTS)} hunt exporter and its README + {len(WAF_MUTS)} waf rule file + {len(DETECTION_MUTS)} detection + {len(SWEEP_MUTS)} indicator sweep and schedule + "
       f"{len(ASSET_MUTS) + len(FUNCTION_MUTS)} hunt, query file, reference and layer + 2 shared corpus, "
       f"{run_counts['validator']} validator checks, {run_counts['notice']} freshness notices, "
       f"{run_counts['environment']} environment)")

@@ -609,7 +609,7 @@ description: 'A request carrying a user-agent compiled into ARTEX (artex-enrich/
   from the frameworks'' source; confirmed in the wild by AhnLab and Wiz. Operators can change these. Unit 42 (2026-10-30) adds two self-describing agent strings; WorkOS (2026-11-06) published three more
   ARTEX defaults (ArtEx/1.0, infra-hunt/1.0, verify-911-probe/1.0). F5 Labs (2026-11-23) lists 46 user-agents it tied to ARTEX, made up by the agent per task; 44 carry
   the name, so the name at the start of a word is matched too. Wiz''s Black October list (Bitrise, Barracuda) adds a family that declares itself authorized or read-only (pentest-probe,
-  authorized-pentest, authorized-security-research, research-readonly, read-only-audit); a real tester may send such a string, so this alerts and never blocks. Elastic''s prebuilt rule (2026-11-26) adds the AntiFox and ScopeWeaver forks (antifox-enrich/1.0, scopeweaver), and HexStrike''s exploit generator writes Mozilla/5.0 (Compatible Exploit) into the web exploits it builds (hexstrike_server.py). Status: needs_validation.'
+  authorized-pentest, authorized-security-research, research-readonly, read-only-audit); a real tester may send such a string, so this alerts and never blocks. Elastic''s prebuilt rule (2026-11-26) adds the AntiFox and ScopeWeaver forks (antifox-enrich/1.0, scopeweaver), and HexStrike''s exploit generator writes Mozilla/5.0 (Compatible Exploit) into the web exploits it builds (hexstrike_server.py). Arctic Wolf Labs (2026-12-02) lists eighteen user-agents in its indicator table, each under ARTEX, CAIRN, CyberStrikeAI or PentAGI. Thirteen of them neither carry the ARTEX name nor are called defaults there, and those are matched here (PterodactylScan/2.0, c211-gitprobe/1.0, PHP2Shell/1.0.0, AK47-HTTP-Probe/1.0, BifrostBaseline/1.0 and eight more, each a row in iocs.csv). The table calls two of the thirteen task-specific, says a third resembles a task-specific objective, and gives no block instruction, so they are matched from the start of the header and alert only. Status: needs_validation.'
 severity: Medium
 status: Available
 requiredDataConnectors:
@@ -630,6 +630,8 @@ query: |
        or HttpUserAgent contains "pentest-probe" or HttpUserAgent contains "authorized-pentest" or HttpUserAgent contains "authorized-security-research" or HttpUserAgent contains "research-readonly"
        or HttpUserAgent contains "research; read-only" or HttpUserAgent contains "read-only-audit"
        or HttpUserAgent contains "antifox" or HttpUserAgent contains "scopeweaver" or HttpUserAgent contains "(Compatible Exploit)"
+       or HttpUserAgent startswith "PterodactylScan/" or HttpUserAgent startswith "c211-readonly-fp" or HttpUserAgent startswith "c211-gitprobe/" or HttpUserAgent startswith "c211-sweep" or HttpUserAgent startswith "PHP2Shell/" or HttpUserAgent startswith "EdgeFinger/" or HttpUserAgent startswith "HTTPS-Evidence-Collector/"
+       or HttpUserAgent startswith "origin-probe-80/" or HttpUserAgent startswith "admin-probe/" or HttpUserAgent startswith "AK47-HTTP-Probe/" or HttpUserAgent startswith "BifrostBaseline/" or HttpUserAgent startswith "cloud-bucket-osint/" or HttpUserAgent startswith "nginx-ssl early hints"
   | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Requests = count(), Urls = make_set(Url, 10)
             by SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr), HttpUserAgent
 entityMappings:
@@ -882,7 +884,8 @@ name: R-D-AGT-016 Agentic intrusion - server calling an out-of-band callback ser
 description: 'A server reaching webhook.site or dnslog.cn: GTIG saw ARTEX agents post command output to 491 rotating webhook.site URLs; Hunt.io found a dnslog.cn callback on actor infrastructure; FBI FLASH-20261113-001
   reports agents querying api.db-ip.com to geolocate a victim. Unit 42 (2026-11-24) saw a web shell fetched from a paste site, and Wiz''s Black October list has collection
   scripts on paste.rs, a Cloudflare quick tunnel and an sslip.io name used as attacker endpoints. Microsoft (2026-12-01) saw curl
-  post files from Linux servers to ntfy.sh, a public notification service, with --data-binary @. Legitimate services: alert from servers only, never a blocklist. Build and test servers use all of these,
+  post files from Linux servers to ntfy.sh, a public notification service, with --data-binary @. Arctic Wolf (2026-12-02) lists a task-specific callback hostname under
+  oast.online, one of the default servers of ProjectDiscovery''s Interactsh, "observed during command execution". Legitimate services: alert from servers only, never a blocklist. Build and test servers use all of these,
   and some platform tooling gives cluster ingress sslip.io names: exclude those devices. Status: needs_validation.'
 severity: Medium
 status: Available
@@ -906,7 +909,7 @@ query: |
   DeviceNetworkEvents
   | where TimeGenerated > ago(15m)
   | where RemoteUrl has "webhook.site" or RemoteUrl has "dnslog.cn" or RemoteUrl has "api.db-ip.com" or RemoteUrl has "pastebin.com" or RemoteUrl has "paste.rs" or RemoteUrl has "trycloudflare.com"
-       or RemoteUrl has "sslip.io" or RemoteUrl has "ntfy.sh"
+       or RemoteUrl has "sslip.io" or RemoteUrl has "ntfy.sh" or RemoteUrl has "oast.online"
   | join kind=inner servers on DeviceId
   | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Connections = count(), Urls = make_set(RemoteUrl, 10),
               Processes = make_set(InitiatingProcessCommandLine, 5) by DeviceName

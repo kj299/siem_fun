@@ -252,6 +252,11 @@ LOG_ONLY_CASES = [
     ("003 research-readonly (Bitrise)", dict(ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) research-readonly"), "9907003"),
     ("003 research; read-only (Bitrise)", dict(ua="Mozilla/5.0 (research; read-only; pentest)"), "9907003"),
     ("003 read-only-audit (Barracuda)", dict(ua="Mozilla/5.0 (compatible; read-only-audit)"), "9907003"),
+    # Arctic Wolf Labs (2026-12-02): user agents from its indicator table, no block instruction.
+    ("003 PHP2Shell (Arctic Wolf)", dict(ua="PHP2Shell/1.0.0"), "9907003"),
+    ("003 AK47-HTTP-Probe, in the case the report prints (Arctic Wolf)", dict(ua="AK47-HTTP-Probe/1.0"), "9907003"),
+    ("003 c211-gitprobe (Arctic Wolf)", dict(ua="c211-gitprobe/1.0"), "9907003"),
+    ("003 a user agent with spaces, nginx-ssl early hints (Arctic Wolf)", dict(ua="nginx-ssl early hints"), "9907003"),
     ("013 isCliRequest is logged, not blocked", dict(headers={"isCliRequest": "true"}), "9907013"),
     # W-AGT-017: the two header sets captured from ARTEX's request code (urllib, Go net/http).
     ("017 a browser name with urllib's headers", dict(headers={"Accept-Encoding": "identity"}), "9907017"),

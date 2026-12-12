@@ -8,3 +8,16 @@ authorized-security-research
 research-readonly
 research; read-only
 read-only-audit
+pterodactylscan/
+c211-readonly-fp
+c211-gitprobe/
+c211-sweep
+php2shell/
+edgefinger/
+https-evidence-collector/
+origin-probe-80/
+admin-probe/
+ak47-http-probe/
+bifrostbaseline/
+cloud-bucket-osint/
+nginx-ssl early hints
