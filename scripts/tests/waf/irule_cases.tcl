@@ -25,6 +25,10 @@ t "003 authorized-security-research (Bitrise)" {headers {User-Agent "Mozilla/5.0
 t "003 research-readonly (Bitrise)" {headers {User-Agent "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) research-readonly"}} pass W-AGT-003
 t "003 research; read-only (Bitrise)" {headers {User-Agent "Mozilla/5.0 (research; read-only; pentest)"}} pass W-AGT-003
 t "003 read-only-audit (Barracuda)" {headers {User-Agent "Mozilla/5.0 (compatible; read-only-audit)"}} pass W-AGT-003
+t "003 PHP2Shell (Arctic Wolf)" {headers {User-Agent PHP2Shell/1.0.0}} pass W-AGT-003
+t "003 AK47-HTTP-Probe, in the case the report prints (Arctic Wolf)" {headers {User-Agent AK47-HTTP-Probe/1.0}} pass W-AGT-003
+t "003 c211-gitprobe (Arctic Wolf)" {headers {User-Agent c211-gitprobe/1.0}} pass W-AGT-003
+t "003 a user agent with spaces, nginx-ssl early hints (Arctic Wolf)" {headers {User-Agent "nginx-ssl early hints"}} pass W-AGT-003
 t "003 a read-only kiosk is not a tester string" {headers {User-Agent "Mozilla/5.0 (Linux; read-only kiosk)"}} pass {}
 t "003 a pentest product name is not a tester string" {headers {User-Agent pentest-tools-dashboard/2.0}} pass {}
 t "curl allowed" {headers {User-Agent curl/8.5.0}} pass {}

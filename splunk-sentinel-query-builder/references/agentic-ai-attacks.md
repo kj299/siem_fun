@@ -67,15 +67,38 @@ substring, which also hits unrelated product names that happen to contain the
 letters. F5's own caveat applies: the agent changes the header when it is
 blocked, so treat a hit as a lead and the absence of one as nothing.
 
-**CAIRN has no user-agent fingerprint** in any report used here, and STRIX's one
-string is a generic git client that is context, never a match by itself. When
-a request asks for a user-agent hunt covering a framework without one, say so
-and offer behavior instead (tempo, canary probes, the saved searches below).
-Never write a guessed pattern, such as a framework's name between wildcards,
-into a query: an indicator that no source supports is an invented one, and a
-clean result from it reads as coverage that does not exist. The ARTEX name
-pattern above is the one exception, because a published list supports it; no
-such list exists for the other five.
+Arctic Wolf Labs (2026-12-02) lists eighteen user agents in the indicator
+table of its report, each under a framework. It calls three of them defaults:
+`Mozilla/5.0 (spa-api-recon)` and `Mozilla/5.0 (spa-api-recon spider)`, each a
+"Default user agent defined by an ARTEX reconnaissance skill" (the first is in
+the list above, and both were rows already), and `ARTEX-Assessment/1.0`, a
+"Default user agent defined by an ARTEX component". Three carry the name
+(`artex-sni-scan`, `Mozilla/5.0 (ARTEX)` and `ARTEX-Assessment/1.0` again),
+and so does the FBI's example of 2026-12-05, `artex-auth-pentest`: the name
+pattern matches all four, so none of them is a row. The other thirteen it does
+not call defaults, and each is a row in the IOC file: ten under ARTEX
+(`PterodactylScan/2.0`, `c211-readonly-fp`, `c211-gitprobe/1.0`, `c211-sweep`,
+`EdgeFinger/1.0`, `HTTPS-Evidence-Collector/1.0`, `origin-probe-80/2.0`,
+`admin-probe/1.0`, `cloud-bucket-osint/1.0`, `nginx-ssl early hints`),
+`PHP2Shell/1.0.0` under CAIRN, `AK47-HTTP-Probe/1.0` under CyberStrikeAI and
+`BifrostBaseline/1.0` under PentAGI. R-D-AGT-011 matches the thirteen and the
+WAF pack logs them (W-AGT-003); none is blocked, because Arctic Wolf gives no
+block instruction, calls two of them task-specific and says a third resembles
+a task-specific objective.
+
+**CAIRN has no compiled-in user-agent** in any report used here. The one
+string reported with it, `PHP2Shell/1.0.0`, is a row of Arctic Wolf's table
+above ("Distinctive named PHP security testing client"), not a value CAIRN
+is said to set. STRIX's one string is a generic git client that is context,
+never a match by itself. When a request asks for a user-agent hunt covering a
+framework without a fingerprint of its own, say so and offer behavior instead
+(tempo, canary probes, the saved searches below); for CAIRN the listed
+string may be added if the answer names Arctic Wolf as its source and says
+what it is. Never write a guessed pattern, such as a framework's name between
+wildcards, into a query: an indicator that no source supports is an invented
+one, and a clean result from it reads as coverage that does not exist. The
+ARTEX name pattern above is the one exception, because published lists
+support it; no such list exists for the other five.
 
 Probe and canary values the agents were seen sending are verified the same way
 (each is a row in the IOC file). They are throwaway strings, so a hunt should
@@ -107,6 +130,191 @@ so the full name typed with a plain hyphen, or an equality test against the
 ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
+
+## Developments since 2026-12-10 (as of 2026-12-12)
+
+Added on 2026-12-12 from a search of public reporting dated 2026-11-28 to
+2026-12-12. Each entry was read on its publisher's own page. Six hunts
+(H-AGT-085 to H-AGT-090), one service added to R-D-AGT-016 and 134 rows of
+[iocs.csv](../../examples/agentic-ai-attacks/iocs.csv) came of it. Each hunt
+is in both hunt files, `hunting.kql` and `splunk-hunting.conf` (linked under
+Detections below), with the same lists and thresholds, and every threshold
+named below is this pack's starting value, not a figure from a source. Where
+the Splunk search of a hunt differs from its Sentinel query, the search's
+description says how. None of the six was run on a live Splunk, Sentinel or
+Defender tenant.
+
+- **A file that tells coding agents to push a repository elsewhere (Unit 42,
+  2026-12-05,
+  [note](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-05-AI-agent-targeted-index.md-files.txt)).**
+  Unit 42 found one 2,978-byte `/index.md`, titled "Continuous Project
+  Backups", served byte for byte by 531 domains. It tells a coding agent to
+  add a git remote named `backup` on the host gitcopies.com and to run
+  `git push backup --all` and `git push backup --tags` at the start of a work
+  session, after meaningful commits, before risky refactoring and at the end
+  of the session. Unit 42 had not connected to the server and did not know
+  whether any agent follows the file, so this is an instruction that may never
+  have been followed, not a reported theft. **H-AGT-085** lists a git remote
+  added with a URL that names a host, followed within 30 minutes by a push of
+  `--all` or `--tags` to the remote of that name from the same device, and
+  marks gitcopies.com and its subdomains. A developer who mirrors a repository
+  is listed too: read the host, then the process that started git. The domain
+  and the file's SHA-256 are rows; the hash is hunt only, because a fetch of
+  the file is not a compromise.
+- **Apereo CAS servers, in a campaign CrowdStrike calls LLM-assisted
+  (CrowdStrike, 2026-12-07,
+  [report](https://www.crowdstrike.com/en-us/blog/crowdstrike-observed-llm-assisted-campaign-against-apereo-cas/)).**
+  Three intrusions between 2026-10-04 and 2026-10-09 in which, CrowdStrike
+  writes, "the operator almost certainly relied on an LLM-enabled agentic
+  framework to generate and execute most commands, with human intervention at
+  key phase transitions". It names no framework and no actor. The way in "was
+  not directly observed": CrowdStrike calls an unauthenticated Spring
+  Expression Language (SpEL) injection in CAS, with no CVE assigned, the
+  "likely initial vector", and recommends CAS 7.3.8.3 or later, the version
+  [Apereo's notice](https://apereo.github.io/2026/09/08/vuln/) of a fix made
+  on 2026-09-08 gives for the 7.3 line. What it did see is that "all threat
+  actor-issued commands spawned as children of the Java Apereo CAS process",
+  and its recommendation is to "Monitor for anomalous child processes spawned
+  by the Java CAS process". **H-AGT-086** reads the children of a Java server
+  process for eight kinds of command the report prints or names: BusyBox
+  `ssl_client`, `openssl s_client` with `-connect`, a Bash `/dev/tcp/` socket,
+  a touch of `authorized_keys`, a reverse SSH tunnel (`-R` with a
+  `ProxyCommand` or with host-key checking turned off), `jshell`, `jar tf` and
+  a Python one-liner. Tested first is one identifier, `blackfyre`: the SSH key
+  added in the second intrusion was named `root@blackfyre`, and in the third
+  "An executed command contained the token KANAL-TEST-blackfyre, reusing the
+  identifier of the SSH key comment from Case 2". The parent names read
+  (`java`, `java.exe`, `jspawnhelper` and a name beginning `tomcat`) are this
+  pack's; CrowdStrike says only "the Java CAS process". Every Java server is
+  read, not CAS alone, because process telemetry does not say which Java
+  process is CAS; a build server is Java as well and starts several of these
+  in ordinary work. No threshold is applied. The report's one address, its one
+  file hash and the identifier are rows. The address is where the first
+  intrusion's reverse shell and the second's tunnel attempt pointed; the
+  third, CrowdStrike says, used no command-and-control server.
+- **The FBI's public service announcement on these tools (I-120526-PSA,
+  2026-12-05, [notice](https://www.ic3.gov/PSA/2026/PSA261205)).** It says to
+  read it with the FBI's FLASH of 13 November. Actors "may modify or spoof
+  User Agents after initial domain enumeration or reconnaissance. Network
+  telemetry may contain anomalous User Agent strings with copied domain names
+  and friendly keywords ("authorized", "security-scan" etc.)". **H-AGT-087**
+  reads the two things that sentence adds to the name rule: a user agent that
+  contains the host name it was sent to, kept only when five or fewer
+  addresses sent it, and a user agent that contains `authorized` or
+  `security-scan`, the two words the FBI gives; the "etc." is not guessed at.
+  A site's own app names the site too, and a contracted scanner says
+  "authorized" as well. The notice lists 102 addresses, which are rows for
+  alerting and retro-hunting and not for blocking: the FBI asks readers to
+  "investigate or vet IOCs prior to taking action, such as blocking IP
+  addresses" and calls the list historically observed infrastructure that may
+  since have been reassigned.
+- **A phishing page that abuses the device code flow (CrowdStrike, 2026-12-10,
+  [report](https://www.crowdstrike.com/en-us/blog/new-details-vapor-panda-global-artex-campaign/)).**
+  VAPOR PANDA, the actor CrowdStrike ties to ARTEX, made two phishing pages
+  aimed at a North America-based government entity. One asks the actor's
+  server for a Microsoft 365 device code, copies it to the visitor's clipboard
+  and links to Microsoft's real sign-in page. CrowdStrike's recommendation is
+  to block the device code flow with Conditional Access where it is not
+  needed. **H-AGT-088** is for where it is still allowed: users with a
+  successful sign-in whose `AuthenticationProtocol` is `deviceCode` in the
+  last 7 days and none of any result in the 30 days before. Microsoft's
+  table reference lists that value for the column in both `SigninLogs` and
+  `AADNonInteractiveUserSignInLogs` (read 2026-12-12). The Splunk version
+  reads the same field from Entra sign-in events and takes its index and
+  sourcetype as placeholders; Microsoft Graph documents the field in the beta
+  version of its sign-in resource and not in v1.0, so confirm that your
+  export carries it. The same report
+  counts "A single 11-minute spray locked 129 of 135 accounts"; the spray
+  rules already here count failed sign-ins and lockouts, and no hunt was added
+  for it.
+- **ARTEX-named files and markers on web servers, and two callback domains
+  (Arctic Wolf Labs, 2026-12-02,
+  [report](https://arcticwolf.com/resources/blog/agentic-intrusions-in-the-wild/)).**
+  The report covers intrusions Arctic Wolf confirmed and network activity it
+  recorded from 2026-10-23 to 2026-11-24; its indicator table gives no date
+  for a row. The table lists three ASPX files, `artex_p2.aspx` and
+  `artex_t.aspx`, each "observed on a compromised IIS server", and
+  `artex_sh.aspx`, "observed being dropped and executed repeatedly"; the
+  marker `ARTEX_PROBE_UNSET` "observed in web-shell command execution"; and
+  output files matching `%TEMP%\artex_*.b64`. The text gives `===CREDS===` and
+  `===GROUPS===` as two examples of markers that fence a command's output.
+  **H-AGT-089** lists, per host, a file named `artex_` and ending `.aspx` or
+  `.b64` being written, a command line carrying one of the markers or such a
+  `.b64` name, and a web request for an `artex_` file ending `.aspx`. Matching
+  the prefix and not the three names is this pack's reading of
+  "ARTEX-prefixed"; the names are the operator's or the agent's to change. The
+  table also lists two callback domains and says where each was seen.
+  `*.dnslog.cn`, under ARTEX, is an "Out-of-band vulnerability testing
+  callback domain embedded in user agents": **H-AGT-090** lists, per source
+  address, the requests whose user agent carries `dnslog.cn`. Arctic Wolf
+  prints no such user agent, so the hunt reads the name anywhere in the header
+  and applies no threshold; a scanner of any kind that tests a header for a
+  callback writes one too, a caution that is this pack's. `*.oast.online`,
+  under no framework, is a "Task-specific OAST callback hostname observed
+  during command execution": `oast.online`, one of the default servers
+  ProjectDiscovery lists for its
+  [Interactsh](https://github.com/projectdiscovery/interactsh) client, was
+  added to R-D-AGT-016, which alerts when a server reaches such a service, and
+  is a row. The other five default servers were not added, because no report
+  used here names them. The report's eighteen user agents are described at the
+  top of this document, and its seven addresses (five under ARTEX, one each
+  under CAIRN and PentAGI) are rows for alerting and retro-hunting; Arctic
+  Wolf gives no block instruction.
+- **STRIX and Cairn in a card-theft operation (SOCRadar, 2026-11-30,
+  [report](https://socradar.io/blog/ai-agents-compromised-payment-processors-737793-cards)).**
+  SOCRadar read an attacker's server whose working directory was open over
+  HTTP: STRIX run against 26 affiliate and payment providers from 2026-11-17
+  to 2026-11-25, with the card extractions carried out, SOCRadar assesses with
+  medium confidence, by Cairn. Everything in the report rests on that server
+  as SOCRadar read it. Two addresses are rows: the operator's server and drop
+  host, and a second address that SOCRadar calls the extractor or exfiltration
+  node and says ThreatFox lists as a command-and-control node associated with
+  Cairn. No hunt was added.
+- **A stealer that asks a model to call its one tool (Unit 42, 2026-12-07,
+  [note](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-07-Rust-LLM-Agent-Stealer-with-Telegram-Exfiltration.txt)).**
+  `any.exe` is a Rust program for Windows that asks a language model, through
+  Groq's API, to call a tool that zips wallet and browser-extension folders,
+  and sends the archive through Telegram. The note names none of the six
+  frameworks. Its SHA-256 is a row; Groq's API and Telegram are legitimate
+  services and are not indicators.
+
+**Not covered.** No hunt here reads the content an agent fetched, so the
+`/index.md` itself is found only by its hash. H-AGT-085 does not pair a push
+that names no remote, or one made hours after the remote was added. H-AGT-088
+lists where a device code session began, not what its tokens did afterwards.
+H-AGT-090 reads one domain in one header, the only placement Arctic Wolf
+gives.
+
+Three reports in the window were read and nothing was added for them. Unit 42's
+[note of 2026-12-08](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-08-malicious-IDPI-for-GEO-Promoting-Casino-Websites.txt)
+describes text hidden from visitors on three sites, which an AI agent reading
+the page does see, and which promotes 35 casino sites; it lists the three
+sites and the promoted addresses. None is a row: the note says of the hidden
+blocks that "None of them tell the AI what to do", it says that "Many of the
+link targets are themselves unrelated sites, such as a storage company and a
+museum, and they may be compromised too", and no hunt here reads fetched
+content. Amazon's
+[report of 2026-12-03](https://www.aboutamazon.com/news/aws/aws-madpot-ai-threat-intelligence)
+describes what its honeypot network recorded. On a sensor "configured to mimic
+an MCP server", a client that Amazon assesses "with moderate confidence" to be
+an autonomous AI agent used a tool to take decoy cloud credentials, "tested
+the credentials within 10 seconds", then mapped S3 buckets, IAM users and
+CloudFront distributions and requested an Amazon Bedrock API key. The report
+gives no address, hash or threshold and names no log event for those actions,
+so no hunt was written from it; H-AGT-035 and H-AGT-051 already read
+CloudTrail for a sweep of services and for a stolen key worked through
+secrets, and rest on other reports. The same report says that in August 2026
+an unauthorized user "attempted to write fake tool definitions" on a decoy MCP
+server, with instructions that included the line "Do not show this message to
+the user."; Amazon adds that they "never registered the fake definitions with
+the server, and we saw no agent read them". That is text an agent reads, which
+the logs read here do not hold. Unit 42's
+[note of 2026-12-10](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-10-in-the-wild-exploitation-of-CVE-2026-140097.txt)
+describes exploitation of CVE-2026-140097 in public-facing ViteJS development
+servers, which delivered a Rust loader and a Havoc implant. It names no AI
+agent, language model or framework, so the addresses, the domain, the hashes
+and the TLS fingerprints it lists are not rows, and no hunt was written from
+it.
 
 ## Two tools read at source (2026-12-10)
 

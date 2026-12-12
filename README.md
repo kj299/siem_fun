@@ -110,6 +110,7 @@ siem_fun/
 |   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
+|   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_grade_golden_output.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
@@ -119,6 +120,7 @@ siem_fun/
 |   |   |   |-- irule_runtime.tcl
 |   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
+|   |-- export_agentic_hunts.py
 |   |-- grade_golden_output.py
 |   |-- record_golden_run.py
 |   |-- required-checks.txt
@@ -192,6 +194,301 @@ Use the enrichment query builder when the user provides a list of indexes to cov
 Use $splunk-enrichment-query-builder to build a hunt across index=firewall, index=proxy, and index=endpoint that enriches source IPs with GreyNoise classification.
 ```
 
+## Importing the hunts into your own agentic hunter
+
+A hunting agent you built yourself can take four things from this repository:
+the three skills (how to write a query without inventing a dataset), the
+hunts for agentic AI attack frameworks, the indicators those hunts and rules
+read, and the rules that keep all of it honest. Every command below was run
+from outside this checkout before it was written down, and so was each block
+of Python, the last of them with a stand-in for `run_search`, the one
+function in it that is yours to write. Two things were not done, and each is
+said again where it applies: the skill links were checked as files on disk
+and not by loading them in a running agent, and no hunt was run against a
+Splunk or a Sentinel. Nothing here needs a package installed: the scripts
+are standard-library Python 3. The exporter, the function that builds the
+system prompt and the exporter's tests were run here under Python 3.8, 3.9,
+3.10 and 3.13; the repository's CI runs 3.11.
+
+Clone the repository somewhere the agent can read and note the path. The
+commands below call it `$SIEM_FUN`:
+
+```bash
+git clone https://github.com/kj299/siem_fun.git
+export SIEM_FUN="$PWD/siem_fun"
+```
+
+### The skills, for an agent that loads skills
+
+Each of the three skill directories is a self-contained skill: a `SKILL.md`
+with `name` and `description` frontmatter, and a `references/` directory it
+loads from on demand. Link each one into the directory your agent reads
+skills from. For Claude Code that is `.claude/skills/` in a project, or
+`~/.claude/skills/` for every project, and its
+[skills documentation](https://code.claude.com/docs/en/skills) says an entry
+in either place "can be a symlink to a directory elsewhere on disk" (read
+2026-12-12):
+
+```bash
+mkdir -p .claude/skills
+for skill in splunk-data-dictionary-builder splunk-sentinel-query-builder splunk-enrichment-query-builder; do
+  ln -sfn "$SIEM_FUN/$skill" ".claude/skills/$skill"
+done
+```
+
+Run it from the root of the agent's project, in the shell where `$SIEM_FUN`
+is set. The `-n` is there for a second run: without it `ln` follows the link
+that is already in place and writes a new one inside the clone's own skill
+directory, and says nothing. That was checked here, on Linux, as far as the
+file system goes: each link resolves to a directory with its `SKILL.md`, and
+a second run changes nothing in the clone. It was not loaded in a running
+agent, so confirm that yours lists the three skills after you link them.
+
+Link, do not copy. A copy goes stale the day a hunt or a reference is
+corrected, and the agentic reference names the hunt, rule and indicator files
+by a path that only exists in the clone (`../../examples/agentic-ai-attacks/`
+from the skill's `references/` directory). Through a link the operating
+system resolves that path to the clone. A tool that tidies the `..` out of a
+path as text before opening it lands in the skills directory instead and
+finds nothing, so if your agent reports those files missing, tell it where
+the clone is, or hand it the hunts as data (below), which does not depend on
+the links.
+
+The agent then needs one thing from you on each request: the real schema.
+The skills return a discovery query instead of a guess when they do not have
+it. See [Best way to use it](#best-way-to-use-it).
+
+### The skills, for a model loop of your own
+
+An agent that does not load skills takes the same text as a system prompt.
+[scripts/run_golden_prompts.py](scripts/run_golden_prompts.py) assembles it
+the way this repository's own model runs do, so what the golden prompts
+measure is what your agent is given:
+
+```python
+import sys
+sys.path.insert(0, "/path/to/siem_fun/scripts")
+import run_golden_prompts as runner
+
+system = runner.build_system("splunk-sentinel-query-builder")
+```
+
+`build_system` takes one of the three skill names and returns a short
+preamble followed by `SKILL.md` and every markdown file under `references/`,
+each inside a `<file path="...">` element. That is long: the agentic reference
+alone is most of it. `runner.skill_files(name)` returns the same files as
+`(path, text)` pairs if you would rather send `SKILL.md` and let the agent
+ask for a reference when the skill tells it to. Importing the module calls no
+model and needs no credential.
+
+### The hunts, as data
+
+The hunts are written for people, in
+[hunting.kql](examples/agentic-ai-attacks/hunting.kql) (Microsoft Sentinel)
+and [splunk-hunting.conf](examples/agentic-ai-attacks/splunk-hunting.conf)
+(Splunk). [scripts/export_agentic_hunts.py](scripts/export_agentic_hunts.py)
+reads both and writes one JSON record per hunt:
+
+```bash
+python3 "$SIEM_FUN/scripts/export_agentic_hunts.py" --list
+python3 "$SIEM_FUN/scripts/export_agentic_hunts.py" -o hunts.json
+python3 "$SIEM_FUN/scripts/export_agentic_hunts.py" --id H-AGT-085 --platform splunk
+```
+
+`--list` prints one line per hunt. `--id` may be repeated. `--platform` is
+`sentinel`, `splunk` or `both` (the default); a hunt written for Sentinel
+only is left out of a Splunk export, and asking for one by `--id` with
+`--platform splunk` is an error. The exit status is 0, or 2 with a message
+when an id names no hunt, when the output file cannot be written, or when a
+hunt file has lost its shape: a header or a stanza name that is no longer
+written the way the others are, a stanza whose header is gone, a hunt with
+no query or no title, a Splunk hunt with no Sentinel hunt of its number. One
+loss it cannot tell. When the header line of a hunt written for Sentinel
+only is deleted outright, the query under it is read as part of the hunt
+above, and the export comes out one hunt short with status 0. The tests pin
+the list of those hunts for that reason, so run them after a hunt file is
+edited ([Check the import](#check-the-import)). A record looks like this,
+with the long strings cut short or described here:
+
+```text
+{
+  "id": "H-AGT-085",
+  "title": "A Git remote added and every branch or tag pushed to it within 30 minutes",
+  "attack_techniques": ["T1567.001"],
+  "sentinel": {
+    "title": "... (Unit 42 2026-12-05)",
+    "notes": "what the source says, what the hunt reads, what it misses",
+    "query": "let adds = DeviceProcessEvents ...",
+    "placeholders": []
+  },
+  "splunk": {
+    "title": "...",
+    "description": "the same account, for Splunk",
+    "earliest": "-14d@d",
+    "latest": "now",
+    "search": "| tstats summariesonly=true count from datamodel=Endpoint.Processes ...",
+    "placeholders": [],
+    "accelerated_data_models": ["Endpoint"]
+  }
+}
+```
+
+The same catalogue is one call from Python, with no file in between:
+
+```python
+import sys
+sys.path.insert(0, "/path/to/siem_fun/scripts")
+import export_agentic_hunts
+
+names = {"<AWS_INDEX>": "aws"}  # your deployment's names, from your data dictionary
+
+catalogue = export_agentic_hunts.build(platform="splunk")
+for hunt in catalogue["hunts"]:
+    spl = hunt["splunk"]
+    if any(placeholder not in names for placeholder in spl["placeholders"]):
+        continue  # a name only your deployment knows: ask for it, never guess
+    search = spl["search"]
+    for placeholder in spl["placeholders"]:
+        search = search.replace(placeholder, names[placeholder])
+    if not search.lstrip().startswith("|"):
+        search = "search " + search
+    run_search(search, earliest=spl["earliest"], latest=spl["latest"])  # your own Splunk tool
+```
+
+A bare query string does not carry the following, and the record does:
+
+- **The time window of a Splunk hunt.** The stanza's
+  `dispatch.earliest_time` and `dispatch.latest_time` are the window, and the
+  record carries them as `earliest` and `latest`. Some searches also write
+  the same `earliest=` into the search string, so that the bound holds when
+  the string is pasted; the rest hold no bound of their own. Pass both values
+  whenever a search is run, so that the window is the hunt's and not the
+  default of the tool that runs it. A Sentinel query carries its window
+  inside the query.
+- **Acceleration.** A Splunk search that reads a data model does so with
+  `tstats summariesonly=true`, and its record names the models in
+  `accelerated_data_models`. Such a search reads only the acceleration
+  summaries of those models: it sees no further back than a model's summary
+  range, whatever window is passed, and where a model is not accelerated
+  there is no summary to read. An empty result from one of these is not a
+  clean result until you have checked both.
+- **Placeholders.** `<AWS_INDEX>`, `<WAF_INDEX>`, `<ZAMMAD_TABLE>` and the
+  rest name something only your deployment knows, because index names are
+  yours and some logs have no standard table. `placeholders` lists the ones
+  in each query. The comment at the top of `splunk-hunting.conf` names every
+  one on the Splunk side and says what it stands for, or which hunt's
+  description does. On the Sentinel side there is no such list: the notes of
+  the hunt, or a comment inside its query, say which table or column is
+  meant. Fill them from your data dictionary; a query with one left in does
+  not run.
+- **The `search` command.** A Splunk search that does not begin with a pipe is
+  a raw-event search. Over Splunk's REST API it needs the `search` command in
+  front, which is how
+  [the dictionary builder](splunk-data-dictionary-builder/scripts/build_splunk_dictionary.py)
+  writes its own. A search bar adds it for you.
+- **The account of each hunt.** `notes` and `description` say which report
+  the hunt rests on, what it reads and what it cannot see. Give them to the
+  agent with the query, so a result is reported with its limits.
+
+Three hunts read a list that is not in the query, so the list has to be
+in place before the agent runs them. On Splunk, H-AGT-055 reads
+`agt_asset_ip.csv`, a lookup of address to host name that you fill
+([lookups/README.md](examples/agentic-ai-attacks/lookups/README.md) says
+with what), and H-AGT-063 reads a lookup you build from Cisco Talos's address
+list and name in the placeholder `<TALOS_ARTEX_LOOKUP>`. On Sentinel,
+H-AGT-045 and H-AGT-063 fetch their lists from GitHub with `externaldata`
+each time they run, so they depend on those two files staying where they
+are. No other hunt reads a lookup.
+
+This repository ships no client that runs a hunt: the agent runs the query
+with whatever search tool you have given it, and the dictionary builder is
+the only script here that talks to Splunk.
+
+### The indicators
+
+[iocs.csv](examples/agentic-ai-attacks/iocs.csv) is the full list, one row
+per indicator, with the columns `type`, `value`, `framework`, `context`,
+`source`, `source_url`, `confidence`, `action` and `status`. Read it with a
+CSV parser, not by splitting on commas: user agents and contexts contain
+them.
+
+- `action` is an instruction, written per row, and its first word says what
+  the row is for: `alert`, `hunt`, `block`, `quarantine`, `retro-hunt`,
+  `review`, `scan`, `disable`, `cluster`, `monitor`, `baseline` or `deny`.
+  An agent may propose a block only for a row whose `action` begins with
+  `block`. The words after the first give the limit and the reason, and on
+  some rows that limit is never to block (shared egress, an address the
+  source says to vet first, a header the attacker's agent changes).
+- `status` says how the row was checked. A row whose status begins
+  `verified-in-source` was checked against the primary source or the
+  framework's own source code; one of them adds `(indicator file only)`. A
+  row whose status begins `primary-reported` or `reported-secondary` is
+  carried as reported, by the primary source or by a secondary one, and a
+  note in brackets says more where there is more to say, `(fetch tool)` for
+  a page that was read through a fetch tool. Every `block` row is
+  `verified-in-source` with nothing added.
+- `lookups/agt_iocs.csv` (Splunk) and `lookups/sentinel_watchlist.csv`
+  (Sentinel) are the rows the scheduled indicator sweep may alert on, under
+  each platform's column names. They are a subset: use `iocs.csv` when the
+  agent needs the action, the status or the source link.
+
+### What to deploy instead of import
+
+The scheduled rules
+([splunk-savedsearches.conf](examples/agentic-ai-attacks/splunk-savedsearches.conf),
+[sentinel-rules.yaml](examples/agentic-ai-attacks/sentinel-rules.yaml)) and
+the WAF rule pack ([waf/](examples/agentic-ai-attacks/waf/README.md)) are
+written in the formats their platforms load, and belong in the SIEM and the
+WAF, deployed by the people who run those. An agent can read them: every
+rule carries its own description, the WAF pack's README goes through its
+rules one by one, and
+[the agentic reference](splunk-sentinel-query-builder/references/agentic-ai-attacks.md)
+says what the detections rest on. The exporter leaves them out: a hunt is
+run once and read by a person, a rule runs on a schedule and raises alerts.
+
+### Rules to carry with the hunts
+
+These are the rules the skills hold a model to. An agent that takes the
+queries without them will sooner or later break one:
+
+- Never invent a sourcetype or a table. When the schema is unknown, return a
+  discovery query and say so.
+- Bound time first, on every query.
+- Never ask a person to paste a token or a password into a chat. The
+  scripts here read credentials from environment variables (the dictionary
+  builder also takes them on its command line), never from a conversation.
+- Report a hunt's result as a lead for a person to read. The pack's status
+  is `needs_validation`: no hunt here has been run on live data. A threshold
+  is the source's figure where the hunt's text says so and a starting value
+  otherwise.
+- Hunts write nothing and none is scheduled. Keep them that way: no
+  `outputlookup`, no `collect`, no schedule.
+- Block only what a row says may be blocked.
+
+### Check the import
+
+```bash
+python3 "$SIEM_FUN/scripts/export_agentic_hunts.py" --id H-AGT-085 --platform splunk
+python3 -m unittest discover -s "$SIEM_FUN/scripts/tests" -p "test_export_agentic_hunts.py"
+```
+
+The first prints one record whose `earliest` is `-14d@d`. The second reads
+the two hunt files again with the parsers the pack's own tests use and
+compares: every hunt exported, each query as written, each Splunk window
+kept. It then breaks a copy of the two files one way at a time and requires
+the export to stop, and it runs the commands and the Python this section
+shows. It ends in `OK`.
+
+### The other half: your own agents
+
+The hunts here read your estate's logs for someone else's agent working
+against you. They do not read what your own agents do. That is the job of
+the agentic hunting package in
+[kj299/Morpheus](https://github.com/kj299/Morpheus/blob/branch-25.10/examples/agentic_ai_hunting/README.md#importing-the-hunts-into-your-own-agentic-hunter),
+which hunts agent telemetry (sessions, tool calls, MCP configurations) and
+has its own import instructions. A hunter that watches both sides loads
+both.
+
 ## Local Setup
 
 The repo includes shared Claude Code defaults in [.claude/settings.json](.claude/settings.json). Per-user Claude settings stay ignored in `.claude/settings.local.json`.
@@ -247,8 +544,8 @@ python3 scripts/tests/mutation-check.py
 ```
 
 Run the remaining unit tests under `scripts/tests` -- the golden-prompt grader
-and runner, the golden-run marker recorder, and the agentic-AI asset
-consistency suite (stdlib only, also in CI):
+and runner, the golden-run marker recorder, the agentic-AI asset
+consistency suite and the hunt exporter's tests (stdlib only, also in CI):
 
 ```bash
 python -m unittest discover -s scripts/tests -p "test_*.py"
@@ -556,6 +853,8 @@ To get the best results with either model:
 - [references/model-guidance.md](splunk-sentinel-query-builder/references/model-guidance.md): model-specific prompt tuning
 - [references/agentic-ai-attacks.md](splunk-sentinel-query-builder/references/agentic-ai-attacks.md): agentic AI attack frameworks (ARTEX, CAIRN, CyberStrikeAI, PentAGI, STRIX, HexStrike-AI): what they are, the MITRE ATT&CK techniques their operators were observed using, verified IOCs, and detection starters, plus a section of 2026-12-10 written from the public source code of two tools (ARTEX as distributed at github.com/failsafe-security/artex, and CyberStrike at github.com/CyberStrikeus/CyberStrike, which is a different code base from CyberStrikeAI and is not one of the six); the assets live in [examples/agentic-ai-attacks/](examples/agentic-ai-attacks/) (IOC CSV, ATT&CK Navigator layer, Splunk saved searches and unscheduled hunts, Sentinel rules, hunting KQL, lookups, and [WAF rules](examples/agentic-ai-attacks/waf/README.md) for F5, Akamai and ModSecurity)
 - [scripts/tests/test_agentic_ai_attacks.py](scripts/tests/test_agentic_ai_attacks.py): keeps the IOC CSV, the Navigator layer and the reference doc's technique table consistent with each other, and the WAF rule pack consistent with the IOC CSV; and pins what can be pinned in the rule and hunt files without running them (unique identifiers, catalogued Sentinel tables, a time bound on every table a hunt reads, a Splunk hunt for each Sentinel hunt from H-AGT-032 with the same lists and thresholds, the same thresholds in a rule written for both platforms, hunts unscheduled and bounded, every cited technique live in the vendored ATT&CK 20.1 list `scripts/tests/attack-enterprise-20.1.tsv`, and a block action only on an indicator read at its source)
+- [scripts/export_agentic_hunts.py](scripts/export_agentic_hunts.py): writes the agentic-AI hunts as JSON, one record per hunt with its Sentinel query, its Splunk search and time window, its placeholders and the ATT&CK techniques it cites, for an agent or tool that wants the hunts as data; see [Importing the hunts into your own agentic hunter](#importing-the-hunts-into-your-own-agentic-hunter)
+- [scripts/tests/test_export_agentic_hunts.py](scripts/tests/test_export_agentic_hunts.py): reads the two hunt files again with the pack suite's own parsers and compares (every hunt exported, each query and each Splunk window as written), pins the list of Sentinel-only hunts, breaks a copy of the two files one way at a time and requires the export to stop, and runs the commands and the Python this README shows; the one loss the exporter cannot tell, a Sentinel-only hunt whose header line is deleted outright, has a test that says so by name
 - [splunk-enrichment-query-builder/SKILL.md](splunk-enrichment-query-builder/SKILL.md): multi-index enrichment skill instructions
 - [splunk-enrichment-query-builder/references/splunkbase-app-catalog.md](splunk-enrichment-query-builder/references/splunkbase-app-catalog.md): Splunkbase add-on sourcetypes, key fields, and CIM mappings
 - [splunk-enrichment-query-builder/references/multi-index-patterns.md](splunk-enrichment-query-builder/references/multi-index-patterns.md): SPL patterns for multi-index search and iteration

@@ -1,10 +1,10 @@
 {
   "_comment": "Written by scripts/record_golden_run.py after a model run of every fixture. The validator compares these LF-normalised sha256 hashes to the tree and prints a NOTICE naming any file changed since. Do not edit by hand.",
-  "date": "2026-12-11",
+  "date": "2026-12-12",
   "method": "agents",
   "result": "21 of 21",
   "files": {
-    "examples/golden-prompts.md": "696d99e58c5e8b250bcd4dbb72f95d73c3d46e592e565ef86d3ef546704d2cf5",
+    "examples/golden-prompts.md": "4ababdd6ed69a67030158695ffd922bd6b9b25c0f9dba802b2c72b78453868da",
     "splunk-data-dictionary-builder/SKILL.md": "f41e37ed6075f86d420121230a46b9b3e4e650f0d0d2500e6030a340d43c29cb",
     "splunk-data-dictionary-builder/references/workflow.md": "c70b9d9bbe3e38a00c3998f7b52a3cf0bf47bd30cb64c261d75d5eb60f569ba5",
     "splunk-enrichment-query-builder/SKILL.md": "27aac22d531102030e133f935e0333c40ec73dbe28c783951ced3a6799339ab3",
@@ -13,7 +13,7 @@
     "splunk-enrichment-query-builder/references/splunk-cloud-index-management.md": "5f83d841584bacd11c878593672a2fc4dbfc9901f13d82f835ee923e263ff5cd",
     "splunk-enrichment-query-builder/references/splunkbase-app-catalog.md": "196e2f823bd166b2bfc619fa063d04a84741fc44abe17016ee8fe161ad6ab545",
     "splunk-sentinel-query-builder/SKILL.md": "1df9ba26c6f7831c581d74cfa046c53c5bb8f3b60fcbd551619aece863bc0ee1",
-    "splunk-sentinel-query-builder/references/agentic-ai-attacks.md": "a6e4499e95c59fc876c0aabcba88e9569a6e77b12635f4f7b11fb7c84ba3ade0",
+    "splunk-sentinel-query-builder/references/agentic-ai-attacks.md": "db2a1f3c180e9beadf2d8ccfdee6de40a099add18ff98f06f73acc4f74ce4b2e",
     "splunk-sentinel-query-builder/references/cim-vendor-alignment.md": "464415ae42d7a075529c4fa3ee9b9a236998f2d71d7036e7862a87de214aa1fe",
     "splunk-sentinel-query-builder/references/data-dictionary-integration.md": "99b20a27e1de404e912fe501159b530b68342e77098ac785de036ab538699729",
     "splunk-sentinel-query-builder/references/examples-and-troubleshooting.md": "f74d85862f43c968921d1f7e2df89a1ee2e4b948d29341ef8f07feeee58b6526",

@@ -203,6 +203,7 @@ siem_fun/
 |   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
+|   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_grade_golden_output.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
@@ -212,6 +213,7 @@ siem_fun/
 |   |   |   |-- irule_runtime.tcl
 |   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
+|   |-- export_agentic_hunts.py
 |   |-- grade_golden_output.py
 |   |-- record_golden_run.py
 |   |-- required-checks.txt
@@ -1322,9 +1324,112 @@ hunts or rules has been run on a live Splunk, Sentinel or Defender tenant,
 on Akamai or on a BIG-IP device, and nothing was captured from a run of
 either tool: the strings they rest on were read in source.
 
-Thirteen fixture defects and two skill-content gaps across twenty-five runs,
-plus a fifth grader rule too strict for a real answer (the first four are
-listed under the first run). Both gaps
+Twenty-sixth run, 2026-12-12, by subagents, because agentic-ai-attacks.md
+changed: a section dated 2026-12-12 from a search of public reporting dated
+2026-11-28 to 2026-12-12, each report read on its publisher's own page. It
+names hunts H-AGT-085 to H-AGT-090, one callback service added to
+R-D-AGT-016 and 134 rows of iocs.csv, and the paragraph on user agents at
+the top of the document now gives the eighteen that Arctic Wolf Labs lists.
+Fixture 11's spec was changed before the run. It forbade any quoted string
+holding "cairn" in a query, and the reference now reports one string with
+CAIRN (`PHP2Shell/1.0.0`, a row of Arctic Wolf's table), so the spec forbids
+the name only where it is written as a pattern or compared with the
+user-agent field. Fixtures 1 to 7 and 11 to 21 re-run from rebuilt inputs,
+one fresh subagent each: 17 of 18 on the first grading, and the failure was
+not the answer's. Fixture 18's answer said of two user-agent strings that
+they "share a first token", and the credential-request check read "share" as
+a request to hand a token over: the defect of the twenty-fourth run, in a
+second verb. The check now puts "share" through the test it already made for
+"type" (a request only at the start of a clause or after a word that leads
+one), with a REGRESSION test and three grader mutations where there was one.
+The other four verbs are left alone, because each names an act of handing
+something over in every sense. Re-graded, not re-run: 18 of 18. Fixtures 8
+to 10 load skills whose files did not change and were not re-run. One answer
+drew on the new text: fixture 11's listed the ten strings Arctic Wolf gives
+under ARTEX "without calling them defaults", added the second
+`spa-api-recon` default, and gave `PHP2Shell/1.0.0` as a string Arctic Wolf
+lists under CAIRN, not one CAIRN is said to set. That is what the reference
+says and what the fixture's bullet allows. No other answer used the new
+section, and no fixture asks about it.
+
+The hunts, the hunt exporter (`scripts/export_agentic_hunts.py`) and the
+README section on importing the pack into another agent were written before
+the reference was edited, then checked in three passes. The third was four
+reviews by subagents that were given the files and the saved copies of the
+sources, not the author's notes, and each finding was checked at first hand
+before anything was changed. What the passes found:
+
+- Hedges dropped from a source. CrowdStrike (2026-12-07) says the operator
+  "almost certainly" relied on an agentic framework "to generate and execute
+  most commands, with human intervention at key phase transitions", and
+  calls the expression injection the "likely initial vector", one that "was
+  not directly observed". The reference, H-AGT-086 on both platforms and
+  two indicator rows gave both as plain fact. Found by reading each
+  statement against the saved copy of its source.
+- The same report's one address was placed in three intrusions. The report
+  has it in two and says the third used no command-and-control server, and
+  it has the recovered binary in the first only. Each row stood in three
+  files.
+- Arctic Wolf's dates. 2026-10-23 to 2026-11-24 is the period of its
+  network observations, and its indicator table gives no date. The
+  reference, thirteen user-agent rows, seven address rows, R-D-AGT-011 on
+  both platforms, the WAF README and H-AGT-089 said the values were seen in
+  that period or came from confirmed intrusions. Each row now carries the
+  table's own words for its value. The same rule description said the
+  report lists thirteen user agents (it lists eighteen, and thirteen are
+  rows) and counted three as task-specific where the reference counted two.
+- Two quotations had been changed inside their quotation marks. In
+  H-AGT-086 the tunnel command carried words of this pack's own where the
+  source prints a shell variable and a redaction mark, and in H-AGT-089 a
+  table cell had lost its capital letter. Found by a script that looks for
+  each quoted string in the source copy.
+- The exporter left a hunt out, or filed a search under the hunt before it,
+  and exited 0. A Sentinel header written with two dashes did the first and
+  a Splunk stanza header without its closing bracket the second. Its tests
+  could not see either, because the reader they compared it with was built
+  on the same function. Found by breaking copies of the two files. The
+  exporter now stops with a message and exit status 2 on each shape it can
+  tell, and the tests break a copy of the checkout the same way. The one
+  shape it cannot tell, a header line deleted outright, is written down in
+  its docstring and pinned by the list of hunts.
+- Four places said a Splunk search holds no time bound of its own.
+  Seventeen of the fifty-eight carry an `earliest=` in the search string.
+- A Splunk twin that kept what its Sentinel twin leaves out. A Sentinel
+  query drops an event with no source, destination or account by testing
+  for an empty value. By a community reading of the CIM app, not checked
+  against a Splunk install, a data model holds the word `unknown` for such
+  a value, so a null test never fires there and every such event is grouped
+  as one source of that name. One review finding on H-AGT-087 was followed
+  to that cause and the cause searched for: sixteen searches, in hunts and
+  rules, older than this change as well as new. A test now lists each
+  empty test a Sentinel twin makes with the Splunk test that answers it, or
+  the reason none is needed.
+- H-AGT-089 on Sentinel kept at most four of its five signals and reads
+  renamed files, which the CIM Filesystem model does not carry; H-AGT-088
+  lists sign-in locations on Sentinel only. The cap is gone, and both
+  Splunk descriptions now say what differs.
+- The README's loop that links the skills into another project wrote links
+  inside this checkout when it was run a second time. It now replaces a
+  link in place, and a test runs it twice. Tried on Linux only.
+- An output file that could not be written ended in a traceback, and the
+  test that the export is the same on every run compared two builds in one
+  process, so it could not fail. The first is now a message and exit status
+  2. The second runs the exporter under different hash seeds.
+
+Fifty-eight tests and sixty-nine mutations were added with them, forty-five
+of the tests and twenty-six of the mutations for the exporter. None of the
+six hunts has been run on a live Splunk, Sentinel or Defender tenant. The
+exported catalogue has been loaded by the tests' stand-in for a hunting
+agent and by nothing else, and the skills were not loaded in a running agent
+session. Where a source shows a command or a table only as an image, it was
+not read.
+
+Thirteen fixture defects and two skill-content gaps across twenty-six runs,
+plus a fifth grader rule too strict for a real answer, which has now failed
+a correct one twice: on the noun "type" in the twenty-fourth run and on
+"share" in the sense of having in common in the twenty-sixth (the first four
+are listed under the first run). Fixture 11's change before the twenty-sixth
+run is not counted, because a review found it and not a run. Both gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
 hunt. Nothing on the list of uncovered items remains; what a fixture still

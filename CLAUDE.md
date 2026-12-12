@@ -17,8 +17,10 @@ pwsh -NoProfile -File ./scripts/tests/validate-skill-pack.tests.ps1
 python -m unittest discover -s splunk-data-dictionary-builder/tests
 
 # Everything else under scripts/tests: the golden-prompt grader and runner,
-# the golden-run marker recorder, the agentic-AI asset consistency suite, and
-# the WAF engine tests (which skip unless the engines are installed; see below).
+# the golden-run marker recorder, the agentic-AI asset consistency suite, the
+# hunt exporter's tests (scripts/export_agentic_hunts.py hands the hunts to an
+# agent as JSON), and the WAF engine tests (which skip unless the engines are
+# installed; see below).
 # The grader's tests also read scripts/tests/shared-rule-cases.json, the cases
 # the validator's suite checks against too, so a rule that drifts between the
 # two tools fails here.
@@ -221,7 +223,13 @@ files without running them: unique identifiers, catalogued Sentinel tables
 (read with the grader's own `kql_tables`), a time bound on every table a hunt
 reads (at every place its name stands, not only at the start of a line),
 unbroken line continuations, a Splunk hunt for each Sentinel hunt from
-H-AGT-032 with the same lists and thresholds, the same thresholds in a rule
+H-AGT-032 with the same lists and thresholds (H-AGT-045, which reads a
+published list live, is the one hunt allowed on one platform only), an answer
+in the Splunk search to each empty test its Sentinel twin makes, or a listed
+reason none is needed (by a community reading of the CIM app, not checked
+against a Splunk install, a data model holds the word `unknown` for a value
+an event did not carry, so a null test never fires there), the same
+thresholds in a rule
 written for both platforms (a difference the platform forces is listed with
 its reason), hunts unscheduled and writing nothing, a block action only on an
 indicator whose row says it was read at its source, and every cited technique

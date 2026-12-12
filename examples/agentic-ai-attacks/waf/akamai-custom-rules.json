@@ -75,7 +75,7 @@
       "action": "alert",
       "rule": {
         "name": "W-AGT-003 agent-adjacent user-agent",
-        "description": "Tools with legitimate users (Norma agent library, ffuf, PentAGI installer), the low-confidence ReconProbe client, and user-agents that declare themselves authorized, read-only or pentest (Bitrise and Barracuda incidents, Wiz's Black October list), which a real tester sends too. Context only, never deny. Mirrors ua-alert.txt, plus norma/ at the start of the header at any version (Microsoft 2026-11-25 lists norma/*).",
+        "description": "Tools with legitimate users (Norma agent library, ffuf, PentAGI installer), the low-confidence ReconProbe client, and user-agents that declare themselves authorized, read-only or pentest (Bitrise and Barracuda incidents, Wiz's Black October list), which a real tester sends too; and thirteen user-agents from the indicator table of Arctic Wolf Labs' report (2026-12-02), logged because the report gives no block instruction. Context only, never deny. Mirrors ua-alert.txt, plus norma/ at the start of the header at any version (Microsoft 2026-11-25 lists norma/*).",
         "operation": "AND",
         "structured": true,
         "version": 1,
@@ -98,7 +98,20 @@
               "*authorized-security-research*",
               "*research-readonly*",
               "*research; read-only*",
-              "*read-only-audit*"
+              "*read-only-audit*",
+              "*pterodactylscan/*",
+              "*c211-readonly-fp*",
+              "*c211-gitprobe/*",
+              "*c211-sweep*",
+              "*php2shell/*",
+              "*edgefinger/*",
+              "*https-evidence-collector/*",
+              "*origin-probe-80/*",
+              "*admin-probe/*",
+              "*ak47-http-probe/*",
+              "*bifrostbaseline/*",
+              "*cloud-bucket-osint/*",
+              "*nginx-ssl early hints*"
             ],
             "valueCase": false,
             "valueWildcard": true
