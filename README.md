@@ -83,6 +83,8 @@ siem_fun/
 |   |   |   |-- llm_api_domains.csv
 |   |   |   `-- sentinel_watchlist.csv
 |   |   |-- attack-navigator-layer.json
+|   |   |-- behaviors.csv
+|   |   |-- behaviors.json
 |   |   |-- hunting.kql
 |   |   |-- iocs.csv
 |   |   |-- sentinel-rules.yaml
@@ -111,6 +113,7 @@ siem_fun/
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
 |   |   |-- test_export_agentic_hunts.py
+|   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
@@ -121,6 +124,7 @@ siem_fun/
 |   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
 |   |-- export_agentic_hunts.py
+|   |-- export_behaviors.py
 |   |-- grade_golden_output.py
 |   |-- record_golden_run.py
 |   |-- required-checks.txt
@@ -251,6 +255,115 @@ section do not cite Morpheus; they cite public reporting. Morpheus's own agentic
 separate thing: it reads your own agents' telemetry, and
 [The other half: your own agents](#the-other-half-your-own-agents) below says
 how to load it beside these.
+
+## Download the behaviors and port them to your own environment
+
+Every behavior this pack looks for is in one file, so an institution on any
+SIEM, EDR or WAF can take the patterns and rebuild them in its own tools. A
+behavior is one thing to look for, under one id: 82 hunts (`H-AGT-`), 32
+scheduled rules (`R-x-AGT-`), 4 rules for estates running the
+kj299/Morpheus pipeline (`-M`), and 24 WAF rules (`W-AGT-`), 142 in all.
+The same list comes in two formats:
+
+- [behaviors.csv](examples/agentic-ai-attacks/behaviors.csv): one row per
+  behavior, for a spreadsheet, a ticket queue or a detection backlog. A
+  query cell keeps its line breaks, so read it with a CSV parser.
+- [behaviors.json](examples/agentic-ai-attacks/behaviors.json): the same
+  records with each platform's details nested, plus the five baseline
+  searches the Splunk rules depend on, for a script or an agent.
+
+Download them without cloning anything:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/kj299/siem_fun/main/examples/agentic-ai-attacks/behaviors.csv
+curl -fsSLO https://raw.githubusercontent.com/kj299/siem_fun/main/examples/agentic-ai-attacks/behaviors.json
+```
+
+### What a record holds
+
+The first columns describe the behavior without reference to any product,
+which is what makes it portable; the rest are worked versions for the
+platforms this pack ships.
+
+| Column | What it holds |
+| --- | --- |
+| `id`, `kind`, `title` | The behavior's id; `hunt`, `rule`, `morpheus_rule` or `waf_rule`; a short name. |
+| `description` | The pattern in prose: what is counted, over what window, against what threshold, and the source that reported it. This is what you rebuild from on a platform the pack does not ship. |
+| `data_sources` | The log sources the behavior needs, named so any SOC can tell whether it collects them: `web access logs`, `authentication logs`, `endpoint process events`, `AWS CloudTrail`, and so on. Worked out from what each query reads (data models, sourcetypes, Sentinel tables), not typed by hand. |
+| `attack_techniques` | MITRE ATT&CK technique IDs, for mapping against the coverage you already have. |
+| `platforms` | The platforms with a ready query or rule: `sentinel`, `splunk`, or the WAF engines `modsecurity`, `f5`, `akamai`. |
+| `sentinel_query`, `splunk_search`, `splunk_earliest`, `splunk_latest` | The query as written in the pack. A Splunk search runs over its `splunk_earliest` to `splunk_latest` window; a Sentinel query holds its own time bound. |
+| `placeholders` | Names such as `<AWS_INDEX>` that only your deployment knows. Replace each one; a query with one left in does not run. |
+| `lookups`, `baselines` | The lookup files a Splunk rule reads, and the baseline search that writes each one. Run the baselines first. |
+| `waf_where`, `waf_threshold`, `evidence`, `false_positive_risk` | For a WAF rule: which part of the request it reads, its starting threshold, the reporting behind it, and what it can catch by mistake. |
+| `source_files` | Where the behavior lives in this repository, for the full context. |
+
+### Porting the behaviors to a new environment
+
+1. **Start from your log sources.** List the behaviors whose `data_sources`
+   you collect, and treat the rest as a collection gap to close or accept.
+   For example, with only web and authentication logs:
+
+   ```python
+   import csv
+
+   have = {"web access logs (web server, reverse proxy, load balancer or WAF)",
+           "authentication logs (sign-in successes and failures)"}
+   with open("behaviors.csv", newline="", encoding="ascii") as handle:
+       for row in csv.DictReader(handle):
+           needs = set(row["data_sources"].split("; "))
+           if needs <= have:
+               print(row["id"], row["title"])
+   ```
+
+2. **Use the shipped query where your platform matches.** On Splunk or
+   Microsoft Sentinel, start from `splunk_search` or `sentinel_query`.
+   On anything else (Elastic, Google SecOps, QRadar, a data lake),
+   rebuild the logic from `description`, using the shipped query as a
+   worked example of the same condition: the fields it groups by, the
+   window, and the threshold.
+3. **Replace the placeholders and load the lookups** a rule names, running
+   its baselines first. [lookups/README.md](examples/agentic-ai-attacks/lookups/README.md)
+   says which lookups ship and which are yours to fill.
+4. **Run hunts by hand before you schedule anything.** Run each one over
+   two to four weeks of your own data, then set the thresholds from what
+   you see. A threshold here is the source's figure where the description
+   says so and a starting value otherwise. Schedule only the `rule`
+   behaviors, and only once they are quiet on your data.
+5. **WAF rules: log first.** The rule files under
+   [waf/](examples/agentic-ai-attacks/waf/README.md) are for ModSecurity,
+   F5 and Akamai. For another WAF, rebuild from `description` and
+   `waf_where`, then run it log-only for a week before it denies anything.
+6. **Indicators are a separate list.** The addresses, domains and user
+   agents are in [iocs.csv](examples/agentic-ai-attacks/iocs.csv) (see
+   [The indicators](#the-indicators)). They age faster than the
+   behaviors: block only rows whose `action` is `block`, and re-check them
+   on every update.
+7. **Add the other half.** These behaviors read your logs for an attacker's
+   agent. The 12 hunts that read your own agents' telemetry (prompt
+   injection they acted on, poisoned MCP tools, credential reads followed by
+   egress) are in kj299/Morpheus's
+   [hunt catalog](https://github.com/kj299/Morpheus/blob/branch-25.10/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md),
+   written in terms of telemetry types rather than products. In a clone,
+   `examples/agentic_ai_hunting/hunt.py catalog` prints that catalog as
+   JSON.
+
+Every behavior carries `status: needs_validation`. None has been run on a
+live tenant, and the queries were checked by tests and by hand, not
+against real data. Treat a behavior as a tested hypothesis to tune, not as a
+finished detection.
+
+### Keeping the files current
+
+The two files are generated from the hunt, rule and WAF files by
+[scripts/export_behaviors.py](scripts/export_behaviors.py), and a test fails
+when they fall behind. After changing any of those files, refresh them:
+
+```bash
+python3 "$SIEM_FUN/scripts/export_behaviors.py" --write
+python3 "$SIEM_FUN/scripts/export_behaviors.py" --list
+python3 "$SIEM_FUN/scripts/export_behaviors.py" --kind hunt --kind waf_rule --format csv -o my-behaviors.csv
+```
 
 ## Importing the hunts into your own agentic hunter
 

@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/export_behaviors.py and the files it writes.
+
+Run from the repository root:
+
+    python -m unittest discover -s scripts/tests -p "test_*.py"
+
+Stdlib unittest only. The behavior list exists so that an institution can take the
+patterns to its own tools, so what is pinned here is that the list is whole and current:
+the committed CSV and JSON are what the exporter writes today, every id in the source
+files is in them (read a second way, with plain patterns), every behavior names the log
+sources it needs, and a source file that has lost its shape stops the export instead of
+dropping a behavior from the list.
+"""
+import contextlib
+import csv
+import io
+import json
+import pathlib
+import re
+import shlex
+import shutil
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import export_behaviors as eb  # noqa: E402
+from grade_golden_output import kql_tables  # noqa: E402
+
+ASSETS = ROOT / "examples" / "agentic-ai-attacks"
+CATALOG = ROOT / "splunk-sentinel-query-builder" / "references" / "sentinel-table-catalog.md"
+
+
+def run_cli(*args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = eb.main(list(args))
+    return code, out.getvalue(), err.getvalue()
+
+
+def copy_assets(tmp):
+    """A repository root in tmp holding only what the exporter reads."""
+    root = pathlib.Path(tmp) / "repo"
+    shutil.copytree(ASSETS, root / "examples" / "agentic-ai-attacks")
+    return root
+
+
+class CommittedFilesTests(unittest.TestCase):
+    """The files people download are the exporter's output for this checkout."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.catalogue = eb.build()
+
+    def read(self, rel):
+        # A Windows checkout may hold CRLF; the content is what is compared.
+        return (ROOT / rel).read_text(encoding="ascii").replace("\r\n", "\n")
+
+    def test_the_committed_json_is_the_export(self):
+        self.assertEqual(self.read(eb.OUT_JSON), eb.render(self.catalogue, "json"),
+                         "behaviors.json is stale: run python3 scripts/export_behaviors.py --write")
+
+    def test_the_committed_csv_is_the_export(self):
+        self.assertEqual(self.read(eb.OUT_CSV), eb.render(self.catalogue, "csv"),
+                         "behaviors.csv is stale: run python3 scripts/export_behaviors.py --write")
+
+    def test_the_csv_and_the_json_list_the_same_behaviors(self):
+        rows = list(csv.DictReader(io.StringIO(self.read(eb.OUT_CSV))))
+        records = json.loads(self.read(eb.OUT_JSON))["behaviors"]
+        self.assertEqual([(r["id"], r["kind"], r["title"]) for r in rows],
+                         [(r["id"], r["kind"], r["title"]) for r in records])
+        self.assertEqual(tuple(rows[0].keys()), eb.CSV_COLUMNS)
+
+    def test_the_files_are_ascii(self):
+        for rel in (eb.OUT_CSV, eb.OUT_JSON):
+            data = (ROOT / rel).read_bytes()
+            self.assertTrue(all(b in (9, 10, 13) or 32 <= b <= 126 for b in data), rel)
+
+    def test_the_counts_are_the_records(self):
+        records = self.catalogue["behaviors"]
+        self.assertEqual(self.catalogue["count"], len(records))
+        for kind, n in self.catalogue["counts"].items():
+            self.assertEqual(n, sum(1 for r in records if r["kind"] == kind), kind)
+
+    def test_the_export_is_the_same_bytes_twice(self):
+        self.assertEqual(eb.render(eb.build(), "json"), eb.render(self.catalogue, "json"))
+        self.assertEqual(eb.render(eb.build(), "csv"), eb.render(self.catalogue, "csv"))
+
+
+class CompletenessTests(unittest.TestCase):
+    """Every id in the source files is a behavior, read a second way with plain patterns."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.records = {r["id"]: r for r in eb.build()["behaviors"]}
+
+    def ids(self, kind):
+        return {i for i, r in self.records.items() if r["kind"] == kind}
+
+    def test_every_hunt(self):
+        kql = set(re.findall(r"^// --- (H-AGT-\d{3})", (ASSETS / "hunting.kql").read_text(), re.M))
+        spl = set(re.findall(r"^\[(H-AGT-\d{3}) - ", (ASSETS / "splunk-hunting.conf").read_text(), re.M))
+        self.assertEqual(self.ids("hunt"), kql | spl)
+        for hunt_id in spl:
+            self.assertIn("splunk", self.records[hunt_id]["platforms"], hunt_id)
+
+    def test_every_scheduled_rule_on_each_platform(self):
+        spl = set(re.findall(r"^\[(R-[A-Z]-AGT-\d{3}) - ", (ASSETS / "splunk-savedsearches.conf").read_text(), re.M))
+        kql = set(re.findall(r"^name: (R-[A-Z]-AGT-\d{3}) ", (ASSETS / "sentinel-rules.yaml").read_text(), re.M))
+        self.assertEqual(self.ids("rule"), spl | kql)
+        for rule_id in self.ids("rule"):
+            self.assertEqual("sentinel" in self.records[rule_id]["platforms"], rule_id in kql, rule_id)
+
+    def test_every_morpheus_rule(self):
+        found = set(re.findall(r"^\[(R-[A-Z]-AGT-\d{3}-M) - ", (ASSETS / "splunk-morpheus-native.conf").read_text(), re.M))
+        self.assertEqual(self.ids("morpheus_rule"), found)
+        self.assertTrue(found)
+
+    def test_every_waf_rule_the_readme_describes(self):
+        text = (ASSETS / "waf" / "README.md").read_text()
+        found = set(re.findall(r"^\| (W-AGT-\d{3})", text, re.M)) | set(re.findall(r"^- \*\*(W-AGT-\d{3})\*\*", text, re.M))
+        self.assertEqual(self.ids("waf_rule"), found)
+
+    def test_each_waf_rule_names_exactly_the_engines_whose_file_carries_it(self):
+        for rule_id in self.ids("waf_rule"):
+            pattern = re.compile(re.escape(rule_id) + r"[a-z]?\b")
+            for engine, files in eb.WAF_FILES.items():
+                carried = any(pattern.search((ROOT / f).read_text()) for f in files)
+                self.assertEqual(engine in self.records[rule_id]["platforms"], carried, (rule_id, engine))
+
+    def test_a_query_is_the_query_as_written(self):
+        # A Sentinel rule's query is the YAML block less its indent; a Splunk search is the
+        # stanza's search less the conf-file continuations, as for the hunts.
+        rule = self.records["R-B-AGT-002"]
+        self.assertIn("let allow = dynamic([\"<UPTIME_MONITOR_IP>\", \"<VULN_SCANNER_IP>\"]);\nunion\n",
+                      rule["sentinel"]["query"])
+        self.assertIn("\n  | where isnotempty(Src) and Src !in (allow)", "\n" + rule["sentinel"]["query"].replace("\n| where", "\n  | where"))
+        self.assertNotIn("\\\n", rule["splunk"]["search"])
+        self.assertEqual(rule["splunk"]["earliest"][:1], "-")
+
+    def test_a_rule_bounded_inside_its_search_carries_that_bound(self):
+        # R-P-AGT-010 has no dispatch.earliest_time; its search holds earliest= itself.
+        rule = self.records["R-P-AGT-010"]
+        self.assertIn("earliest=" + rule["splunk"]["earliest"], rule["splunk"]["search"])
+
+
+class PortabilityTests(unittest.TestCase):
+    """What a reader on another platform needs from each record."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.catalogue = eb.build()
+        cls.records = cls.catalogue["behaviors"]
+        cls.tables = set(re.findall(r"^\| `([A-Za-z_][A-Za-z0-9_]*)` \|", CATALOG.read_text(), re.M))
+
+    def test_every_behavior_names_its_log_sources_a_description_and_a_status(self):
+        names = [name for name, _, _ in eb.DATA_SOURCES] + ["HTTP requests, inline at a WAF or reverse proxy"]
+        for r in self.records:
+            self.assertTrue(r["data_sources"], r["id"])
+            self.assertTrue(set(r["data_sources"]) <= set(names), r["id"])
+            self.assertTrue(r["description"].strip(), r["id"])
+        self.assertEqual(self.catalogue["status"], "needs_validation")
+
+    def test_every_catalogued_table_a_query_reads_is_named_as_a_log_source(self):
+        # A table missing from DATA_SOURCES would leave a behavior's needs understated
+        # without any error, as long as it read one other source the list knows.
+        known = {t for _, _, kql in eb.DATA_SOURCES for t in kql}
+        for r in self.records:
+            query = r.get("sentinel", {}).get("query", "")
+            for table in kql_tables(query) & self.tables:
+                self.assertIn(table, known, f"{r['id']} reads {table}, which DATA_SOURCES does not name")
+
+    def test_every_data_model_a_search_reads_is_named_as_a_log_source(self):
+        for r in self.records:
+            search = r.get("splunk", {}).get("search", "")
+            for model in set(re.findall(r"datamodel=[A-Za-z_]+(?:\.[A-Za-z_]+)?", search)):
+                self.assertTrue(any(re.search(p, model) for _, spl, _ in eb.DATA_SOURCES for p in spl),
+                                f"{r['id']} reads data model {model}, which DATA_SOURCES does not name")
+
+    def test_the_log_sources_follow_what_the_query_reads(self):
+        by_id = {r["id"]: r for r in self.records}
+        self.assertIn("web access logs (web server, reverse proxy, load balancer or WAF)", by_id["R-D-AGT-001"]["data_sources"])
+        self.assertIn("AWS CloudTrail", by_id["R-D-AGT-009"]["data_sources"])
+        self.assertNotIn("AWS CloudTrail", by_id["R-D-AGT-001"]["data_sources"])
+        # A rule's write to the risk index is not a read of it; a chain's read is.
+        self.assertNotIn("this pack's own rule findings (the risk index the rules write)", by_id["R-D-AGT-001"]["data_sources"])
+        self.assertIn("this pack's own rule findings (the risk index the rules write)", by_id["R-C-AGT-001"]["data_sources"])
+
+    def test_a_rule_names_the_baselines_that_write_the_lookups_it_reads(self):
+        rule = next(r for r in self.records if r["id"] == "R-D-AGT-001")
+        self.assertIn("agt_http_client_peak.csv", rule["splunk"]["lookups"])
+        self.assertIn("AGT baseline - HTTP client busiest window", rule["splunk"]["baselines"])
+        names = {b["name"] for b in self.catalogue["baselines"]}
+        for r in self.records:
+            for name in r.get("splunk", {}).get("baselines", []):
+                self.assertIn(name, names, r["id"])
+
+    def test_every_placeholder_in_a_query_is_listed(self):
+        for r in self.records:
+            for side in ("sentinel", "splunk"):
+                body = r.get(side, {})
+                text = body.get("query") or body.get("search") or ""
+                self.assertEqual(sorted(set(re.findall(r"(?<![?P])<[A-Z][A-Z0-9_]*>", text))), body.get("placeholders", []),
+                                 (r["id"], side))
+
+    def test_techniques_are_live_ids(self):
+        live = set()
+        for line in (ROOT / "scripts" / "tests" / "attack-enterprise-20.1.tsv").read_text().splitlines()[1:]:
+            live.add(line.split("\t")[0])
+        for r in self.records:
+            for tid in r["attack_techniques"]:
+                self.assertIn(tid, live, r["id"])
+
+
+class MalformedSourceTests(unittest.TestCase):
+    """A source file that has lost its shape stops the export; it does not shrink the list."""
+
+    def broken(self, rel, old, new, count=1):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = copy_assets(tmp.name)
+        path = root / rel
+        text = path.read_text()
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, count))
+        return root
+
+    def assertStops(self, root, fragment):
+        with self.assertRaises(eb.ExportError) as caught:
+            eb.build(root)
+        self.assertIn(fragment, str(caught.exception))
+
+    def test_the_copy_itself_exports(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.assertEqual(eb.build(copy_assets(tmp.name))["count"], eb.build()["count"])
+
+    def test_a_sentinel_rule_whose_name_lost_its_id(self):
+        root = self.broken(eb.SENTINEL_RULES, "name: R-B-AGT-002 ", "name: ")
+        self.assertStops(root, "does not start with its id")
+
+    def test_a_sentinel_rule_whose_description_is_not_quoted(self):
+        root = self.broken(eb.SENTINEL_RULES, "description: 'Requests from one client", "description: Requests from one client")
+        self.assertStops(root, "not a single-quoted string")
+
+    def test_a_sentinel_rule_whose_query_is_not_a_block(self):
+        root = self.broken(eb.SENTINEL_RULES, "query: |\n  let allow", "query: >\n  let allow")
+        self.assertStops(root, "not a literal block")
+
+    def test_a_sentinel_rule_with_no_splunk_rule(self):
+        root = self.broken(eb.SENTINEL_RULES, "name: R-B-AGT-002 ", "name: R-B-AGT-099 ")
+        self.assertStops(root, "R-B-AGT-099")
+
+    def test_a_splunk_stanza_that_is_neither_rule_nor_baseline(self):
+        root = self.broken(eb.SPLUNK_RULES, "[R-D-AGT-001 - Agent-shaped enumeration]", "[RD-AGT-001 - Agent-shaped enumeration]")
+        self.assertStops(root, "neither a rule nor a baseline")
+
+    def test_a_splunk_rule_with_no_time_bound(self):
+        root = self.broken(eb.SPLUNK_RULES, "dispatch.earliest_time = -20m@m\n", "")
+        self.assertStops(root, "no dispatch.earliest_time")
+
+    def test_a_waf_table_whose_columns_moved(self):
+        root = self.broken(eb.WAF_README, "| Rule | Matches | Where | Evidence | False-positive risk |",
+                           "| Rule | Matches | Evidence | Where | False-positive risk |")
+        self.assertStops(root, "columns are not the ones")
+
+    def test_a_waf_rule_no_engine_carries(self):
+        root = self.broken(eb.WAF_README, "| W-AGT-013 |", "| W-AGT-019 |")
+        self.assertStops(root, "W-AGT-019 is described but no engine file carries it")
+
+    def test_a_waf_rule_an_engine_carries_and_the_readme_does_not_describe(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = copy_assets(tmp.name)
+        modsecurity = root / eb.WAF_FILES["modsecurity"][0]
+        modsecurity.write_text(modsecurity.read_text() + "\n# W-AGT-039 a rule nobody described\n")
+        self.assertStops(root, "W-AGT-039")
+
+    def test_a_query_reading_no_log_source_the_export_can_name(self):
+        root = self.broken(eb.MORPHEUS_RULES, "morpheus:score:", "unnamed:score:", count=99)
+        (root / eb.MORPHEUS_RULES).write_text(re.sub(r"index=behavior_(events|risk)", r"index=other_\1",
+                                                     (root / eb.MORPHEUS_RULES).read_text()))
+        self.assertStops(root, "reads no log source")
+
+
+class CliTests(unittest.TestCase):
+    def test_a_kind_narrows_the_export(self):
+        code, out, err = run_cli("--kind", "waf_rule", "--format", "json")
+        self.assertEqual((code, err), (0, ""))
+        data = json.loads(out)
+        self.assertEqual({r["kind"] for r in data["behaviors"]}, {"waf_rule"})
+        self.assertNotIn("baselines", data)
+
+    def test_an_output_file_that_cannot_be_written_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err = run_cli("-o", str(pathlib.Path(tmp) / "missing" / "x.csv"))
+        self.assertEqual(code, 2)
+        self.assertIn("cannot write", err)
+
+
+class ReadmeTests(unittest.TestCase):
+    """The README section that tells a reader how to download and port the behaviors.
+    What it shows is run here."""
+
+    HEADING = "## Download the behaviors and port them to your own environment"
+
+    @classmethod
+    def setUpClass(cls):
+        text = (ROOT / "README.md").read_text(encoding="ascii")
+        found = re.search(r"(?ms)^%s\n(.*?)^## " % re.escape(cls.HEADING), text)
+        if not found:
+            raise AssertionError(f"README.md has no section headed {cls.HEADING!r}")
+        cls.section = found.group(1)
+
+    def blocks(self, language):
+        return [textwrap_dedent(b) for b in re.findall(r"(?ms)^ *```%s\n(.*?)^ *```" % language, self.section)]
+
+    def test_the_download_links_name_the_committed_files(self):
+        urls = re.findall(r"https://raw\.githubusercontent\.com/kj299/siem_fun/main/(\S+)", self.section)
+        self.assertEqual(sorted(urls), sorted([eb.OUT_CSV, eb.OUT_JSON]))
+
+    def test_every_exporter_command_shown_runs(self):
+        commands = [l for b in self.blocks("bash") for l in b.splitlines() if "scripts/export_behaviors.py" in l]
+        self.assertGreaterEqual(len(commands), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_assets(tmp)
+            for line in commands:
+                argv = shlex.split(line)
+                self.assertEqual(argv[:2], ["python3", "$SIEM_FUN/scripts/export_behaviors.py"], line)
+                args = argv[2:] + ["--repo", str(root)]
+                if "-o" in args:
+                    at = args.index("-o") + 1
+                    args[at] = str(pathlib.Path(tmp) / args[at])
+                code, out, err = run_cli(*args)
+                self.assertEqual((code, err), (0, ""), line)
+            # --write against the copy writes what is committed here.
+            self.assertEqual((root / eb.OUT_CSV).read_text(), eb.render(eb.build(), "csv"))
+
+    def test_the_python_shown_runs_against_the_committed_csv(self):
+        (block,) = self.blocks("python")
+        out = io.StringIO()
+        with contextlib.chdir(ASSETS) if hasattr(contextlib, "chdir") else _chdir(ASSETS):
+            with contextlib.redirect_stdout(out):
+                exec(compile(block, "README.md", "exec"), {})
+        printed = out.getvalue().split("\n")
+        self.assertIn("R-D-AGT-001 Agent-shaped enumeration", printed)
+        self.assertNotIn("R-D-AGT-009", out.getvalue())
+
+    def test_the_counts_stated_are_the_export(self):
+        counts = eb.build()["counts"]
+        flat = " ".join(self.section.split())
+        self.assertIn(f"{counts['hunt']} hunts", flat)
+        self.assertIn(f"{counts['rule']} scheduled rules", flat)
+        self.assertIn(f"{counts['morpheus_rule']} rules for estates", flat)
+        self.assertIn(f"{counts['waf_rule']} WAF rules", flat)
+        self.assertIn(f"{sum(counts.values())} in all", flat)
+
+    def test_the_columns_described_are_columns_of_the_csv(self):
+        named = set()
+        for row in re.findall(r"^\| (`[^|]+`) \|", self.section, re.M):
+            named |= set(re.findall(r"`([a-z_]+)`", row))
+        self.assertTrue(named)
+        self.assertEqual(named - set(eb.CSV_COLUMNS), set())
+
+
+def textwrap_dedent(block):
+    import textwrap
+    return textwrap.dedent(block)
+
+
+@contextlib.contextmanager
+def _chdir(path):
+    import os
+    old = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(old)
+
+
+if __name__ == "__main__":
+    unittest.main()

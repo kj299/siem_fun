@@ -176,6 +176,8 @@ siem_fun/
 |   |   |   |-- llm_api_domains.csv
 |   |   |   `-- sentinel_watchlist.csv
 |   |   |-- attack-navigator-layer.json
+|   |   |-- behaviors.csv
+|   |   |-- behaviors.json
 |   |   |-- hunting.kql
 |   |   |-- iocs.csv
 |   |   |-- sentinel-rules.yaml
@@ -204,6 +206,7 @@ siem_fun/
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
 |   |   |-- test_export_agentic_hunts.py
+|   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
@@ -214,6 +217,7 @@ siem_fun/
 |   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
 |   |-- export_agentic_hunts.py
+|   |-- export_behaviors.py
 |   |-- grade_golden_output.py
 |   |-- record_golden_run.py
 |   |-- required-checks.txt
