@@ -136,7 +136,7 @@ def sentinel_hunts(text):
     return hunts
 
 
-def conf_stanzas(text):
+def conf_stanzas(text, source=SPL_FILE):
     """[(name, {key: value})]. A value continues while its line ends in a backslash.
 
     Stricter than Splunk is, because a slip here must not pass. A stanza header that has
@@ -161,10 +161,10 @@ def conf_stanzas(text):
             continue
         m = re.match(r"^([A-Za-z_.0-9]+)\s*=\s?(.*)$", line)
         if not m or name is None:
-            raise ExportError(f"{SPL_FILE}: line {number} is not a stanza header, a key or a comment: {line[:60]!r}")
+            raise ExportError(f"{source}: line {number} is not a stanza header, a key or a comment: {line[:60]!r}")
         key = m.group(1)
         if key in keys:
-            raise ExportError(f"{SPL_FILE}: [{name}] has {key} twice (line {number}); "
+            raise ExportError(f"{source}: [{name}] has {key} twice (line {number}); "
                               "a stanza below it may have lost its header")
         keys[key] = m.group(2)
         cont = line.endswith("\\")
