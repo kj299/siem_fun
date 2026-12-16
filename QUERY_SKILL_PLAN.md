@@ -180,6 +180,7 @@ siem_fun/
 |   |   |-- behaviors.json
 |   |   |-- hunting.kql
 |   |   |-- iocs.csv
+|   |   |-- morpheus-agent-hunts.json
 |   |   |-- sentinel-rules.yaml
 |   |   |-- splunk-hunting.conf
 |   |   |-- splunk-morpheus-native.conf

@@ -87,6 +87,7 @@ siem_fun/
 |   |   |-- behaviors.json
 |   |   |-- hunting.kql
 |   |   |-- iocs.csv
+|   |   |-- morpheus-agent-hunts.json
 |   |   |-- sentinel-rules.yaml
 |   |   |-- splunk-hunting.conf
 |   |   |-- splunk-morpheus-native.conf
@@ -258,12 +259,16 @@ how to load it beside these.
 
 ## Download the behaviors and port them to your own environment
 
-Every behavior this pack looks for is in one file, so an institution on any
-SIEM, EDR or WAF can take the patterns and rebuild them in its own tools. A
-behavior is one thing to look for, under one id: 82 hunts (`H-AGT-`), 32
-scheduled rules (`R-x-AGT-`), 4 rules for estates running the
-kj299/Morpheus pipeline (`-M`), and 24 WAF rules (`W-AGT-`), 142 in all.
-The same list comes in two formats:
+Every behavior this pack and kj299/Morpheus look for is in one file, so an
+institution on any SIEM, EDR or WAF can take the patterns and rebuild them
+in its own tools. A behavior is one thing to look for, under one id: 82
+hunts (`H-AGT-`), 32 scheduled rules (`R-x-AGT-`), 4 rules for estates
+running the kj299/Morpheus pipeline (`-M`), 24 WAF rules (`W-AGT-`), and
+12 agent hunts from kj299/Morpheus (`AAH-`), 154 in all. The first four
+kinds read your logs for an attacker's agent working against you; the
+agent hunts read your own agents' telemetry for an agent that has been
+turned (prompt injection it acted on, poisoned MCP tools, a credential
+read followed by egress). The same list comes in two formats:
 
 - [behaviors.csv](examples/agentic-ai-attacks/behaviors.csv): one row per
   behavior, for a spreadsheet, a ticket queue or a detection backlog. A
@@ -287,16 +292,17 @@ platforms this pack ships.
 
 | Column | What it holds |
 | --- | --- |
-| `id`, `kind`, `title` | The behavior's id; `hunt`, `rule`, `morpheus_rule` or `waf_rule`; a short name. |
-| `description` | The pattern in prose: what is counted, over what window, against what threshold, and the source that reported it. This is what you rebuild from on a platform the pack does not ship. |
+| `id`, `kind`, `title` | The behavior's id; `hunt`, `rule`, `morpheus_rule`, `waf_rule` or `agent_hunt`; a short name. |
+| `description` | The pattern in prose: what is counted, over what window, against what threshold, and the source that reported it; for an agent hunt, its hypothesis. This is what you rebuild from on a platform the pack does not ship. |
 | `data_sources` | The log sources the behavior needs, named so any SOC can tell whether it collects them: `web access logs`, `authentication logs`, `endpoint process events`, `AWS CloudTrail`, and so on. Worked out from what each query reads (data models, sourcetypes, Sentinel tables), not typed by hand. |
 | `attack_techniques` | MITRE ATT&CK technique IDs, for mapping against the coverage you already have. |
-| `platforms` | The platforms with a ready query or rule: `sentinel`, `splunk`, or the WAF engines `modsecurity`, `f5`, `akamai`. |
+| `platforms` | The platforms with a ready query or rule: `sentinel`, `splunk`, the WAF engines `modsecurity`, `f5`, `akamai`, or `morpheus` for an agent hunt, which Morpheus's `hunt.py` runs over agent telemetry as JSON lines. |
 | `sentinel_query`, `splunk_search`, `splunk_earliest`, `splunk_latest` | The query as written in the pack. A Splunk search runs over its `splunk_earliest` to `splunk_latest` window; a Sentinel query holds its own time bound. |
 | `placeholders` | Names such as `<AWS_INDEX>` that only your deployment knows. Replace each one; a query with one left in does not run. |
 | `lookups`, `baselines` | The lookup files a Splunk rule reads, and the baseline search that writes each one. Run the baselines first. |
 | `waf_where`, `waf_threshold`, `evidence`, `false_positive_risk` | For a WAF rule: which part of the request it reads, its starting threshold, the reporting behind it, and what it can catch by mistake. |
-| `source_files` | Where the behavior lives in this repository, for the full context. |
+| `severity`, `atlas`, `owasp_llm`, `triage`, `grading` | For an agent hunt: its default severity, MITRE ATLAS and OWASP Top 10 for LLM Applications mappings, the triage steps for what it finds, and how a finding's severity is set. `false_positive_risk` holds its known benign causes. A Sentinel rule's severity is in `severity` too. |
+| `source_files` | Where the behavior lives, for the full context: a file in this repository, or for an agent hunt the snapshot and Morpheus's catalog at the commit it was taken from. |
 
 ### Porting the behaviors to a new environment
 
@@ -339,14 +345,16 @@ platforms this pack ships.
    [The indicators](#the-indicators)). They age faster than the
    behaviors: block only rows whose `action` is `block`, and re-check them
    on every update.
-7. **Add the other half.** These behaviors read your logs for an attacker's
-   agent. The 12 hunts that read your own agents' telemetry (prompt
-   injection they acted on, poisoned MCP tools, credential reads followed by
-   egress) are in kj299/Morpheus's
-   [hunt catalog](https://github.com/kj299/Morpheus/blob/branch-25.10/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md),
-   written in terms of telemetry types rather than products. In a clone,
-   `examples/agentic_ai_hunting/hunt.py catalog` prints that catalog as
-   JSON.
+7. **Agent hunts: map your agents' telemetry first.** The `agent_hunt`
+   behaviors need records most SIEMs do not hold yet: prompts, tool calls
+   and results, MCP tool listings and client configurations, as their
+   `data_sources` name. Collect those from your agents or an MCP gateway,
+   then either run them with kj299/Morpheus's
+   [hunting package](https://github.com/kj299/Morpheus/blob/branch-25.10/examples/agentic_ai_hunting/README.md),
+   which reads them as JSON lines, or rebuild each from its `description`,
+   `grading` and `triage` in your own tools. Their `process`, `file` and
+   `network` needs are the same endpoint and network logs the other kinds
+   read.
 
 Every behavior carries `status: needs_validation`. None has been run on a
 live tenant, and the queries were checked by tests and by hand, not
@@ -357,12 +365,21 @@ finished detection.
 
 The two files are generated from the hunt, rule and WAF files by
 [scripts/export_behaviors.py](scripts/export_behaviors.py), and a test fails
-when they fall behind. After changing any of those files, refresh them:
+when they fall behind. The agent hunts come from
+[morpheus-agent-hunts.json](examples/agentic-ai-attacks/morpheus-agent-hunts.json),
+a snapshot of Morpheus's catalog that names the Morpheus commit it was taken
+from; the JSON's `morpheus` field carries that commit to whoever downloads
+the list. When Morpheus's hunts change, take a new snapshot from a Morpheus
+checkout with `--refresh-morpheus`, which runs that checkout's own `hunt.py`
+and then rewrites both files; with `MORPHEUS_DIR` set to the checkout, the
+tests also fail while the snapshot differs from it. After changing any of
+the files here, refresh the two files:
 
 ```bash
 python3 "$SIEM_FUN/scripts/export_behaviors.py" --write
 python3 "$SIEM_FUN/scripts/export_behaviors.py" --list
 python3 "$SIEM_FUN/scripts/export_behaviors.py" --kind hunt --kind waf_rule --format csv -o my-behaviors.csv
+python3 "$SIEM_FUN/scripts/export_behaviors.py" --refresh-morpheus "$MORPHEUS"
 ```
 
 ## Importing the hunts into your own agentic hunter
