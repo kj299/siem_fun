@@ -16,6 +16,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -32,6 +33,8 @@ from grade_golden_output import kql_tables  # noqa: E402
 
 ASSETS = ROOT / "examples" / "agentic-ai-attacks"
 CATALOG = ROOT / "splunk-sentinel-query-builder" / "references" / "sentinel-table-catalog.md"
+# A Morpheus checkout, when one is at hand: the agent-hunt snapshot is then compared with it.
+MORPHEUS_DIR = os.environ.get("MORPHEUS_DIR", "")
 
 
 def run_cli(*args):
@@ -131,6 +134,15 @@ class CompletenessTests(unittest.TestCase):
                 carried = any(pattern.search((ROOT / f).read_text()) for f in files)
                 self.assertEqual(engine in self.records[rule_id]["platforms"], carried, (rule_id, engine))
 
+    def test_every_agent_hunt_in_the_snapshot(self):
+        snapshot = json.loads((ROOT / eb.MORPHEUS_SNAPSHOT).read_text())
+        self.assertEqual(self.ids("agent_hunt"), {h["id"] for h in snapshot["hunts"]})
+        for hunt in snapshot["hunts"]:
+            record = self.records[hunt["id"]]
+            self.assertEqual(record["description"], hunt["hypothesis"])
+            self.assertEqual(record["agent_hunt"]["triage"], hunt["triage"])
+            self.assertEqual(len(record["data_sources"]), len(set(eb.AGENT_TELEMETRY[t] for t in hunt["data"])))
+
     def test_a_query_is_the_query_as_written(self):
         # A Sentinel rule's query is the YAML block less its indent; a Splunk search is the
         # stanza's search less the conf-file continuations, as for the hunts.
@@ -157,7 +169,8 @@ class PortabilityTests(unittest.TestCase):
         cls.tables = set(re.findall(r"^\| `([A-Za-z_][A-Za-z0-9_]*)` \|", CATALOG.read_text(), re.M))
 
     def test_every_behavior_names_its_log_sources_a_description_and_a_status(self):
-        names = [name for name, _, _ in eb.DATA_SOURCES] + ["HTTP requests, inline at a WAF or reverse proxy"]
+        names = ([name for name, _, _ in eb.DATA_SOURCES] + ["HTTP requests, inline at a WAF or reverse proxy"]
+                 + list(eb.AGENT_TELEMETRY.values()))
         for r in self.records:
             self.assertTrue(r["data_sources"], r["id"])
             self.assertTrue(set(r["data_sources"]) <= set(names), r["id"])
@@ -188,6 +201,21 @@ class PortabilityTests(unittest.TestCase):
         # A rule's write to the risk index is not a read of it; a chain's read is.
         self.assertNotIn("this pack's own rule findings (the risk index the rules write)", by_id["R-D-AGT-001"]["data_sources"])
         self.assertIn("this pack's own rule findings (the risk index the rules write)", by_id["R-C-AGT-001"]["data_sources"])
+
+    def test_agent_telemetry_shares_the_names_of_the_same_log_sources(self):
+        # An agent's processes, files and connections are what EDR and network logs hold, so
+        # one filter on data_sources must find the agent hunts and the SIEM behaviors alike.
+        names = {name for name, _, _ in eb.DATA_SOURCES}
+        for kind in ("process", "file", "network"):
+            self.assertIn(eb.AGENT_TELEMETRY[kind], names, kind)
+
+    def test_the_catalogue_names_the_morpheus_commit_its_agent_hunts_came_from(self):
+        source = self.catalogue["morpheus"]
+        self.assertRegex(source["commit"], r"^[0-9a-f]{40}$")
+        self.assertIn(source["commit"], source["catalog"])
+        for r in self.records:
+            if r["kind"] == "agent_hunt":
+                self.assertIn(source["catalog"], r["source_files"], r["id"])
 
     def test_a_rule_names_the_baselines_that_write_the_lookups_it_reads(self):
         rule = next(r for r in self.records if r["id"] == "R-D-AGT-001")
@@ -286,6 +314,49 @@ class MalformedSourceTests(unittest.TestCase):
         self.assertStops(root, "reads no log source")
 
 
+class MorpheusSnapshotTests(unittest.TestCase):
+    """The agent hunts are a snapshot of another repository, so its shape is checked here."""
+
+    def setUp(self):
+        self.data = json.loads((ROOT / eb.MORPHEUS_SNAPSHOT).read_text())
+
+    def assertRefused(self, fragment):
+        with self.assertRaises(eb.ExportError) as caught:
+            eb.morpheus_snapshot(json.dumps(self.data))
+        self.assertIn(fragment, str(caught.exception))
+
+    def test_the_committed_snapshot_reads(self):
+        self.assertEqual(len(eb.morpheus_snapshot(json.dumps(self.data))["hunts"]), len(self.data["hunts"]))
+
+    def test_a_snapshot_with_no_commit(self):
+        self.data["source"]["commit"] = "branch-25.10"
+        self.assertRefused("does not name the Morpheus commit")
+
+    def test_a_hunt_that_lost_a_field(self):
+        del self.data["hunts"][2]["grading"]
+        self.assertRefused("does not have the fields")
+
+    def test_telemetry_this_export_cannot_name(self):
+        self.data["hunts"][0]["data"].append("screen_recording")
+        self.assertRefused("screen_recording")
+
+    def test_a_hunt_id_twice(self):
+        self.data["hunts"][1]["id"] = self.data["hunts"][0]["id"]
+        self.assertRefused("appears twice")
+
+    @unittest.skipUnless(MORPHEUS_DIR, "set MORPHEUS_DIR to a kj299/Morpheus checkout to compare the snapshot")
+    def test_the_snapshot_is_the_checkout_s_catalog(self):
+        fresh = json.loads(eb.morpheus_from_checkout(MORPHEUS_DIR))
+        self.assertEqual(fresh["hunts"], self.data["hunts"],
+                         "morpheus-agent-hunts.json differs from the Morpheus checkout: run --refresh-morpheus")
+
+    def test_a_directory_that_is_not_a_morpheus_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(eb.ExportError) as caught:
+                eb.morpheus_from_checkout(tmp)
+        self.assertIn("not a Morpheus checkout", str(caught.exception))
+
+
 class CliTests(unittest.TestCase):
     def test_a_kind_narrows_the_export(self):
         code, out, err = run_cli("--kind", "waf_rule", "--format", "json")
@@ -324,12 +395,16 @@ class ReadmeTests(unittest.TestCase):
 
     def test_every_exporter_command_shown_runs(self):
         commands = [l for b in self.blocks("bash") for l in b.splitlines() if "scripts/export_behaviors.py" in l]
-        self.assertGreaterEqual(len(commands), 3)
+        self.assertGreaterEqual(len(commands), 4)
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_assets(tmp)
             for line in commands:
                 argv = shlex.split(line)
                 self.assertEqual(argv[:2], ["python3", "$SIEM_FUN/scripts/export_behaviors.py"], line)
+                if "$MORPHEUS" in argv:
+                    if not MORPHEUS_DIR:
+                        continue  # needs a Morpheus checkout; run when MORPHEUS_DIR names one
+                    argv[argv.index("$MORPHEUS")] = MORPHEUS_DIR
                 args = argv[2:] + ["--repo", str(root)]
                 if "-o" in args:
                     at = args.index("-o") + 1
@@ -356,6 +431,7 @@ class ReadmeTests(unittest.TestCase):
         self.assertIn(f"{counts['rule']} scheduled rules", flat)
         self.assertIn(f"{counts['morpheus_rule']} rules for estates", flat)
         self.assertIn(f"{counts['waf_rule']} WAF rules", flat)
+        self.assertIn(f"{counts['agent_hunt']} agent hunts", flat)
         self.assertIn(f"{sum(counts.values())} in all", flat)
 
     def test_the_columns_described_are_columns_of_the_csv(self):

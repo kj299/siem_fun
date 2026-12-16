@@ -12,7 +12,14 @@ written for:
   score sourcetypes of the kj299/Morpheus pipeline and runs only where that pipeline
   feeds Splunk;
 - a WAF rule (W-AGT-NNN), as waf/README.md describes it, with the engines whose rule file
-  carries it.
+  carries it;
+- an agent hunt (AAH-NNN) from kj299/Morpheus, which reads your own agents' telemetry
+  (prompts, tool calls and results, MCP listings and configurations, the processes, files,
+  connections and sign-ins of an agent). These are read from a pinned snapshot of
+  Morpheus's catalogue, examples/agentic-ai-attacks/morpheus-agent-hunts.json, which
+  names the Morpheus commit it was taken from. Refresh it from a Morpheus checkout with:
+
+      python3 scripts/export_behaviors.py --refresh-morpheus /path/to/Morpheus
 
 The baseline searches the scheduled rules depend on are not behaviors and are not rows;
 each rule names the lookups it reads and the baseline that writes each one, and the JSON
@@ -39,6 +46,7 @@ import io
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -55,10 +63,16 @@ WAF_FILES = {
     "f5": (f"{ASSETS}/waf/f5-irule-agentic.tcl", f"{ASSETS}/waf/f5-data-groups.tmsh"),
     "akamai": (f"{ASSETS}/waf/akamai-custom-rules.json",),
 }
+MORPHEUS_SNAPSHOT = f"{ASSETS}/morpheus-agent-hunts.json"
+MORPHEUS_HUNT_CLI = "examples/agentic_ai_hunting/hunt.py"
+MORPHEUS_CATALOG_URL = ("https://github.com/kj299/Morpheus/blob/{commit}/"
+                        ".claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md")
+MORPHEUS_HUNT_KEYS = ("id", "title", "hypothesis", "data", "atlas", "attack", "owasp", "severity", "triage",
+                      "false_positives", "grading")
 OUT_CSV = f"{ASSETS}/behaviors.csv"
 OUT_JSON = f"{ASSETS}/behaviors.json"
 
-KINDS = ("hunt", "rule", "morpheus_rule", "waf_rule")
+KINDS = ("hunt", "rule", "morpheus_rule", "waf_rule", "agent_hunt")
 FORMATS = ("csv", "json")
 RULE_ID = re.compile(r"R-[A-Z]-AGT-\d{3}")
 RULE_STANZA = re.compile(r"(R-[A-Z]-AGT-\d{3})(-M)? - (.+)")
@@ -117,11 +131,30 @@ DATA_SOURCES = (
     ("this pack's own rule findings (the risk index the rules write)", (r"(?<!collect )index=<RISK_INDEX>",), ()),
 )
 
+# What each Morpheus telemetry type is, named as a log source. Shared names are used where the
+# record is the same thing a SIEM collects (an agent's processes are process events), so one
+# filter on data_sources finds every behavior a source feeds. A type not listed here stops the
+# export rather than leave a hunt's needs unstated.
+AGENT_TELEMETRY = {
+    "prompt": "agent prompts (the person's turns, as the agent logs them)",
+    "model_output": "agent model output (what the agent says or writes)",
+    "tool_call": "agent tool calls (tool name and arguments, from the agent or an MCP transcript)",
+    "tool_result": "agent tool results (what tools returned to the model)",
+    "document": "content an agent retrieved (fetched pages, documents, MCP resources and prompts)",
+    "tool_manifest": "MCP tool listings (tools/list, prompts/list, resources/list and initialize results)",
+    "config": "MCP client configuration files (.mcp.json, claude_desktop_config.json and the like)",
+    "process": "endpoint process events (EDR or Sysmon)",
+    "file": "endpoint file events (EDR or Sysmon)",
+    "network": "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+    "auth": "agent identity sign-ins (tokens and service accounts an agent uses)",
+}
+
 CSV_COLUMNS = (
     "id", "kind", "title", "description", "data_sources", "attack_techniques", "platforms",
     "severity", "risk_score", "placeholders", "lookups", "baselines", "sentinel_query", "sentinel_frequency",
     "sentinel_period", "splunk_search", "splunk_earliest", "splunk_latest", "splunk_schedule",
-    "waf_engines", "waf_where", "waf_threshold", "evidence", "false_positive_risk", "source_files",
+    "waf_engines", "waf_where", "waf_threshold", "evidence", "false_positive_risk",
+    "atlas", "owasp_llm", "triage", "grading", "source_files",
 )
 
 NOTES = [
@@ -138,6 +171,10 @@ NOTES = [
     "or is yours to fill (see that folder's README).",
     "Morpheus-native rules (kind morpheus_rule) read the score sourcetypes of the kj299/Morpheus pipeline "
     "and run only where that pipeline feeds Splunk.",
+    "Agent hunts (kind agent_hunt) come from kj299/Morpheus and read your own agents' telemetry, not the "
+    "logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines "
+    "in its telemetry schema; elsewhere, rebuild each from its description (the hypothesis), data_sources and "
+    "grading. They are taken from the Morpheus commit named in the catalogue's morpheus field.",
     "A WAF rule is described here, not shipped: the rule itself is in the engine files under "
     "examples/agentic-ai-attacks/waf/ named in waf_engines. Run it log-only for a week before it denies.",
 ]
@@ -359,6 +396,71 @@ def _short_title(text, limit=90):
     return title[:1].upper() + title[1:]
 
 
+def morpheus_snapshot(text):
+    """{"source": {...}, "hunts": [...]} from the snapshot file, its shape checked.
+
+    A snapshot that lost a hunt's field, names no commit, or holds a telemetry type this
+    export cannot name stops the export.
+    """
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ExportError(f"{MORPHEUS_SNAPSHOT} is not JSON: {exc}") from None
+    source = data.get("source") if isinstance(data, dict) else None
+    hunts = data.get("hunts") if isinstance(data, dict) else None
+    if not isinstance(source, dict) or not re.fullmatch(r"[0-9a-f]{40}", str(source.get("commit", ""))):
+        raise ExportError(f"{MORPHEUS_SNAPSHOT} does not name the Morpheus commit it was taken from")
+    if not isinstance(hunts, list) or not hunts:
+        raise ExportError(f"{MORPHEUS_SNAPSHOT} holds no hunts")
+    seen = set()
+    for hunt in hunts:
+        if not isinstance(hunt, dict) or tuple(hunt) != MORPHEUS_HUNT_KEYS:
+            raise ExportError(f"{MORPHEUS_SNAPSHOT}: a hunt does not have the fields {', '.join(MORPHEUS_HUNT_KEYS)}")
+        if not re.fullmatch(r"AAH-\d{3}", hunt["id"]) or hunt["id"] in seen:
+            raise ExportError(f"{MORPHEUS_SNAPSHOT}: hunt id {hunt['id']!r} is malformed or appears twice")
+        seen.add(hunt["id"])
+        unknown = [t for t in hunt["data"] if t not in AGENT_TELEMETRY]
+        if not hunt["data"] or unknown:
+            raise ExportError(f"{MORPHEUS_SNAPSHOT}: {hunt['id']} needs telemetry this export cannot name: "
+                              f"{', '.join(unknown) or 'none listed'}; add it to AGENT_TELEMETRY")
+    return data
+
+
+def morpheus_from_checkout(path):
+    """The snapshot, made by running a Morpheus checkout's own hunt.py: its list, then each hunt."""
+    path = pathlib.Path(path).resolve()
+    cli = path / MORPHEUS_HUNT_CLI
+    if not cli.is_file():
+        raise ExportError(f"{path} is not a Morpheus checkout: {MORPHEUS_HUNT_CLI} is not there")
+
+    def run(*args):
+        done = subprocess.run([sys.executable, "-I", str(cli), *args], cwd=cli.parent, capture_output=True,
+                              text=True, encoding="utf-8", check=False)
+        if done.returncode:
+            raise ExportError(f"hunt.py {' '.join(args)} exited {done.returncode}: {done.stderr.strip()[:200]}")
+        return json.loads(done.stdout)
+
+    commit = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True,
+                            check=False).stdout.strip()
+    ids = [h["id"] for h in run("catalog")["hunts"]]
+    hunts = [{k: run("catalog", "--hunt", hunt_id)[k] for k in MORPHEUS_HUNT_KEYS} for hunt_id in ids]
+    snapshot = {
+        "source": {
+            "repository": "kj299/Morpheus",
+            "commit": commit,
+            "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
+            "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs "
+                         f"{MORPHEUS_HUNT_CLI} catalog and catalog --hunt <id> there",
+        },
+        "hunts": hunts,
+    }
+    text = json.dumps(snapshot, indent=2, ensure_ascii=True) + "\n"
+    morpheus_snapshot(text)
+    if any(ord(c) > 126 for c in json.dumps(snapshot, ensure_ascii=False)):
+        raise ExportError("the Morpheus catalogue holds characters outside printable ASCII")
+    return text
+
+
 def _read(repo, rel):
     return (repo / rel).read_text(encoding="ascii")
 
@@ -449,7 +551,23 @@ def build(repo=REPO, kinds=None):
                 "source_files": [WAF_README] + [f for e in rule["engines"] for f in WAF_FILES[e]],
                 "waf": {k: rule[k] for k in ("where", "threshold", "evidence", "false_positive_risk", "engines")},
             })
+    morpheus_source = None
+    if "agent_hunt" in kinds:
+        snapshot = morpheus_snapshot(_read(repo, MORPHEUS_SNAPSHOT))
+        morpheus_source = dict(snapshot["source"], catalog=MORPHEUS_CATALOG_URL.format(commit=snapshot["source"]["commit"]))
+        for hunt in snapshot["hunts"]:
+            records.append({
+                "id": hunt["id"], "kind": "agent_hunt", "title": hunt["title"], "platforms": ["morpheus"],
+                "attack_techniques": _unique(_techniques(*hunt["attack"])),
+                "description": hunt["hypothesis"],
+                "data_sources": _unique(AGENT_TELEMETRY[t] for t in hunt["data"]),
+                "source_files": [MORPHEUS_SNAPSHOT, morpheus_source["catalog"]],
+                "agent_hunt": {k: hunt[k] for k in ("severity", "data", "atlas", "attack", "owasp", "triage",
+                                                    "false_positives", "grading")},
+            })
     for r in records:
+        if r["kind"] == "agent_hunt":
+            continue
         if r["kind"] == "waf_rule":
             r["data_sources"] = ["HTTP requests, inline at a WAF or reverse proxy"]
             continue
@@ -458,7 +576,7 @@ def build(repo=REPO, kinds=None):
             raise ExportError(f"{r['id']} reads no log source this export can name: add it to DATA_SOURCES")
     records = [{k: r[k] for k in ("id", "kind", "title", "description", "data_sources", "attack_techniques",
                                   "platforms", "source_files")} | {k: v for k, v in r.items() if k in
-                                  ("sentinel", "splunk", "waf")} for r in records]
+                                  ("sentinel", "splunk", "waf", "agent_hunt")} for r in records]
     counts = {kind: sum(1 for r in records if r["kind"] == kind) for kind in kinds}
     catalogue = {
         "pack": "siem_fun agentic-ai-attacks behaviors",
@@ -468,6 +586,8 @@ def build(repo=REPO, kinds=None):
         "counts": counts,
         "behaviors": records,
     }
+    if morpheus_source:
+        catalogue["morpheus"] = morpheus_source
     if "rule" in kinds:
         catalogue["baselines"] = [
             {"name": name, "title": b["title"], "description": b["description"], "search": b["search"],
@@ -484,12 +604,12 @@ def to_csv(catalogue):
     writer = csv.DictWriter(out, fieldnames=CSV_COLUMNS, lineterminator="\n")
     writer.writeheader()
     for r in catalogue["behaviors"]:
-        kql, spl, waf = r.get("sentinel", {}), r.get("splunk", {}), r.get("waf", {})
+        kql, spl, waf, agent = r.get("sentinel", {}), r.get("splunk", {}), r.get("waf", {}), r.get("agent_hunt", {})
         writer.writerow({
             "id": r["id"], "kind": r["kind"], "title": r["title"],
             "platforms": "; ".join(r["platforms"]),
             "attack_techniques": "; ".join(r["attack_techniques"]),
-            "severity": kql.get("severity", ""), "risk_score": spl.get("risk_score", ""),
+            "severity": kql.get("severity", "") or agent.get("severity", ""), "risk_score": spl.get("risk_score", ""),
             "description": r["description"], "data_sources": "; ".join(r["data_sources"]),
             "placeholders": "; ".join(_unique(kql.get("placeholders", []) + spl.get("placeholders", []))),
             "lookups": "; ".join(spl.get("lookups", [])), "baselines": "; ".join(spl.get("baselines", [])),
@@ -499,7 +619,9 @@ def to_csv(catalogue):
             "splunk_latest": spl.get("latest", ""), "splunk_schedule": spl.get("schedule", ""),
             "waf_engines": "; ".join(waf.get("engines", [])), "waf_where": waf.get("where", ""),
             "waf_threshold": waf.get("threshold", ""), "evidence": waf.get("evidence", ""),
-            "false_positive_risk": waf.get("false_positive_risk", ""),
+            "false_positive_risk": waf.get("false_positive_risk", "") or "\n".join(agent.get("false_positives", [])),
+            "atlas": "; ".join(agent.get("atlas", [])), "owasp_llm": "; ".join(agent.get("owasp", [])),
+            "triage": "\n".join(agent.get("triage", [])), "grading": agent.get("grading", ""),
             "source_files": "; ".join(r["source_files"]),
         })
     return out.getvalue()
@@ -531,7 +653,17 @@ def main(argv=None):
     parser.add_argument("-o", "--output", help="write to this file instead of standard output")
     parser.add_argument("--write", action="store_true",
                         help=f"refresh the committed {OUT_CSV} and {OUT_JSON} (all kinds)")
+    parser.add_argument("--refresh-morpheus", metavar="MORPHEUS_CHECKOUT",
+                        help=f"rewrite {MORPHEUS_SNAPSHOT} from that checkout's hunt.py, then do what --write does")
     args = parser.parse_args(argv)
+    if args.refresh_morpheus:
+        try:
+            text = morpheus_from_checkout(args.refresh_morpheus)
+            _write(pathlib.Path(args.repo) / MORPHEUS_SNAPSHOT, text)
+        except (ExportError, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        args.write = True
     try:
         catalogue = build(args.repo, None if args.write else args.kinds)
     except (ExportError, OSError, UnicodeError) as exc:
