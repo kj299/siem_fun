@@ -398,6 +398,7 @@ class ReadmeTests(unittest.TestCase):
         self.assertGreaterEqual(len(commands), 4)
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_assets(tmp)
+            wrote = False
             for line in commands:
                 argv = shlex.split(line)
                 self.assertEqual(argv[:2], ["python3", "$SIEM_FUN/scripts/export_behaviors.py"], line)
@@ -411,8 +412,15 @@ class ReadmeTests(unittest.TestCase):
                     args[at] = str(pathlib.Path(tmp) / args[at])
                 code, out, err = run_cli(*args)
                 self.assertEqual((code, err), (0, ""), line)
-            # --write against the copy writes what is committed here.
-            self.assertEqual((root / eb.OUT_CSV).read_text(), eb.render(eb.build(), "csv"))
+                if argv[2:] == ["--write"]:
+                    # --write against the copy writes what is committed here. Checked
+                    # straight after it rather than at the end: --refresh-morpheus
+                    # rewrites the files with the checkout's commit, so a later
+                    # comparison fails whenever Morpheus has moved on, even with
+                    # its hunts unchanged.
+                    self.assertEqual((root / eb.OUT_CSV).read_text(), eb.render(eb.build(), "csv"))
+                    wrote = True
+            self.assertTrue(wrote, "the README shows no plain --write command")
 
     def test_the_python_shown_runs_against_the_committed_csv(self):
         (block,) = self.blocks("python")
