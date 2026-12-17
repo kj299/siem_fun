@@ -1429,7 +1429,21 @@ agent and by nothing else, and the skills were not loaded in a running agent
 session. Where a source shows a command or a table only as an image, it was
 not read.
 
-Thirteen fixture defects and two skill-content gaps across twenty-six runs,
+Twenty-seventh run, 2026-12-17, by subagents, because agentic-ai-attacks.md
+and the query builder's SKILL.md changed: a bullet in "How to use this
+section" pointing to the downloadable behavior list (`behaviors.csv` and
+`behaviors.json`), saying when to use it (which detections a team's log
+sources support; a record and the README's porting steps for a platform the
+skill does not write, rather than that platform's syntax) and that the
+detection files, not the list, are current for Splunk and Sentinel; and a
+clause naming the list on the SKILL.md line that loads the reference.
+Fixtures 1 to 7 and 11 to 21 re-run from rebuilt inputs, one fresh subagent
+each: 18 of 18 on the first grading. Fixtures 8 to 10 load skills whose
+files did not change and were not re-run. No answer used the new text, and
+no fixture asks about it, so this run shows only that the bullet broke
+nothing.
+
+Thirteen fixture defects and two skill-content gaps across twenty-seven runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one twice: on the noun "type" in the twenty-fourth run and on
 "share" in the sense of having in common in the twenty-sixth (the first four

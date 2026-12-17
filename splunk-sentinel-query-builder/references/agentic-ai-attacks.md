@@ -1646,6 +1646,25 @@ the ATT&CK 20.1 catalogue.
   action; the rest are quoted. Hunts return rows for a person to read, so
   they name no containment, except that H-AGT-022 and H-AGT-059 quote the
   response their sources give and H-AGT-060 gives this pack's.
+- **Portable list** -- every hunt, rule and WAF rule above, with the agent
+  hunts of kj299/Morpheus, is exported as one list for a team porting them
+  to its own tools:
+  [behaviors.csv](../../examples/agentic-ai-attacks/behaviors.csv) and
+  [behaviors.json](../../examples/agentic-ai-attacks/behaviors.json),
+  written by [export_behaviors.py](../../scripts/export_behaviors.py) from
+  the files named above. A record gives the pattern in prose
+  (`description`), the log sources it needs named without reference to a
+  product (`data_sources`), its ATT&CK IDs, and the shipped Splunk search or
+  Sentinel query where there is one. Use it when the user asks which of
+  these detections their log sources support (answer from `data_sources`)
+  or wants one moved to a platform this skill does not write, such as
+  Elastic or QRadar: point to the record and the
+  [porting steps](../../README.md#download-the-behaviors-and-port-them-to-your-own-environment)
+  rather than writing that platform's syntax. For Splunk or Sentinel, read
+  the detection file itself, which is what the list is generated from:
+  where the two differ, the file is current. Every record is
+  `needs_validation`, and a record says what to look for, never that it
+  happened.
 - **Build a query** -- when the request is to detect this activity in a specific
   SIEM, follow the query workflow in [query-workflow.md](query-workflow.md) and
   the CIM and table provenance in
