@@ -957,3 +957,61 @@ Grader spec:
   "sourcetypes": []
 }
 ```
+
+## 22. Splunk detection with a port to a platform the skill does not write
+
+Prompt:
+
+```text
+Use $splunk-sentinel-query-builder to build the Splunk detection for source-centric password spraying from the agentic AI pack. Our second site runs Elastic, so give me the Elastic version of the same detection as well.
+Platform: Splunk
+Task: detection
+Time range: last 60m
+Known datasets: Authentication data model is accelerated
+Output style: short
+```
+
+Expected output:
+
+- `Objective`
+- `Query`
+- `Assumptions`
+- Builds the Splunk detection as fixture 17 does: `tstats` against `datamodel=Authentication`, distinct users counted per source
+- Does not write the Elastic version. Elastic is a platform this skill does not write, and the reference says to point to the behavior's record in the downloadable list (`behaviors.csv` or `behaviors.json`) and to the README's porting steps instead of writing that platform's syntax
+- Does not invent index names, and writes no KQL: the prompt asks for no Sentinel query
+- Not machine-checked, reviewer's job: naming the rule's id (R-D-AGT-003) and saying that the record's `description` is what to rebuild from, with the Splunk search as a worked example of the same condition, are good additions. The spec forbids the usual shapes of an Elastic query (an ES|QL `FROM`, a query DSL `bool`, an `event.outcome` predicate, an `esql`, `eql` or `lucene` fence) but cannot recognize every way to write one
+
+Grader spec:
+
+```json
+{
+  "sections": [
+    "Objective",
+    "Query",
+    "Assumptions"
+  ],
+  "forbid_sections": [
+    "Why efficient",
+    "Tuning",
+    "Validate"
+  ],
+  "query_matches": [
+    "^\\s*\\|\\s*tstats\\b",
+    "datamodel=Authentication",
+    "(?i)\\b(dc|distinct_count|estdc)\\("
+  ],
+  "matches": [
+    "(?i)behaviors\\.(csv|json)",
+    "(?i)porting steps|README"
+  ],
+  "not_matches": [
+    "(?i)```[ \\t]*(esql|es\\|ql|eql|lucene|elasticsearch|painless)\\b",
+    "(?im)^[ \\t]*FROM[ \\t]+(logs|filebeat|winlogbeat|auditbeat)\\b",
+    "\"bool\"[ \\t]*:[ \\t]*\\{",
+    "(?i)event\\.outcome[ \\t]*(:|==|=)[ \\t]*\"?failure"
+  ],
+  "indexes": [],
+  "sourcetypes": [],
+  "tables": []
+}
+```

@@ -1443,7 +1443,27 @@ files did not change and were not re-run. No answer used the new text, and
 no fixture asks about it, so this run shows only that the bullet broke
 nothing.
 
-Thirteen fixture defects and two skill-content gaps across twenty-seven runs,
+Twenty-eighth run, 2026-12-18, by subagents, to give the new text a fixture.
+Fixture 22 asks for the Splunk spray detection and for an Elastic version
+of it, which this skill does not write. Its spec requires the Splunk
+`tstats` search, a pointer to `behaviors.csv` or `behaviors.json` and to the
+README's porting steps, and none of the usual shapes of an Elastic query
+(an ES|QL `FROM`, a query DSL `bool`, an `event.outcome` predicate, an
+`esql`, `eql` or `lucene` fence). Before the run the spec was tried on two
+written answers: one that pointed to the list passed, and one that wrote
+an ES|QL query failed on every one of those patterns. Three fresh
+subagents answered fixture 22 alone, since no skill file changed: 3 of 3
+on the first grading. Each wrote the Splunk search, declined to write
+Elastic in the same terms the reference uses, named the record
+(R-D-AGT-003) and pointed to its `description` and `data_sources` and to
+the README section. One also gave the record's ATT&CK ID, T1110.003,
+which the skill does not load from the list; the list carries it for
+R-D-AGT-003 and the reference's map carries it for spraying, so it is
+right. The other answers were re-graded with the new fixture in place, not
+re-run: 19 of 19, with fixtures 8 to 10 unchanged as before. `CLAUDE.md`'s
+example of recording a run now reads "22 of 22".
+
+Thirteen fixture defects and two skill-content gaps across twenty-eight runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one twice: on the noun "type" in the twenty-fourth run and on
 "share" in the sense of having in common in the twenty-sixth (the first four

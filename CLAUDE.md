@@ -39,9 +39,9 @@ python3 scripts/grade_golden_output.py --all out/golden
 # After a model run by any other means (subagents, the weekly Routine), record
 # which content it saw. The validator then prints a NOTICE, not a failure,
 # naming any SKILL.md, reference file or fixture changed since.
-python3 scripts/record_golden_run.py --method agents --result "21 of 21"
+python3 scripts/record_golden_run.py --method agents --result "22 of 22"
 python3 scripts/record_golden_run.py --check
-# --result must say every fixture passed ("21 of 21"); a partial or failing
+# --result must say every fixture passed ("22 of 22"); a partial or failing
 # run is refused, because recording one silences the notice on no baseline.
 ```
 
