@@ -2247,6 +2247,30 @@ class MorpheusPortTests(unittest.TestCase):
         for change in ("no flow_size_cv condition", "under 0.3 rather than 0.15"):
             self.assertIn(change, description)
 
+    def test_every_morpheus_rule_writes_what_chain_assembly_reads(self):
+        """REGRESSION. The file said the TA's chain assembly search picks these rules up, and three
+        of the four wrote no lineage_id, the field that search groups by; R-C-AGT-003-M wrote no
+        osi_layer either. The fields are the ones Morpheus's own contract test asks of a risk record
+        (test_every_detection_writes_what_chain_assembly_reads_from_its_record)."""
+        rules = [(name, keys["search"]) for name, keys in conf_stanzas(read_asset("splunk-morpheus-native.conf"))
+                 if "search" in keys]
+        self.assertEqual(len(rules), 4)
+        for name, search in rules:
+            self.assertTrue(search.rstrip().endswith("| collect index=behavior_risk"), name)
+            for field in ("rule_id", "risk_score", "osi_layer", "entity_key"):
+                self.assertRegex(search, r"\| eval [^|]*\b%s = " % field, (name, field))
+            self.assertRegex(search, r"AS lineage_id\b|\blineage_id = mvappend\(", name)
+            self.assertRegex(search, r"AS _time\b", name)
+
+    def test_r_d_agt_001_m_counts_a_client_with_no_user_agent(self):
+        """REGRESSION. Morpheus writes no http_ua_family for an empty User-Agent header
+        (utils/user_agent.py returns None), and a null field makes NOT ... IN (...) null inside
+        where, so the rule dropped the very clients R-D-AGT-001 files under "none" and counts."""
+        search = dict(conf_stanzas(read_asset("splunk-morpheus-native.conf")))[
+            "R-D-AGT-001-M - Agent-shaped enumeration"]["search"]
+        fill, test = search.find('| fillnull value="none" http_ua_family'), search.find("NOT http_ua_family IN")
+        self.assertTrue(0 <= fill < test, "http_ua_family is tested before it is filled")
+
 
 class RuleThresholdTests(unittest.TestCase):
     """The Splunk saved searches and the Sentinel rules of the same number are one rule written

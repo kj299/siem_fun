@@ -177,6 +177,17 @@ class PortabilityTests(unittest.TestCase):
             self.assertTrue(r["description"].strip(), r["id"])
         self.assertEqual(self.catalogue["status"], "needs_validation")
 
+    def test_a_csv_cell_splits_back_into_the_json_list(self):
+        # REGRESSION. One log source name held "; ", the separator a CSV cell joins its values
+        # with, so the README's own way of reading data_sources cut it in two and matched 17
+        # behaviors against nothing.
+        rows = {row["id"]: row for row in csv.DictReader(io.StringIO(eb.render(self.catalogue, "csv")))}
+        for r in self.records:
+            row = rows[r["id"]]
+            for column in ("data_sources", "platforms", "attack_techniques", "source_files"):
+                cell = row[column].split("; ") if row[column] else []
+                self.assertEqual(cell, r[column], (r["id"], column))
+
     def test_every_catalogued_table_a_query_reads_is_named_as_a_log_source(self):
         # A table missing from DATA_SOURCES would leave a behavior's needs understated
         # without any error, as long as it read one other source the list knows.
@@ -235,12 +246,18 @@ class PortabilityTests(unittest.TestCase):
                                  (r["id"], side))
 
     def test_techniques_are_live_ids(self):
+        # REGRESSION. This took the first column of every row of the table as live, revoked rows
+        # included, so the agent hunt AAH-011 carried T1562.001 (revoked by T1685) into the list
+        # while the README said every technique ID was live in ATT&CK 20.1.
         live = set()
-        for line in (ROOT / "scripts" / "tests" / "attack-enterprise-20.1.tsv").read_text().splitlines()[1:]:
-            live.add(line.split("\t")[0])
+        for line in (ROOT / "scripts" / "tests" / "attack-enterprise-20.1.tsv").read_text().splitlines():
+            cells = line.split("\t")
+            if not line.startswith("#") and len(cells) == 4 and cells[3] == "live":
+                live.add(cells[0])
+        self.assertGreater(len(live), 500)
         for r in self.records:
             for tid in r["attack_techniques"]:
-                self.assertIn(tid, live, r["id"])
+                self.assertTrue(tid in live, f"{r['id']} cites {tid}, which is not live in ATT&CK 20.1")
 
 
 class MalformedSourceTests(unittest.TestCase):
@@ -350,6 +367,17 @@ class MorpheusSnapshotTests(unittest.TestCase):
         self.assertEqual(fresh["hunts"], self.data["hunts"],
                          "morpheus-agent-hunts.json differs from the Morpheus checkout: run --refresh-morpheus")
 
+    def test_an_empty_checkout_path_is_refused(self):
+        # REGRESSION. --refresh-morpheus "" (an unset shell variable) was read as no flag at all:
+        # the command printed the list, exited 0 and refreshed nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_assets(tmp)
+            before = (root / eb.MORPHEUS_SNAPSHOT).read_text()
+            code, out, err = run_cli("--refresh-morpheus", "", "--repo", str(root))
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("error:", err)
+            self.assertEqual((root / eb.MORPHEUS_SNAPSHOT).read_text(), before)
+
     def test_a_directory_that_is_not_a_morpheus_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(eb.ExportError) as caught:
@@ -402,10 +430,10 @@ class ReadmeTests(unittest.TestCase):
             for line in commands:
                 argv = shlex.split(line)
                 self.assertEqual(argv[:2], ["python3", "$SIEM_FUN/scripts/export_behaviors.py"], line)
-                if "$MORPHEUS" in argv:
+                if "$MORPHEUS_DIR" in argv:
                     if not MORPHEUS_DIR:
                         continue  # needs a Morpheus checkout; run when MORPHEUS_DIR names one
-                    argv[argv.index("$MORPHEUS")] = MORPHEUS_DIR
+                    argv[argv.index("$MORPHEUS_DIR")] = MORPHEUS_DIR
                 args = argv[2:] + ["--repo", str(root)]
                 if "-o" in args:
                     at = args.index("-o") + 1

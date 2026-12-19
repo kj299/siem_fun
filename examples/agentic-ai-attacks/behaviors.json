@@ -157,7 +157,7 @@
       "description": "These strings go to the frameworks' OWN LLM/observability/update endpoints, not to the target, so STRIX's strip-markers prompt rule does not remove them. The header matches need a proxy that logs request headers (<PROXY_HEADERS_TABLE>, e.g. a Zscaler/Netskope custom table or Defender for Cloud Apps); the domain and user-agent matches run on standard tables. A host of yours emitting any of these is likely running the framework. The header leg also reads X-Implant-Token, which CyberStrikeAI's beacon sets on every request to its listener (beacon.go.tmpl in the framework's source, read in the Sycun/CyberStrikeAI fork): a host sending it carries the implant. The listener also accepts the token in a Cookie, for malleable profiles, and that form is not read.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [],
       "platforms": [
@@ -1387,7 +1387,7 @@
       "title": "A web server denied outbound above its own baseline",
       "description": "Microsoft (2026-11-25): \"Restrict outbound connections from web servers. Allow only the destinations each server needs\", because \"ARTEX agents have used curl and netcat to download remote access trojans, and curl with rotating webhook.site URLs to deliver scripts and return command output.\" Where that restriction is in place, an agent on a web server runs into it. Microsoft lists the Sentinel rule \"Abnormal Deny Rate for Source IP (Azure Firewall solution)\" among those that \"might also indicate ARTEX-driven activity\"; its method is kept here on the CIM Network_Traffic model for any firewall: per source and destination, hourly blocked connections above the mean plus three standard deviations of the learning period, never fewer than 5, and a pair needs more than five hourly buckets of history before its own mean counts. The learning period is the five days the rule's description gives as its default, and every hour of the last day is judged. A web server is any address in 10.0.0.0/8, 172.16.0.0/12 or 192.168.0.0/16 that received allowed traffic on port 80, 443, 8080 or 8443 in the six days. Those ranges are a default with no placeholder, so that the external sites your users reach over HTTPS are not taken for your servers and a blocked inbound flow from one is not read as a server denied outbound: replace them with your own server ranges, and a server on a public address is missed until you do. Where the twins still differ: the KQL hunt asks Defender for Endpoint which web server process used the port, while here a load balancer, a reverse proxy or any other internal address that receives traffic on those ports counts as well. Blocked is the CIM action value; a firewall whose add-on writes another needs a tstats count by All_Traffic.action first. A server whose egress was just tightened fires too: compare the first denied hour with the policy change. A denial whose source or destination reads \"unknown\" is left out, as the KQL hunt leaves out an empty one; the header says where the word comes from. ATT&CK T1105, T1102.002, T1567.004.",
       "data_sources": [
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
         "Azure resource logs (App Service, Storage, AI services, Azure Firewall)"
       ],
       "attack_techniques": [
@@ -1430,7 +1430,7 @@
       "data_sources": [
         "endpoint process events (EDR or Sysmon)",
         "endpoint file events (EDR or Sysmon)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1068",
@@ -1624,7 +1624,7 @@
       "title": "Check Point management task bursts",
       "description": "GreyNoise (GT13) via The Hacker News (2026-11-25): a script for CVE-2026-16232 used \"to launch over 100 management tasks on multiple Check Point Management Servers\" to steal firewall databases and CA files, \"Mint a new certificate\" and \"Unload security policies\". The sources were VPN exits and other victims' Check Point devices, so the shape is the burst: one administrator and source address with 100 or more audit records on two or more management servers in a day, marked when the pair has none in the previous 29 days. The day window is this pack's. Find the audit records first: index=<FIREWALL_INDEX> sourcetype=cp_log earliest=-1d@d | head 1000 | fieldsummary. Then set <CHECKPOINT_AUDIT_FILTER> to the clause that keeps management audit records and <CHECKPOINT_ADMIN_FIELD> to the administrator field. src and orig are fields the Check Point add-on documents; that orig names the management server in audit records is not confirmed. A change window by your own team matches. ATT&CK T1686.002, T1552.004, T1649.",
       "data_sources": [
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1686.002",
@@ -1667,7 +1667,7 @@
       "description": "Rapid7 via The Hacker News (2026-11-26): \"More than half of the exposed Ollama servers in this scan have already been touched by someone who is not the owner\"; \"79% of exposed Ollama hosts list at least one :cloud model\"; \"This is the self-hosted version of LLMjacking, and it requires no exploit at all.\" Ollama's documentation: \"Ollama binds 127.0.0.1 port 11434 by default.\" Per server: clients from public addresses reaching port 11434 in the Network_Traffic data model, with how many first appeared in the last day of the 30 written into the search, and host commands that pull or run a :cloud model. Public means outside 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16 (the ranges KQL's ipv4_is_private tests), loopback 127.0.0.0/8, link-local 169.254.0.0/16 and shared address space 100.64.0.0/10, as the KQL firewall arm tests, and not the IPv6 loopback ::1 or a link-local fe80::/10 address, so local clients of a default install are not reported. Where the twins differ: the KQL firewall arm reads IPv4 clients only and its endpoint arm takes Defender's RemoteIPType, where this reads public IPv6 clients too. A server behind a reverse proxy is reached on the proxy's port and is not seen. Exclude your own users' addresses. A client that reads \"unknown\" is left out, as the KQL hunt leaves out an empty source; the header says where the word comes from. ATT&CK T1496.004, T1190.",
       "data_sources": [
         "endpoint process events (EDR or Sysmon)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1496.004",
@@ -1707,7 +1707,7 @@
       "data_sources": [
         "authentication logs (sign-in successes and failures)",
         "workload identity sign-ins (service principals)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1071",
@@ -1898,7 +1898,7 @@
       "description": "Elastic (2026-11-13): \"Where it runs on a host you monitor, a Python server listens on port 8888 by default on all interfaces and starts security tools through a shell, so a tool can show the Python server as its parent.\" HexStrike's hexstrike_server.py (0x4m4/hexstrike-ai, read 2026-12-05) binds 0.0.0.0 on HEXSTRIKE_PORT, default 8888, runs every tool through a shell, and answers GET /health, with no authentication, by running which for each of about 130 tools; its /api/command route runs whatever command it is sent. Three signals per host: the two script names in a command line; three or more of the listed tools started by Python within an hour, grouped by host and hour; and which run for ten or more of them in five minutes, the health check's sweep, read from the command line because which is itself a shell script on Debian and Kali. The KQL hunt also counts a tool whose parent is the sh -c wrapper that shell=True puts in between and whose grandparent is Python; the CIM data model carries no grandparent, so here only a tool whose parent is Python counts. The tools are taken from the health check's own lists, leaving out names with everyday uses. The KQL hunt's fourth signal, a Python process listening on 8888, has no counterpart here: the CIM data models this pack reads carry no listening socket with its process. ATT&CK T1595.002, T1046, T1059.006.",
       "data_sources": [
         "endpoint process events (EDR or Sysmon)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1595.002",
@@ -1936,7 +1936,7 @@
       "title": "Connections out to the PentAGI callback port window",
       "description": "Elastic (2026-11-13): watch for \"Connections from compromised hosts to TCP ports 28000 to 29999 on the PentAGI host (two per engagement by default)\". PentAGI's README (vxcontrol/pentagi, read 2026-12-05): \"Each flow publishes two TCP ports for out-of-band callbacks such as reverse shells, taken from the 2000-port window that starts at DOCKER_PORTS_BASE (28000-29999 by default)\", on every interface of the Docker host. A public address that your hosts reach in that window, from no more than three of them, is listed with its ports; the private, loopback, link-local, carrier-grade NAT and multicast ranges are left out, as in H-AGT-066. Games, voice and some vendor agents use ports in this range: baseline them. The KQL hunt also lists the connecting processes, which the CIM network data model does not carry. A destination that reads \"unknown\" is left out, as the KQL hunt leaves out an empty one; the header says where the word comes from. ATT&CK T1571, T1059.004.",
       "data_sources": [
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1571",
@@ -2091,7 +2091,7 @@
       "description": "Every rule under waf/ writes its number into the line it logs: ModSecurity in its msg field ([msg \"W-AGT-001 agent framework user-agent\"]), the F5 iRule as agt_waf rule=W-AGT-001 client=<address>, and the Akamai custom rules in their names. One hit is one probe. A client that trips two or more different rules (W-AGT-004a and W-AGT-004b count as one) has been working through the rule set, which is how these agents behave: F5 Labs (2026-11-23) describes a planner that \"re-plans when blocked\". The client is the first address the line names, which the server writes before any request text. The rule numbers are every W-AGT number on the line, and ModSecurity v3 copies request text into its line, so a request that writes a rule number into its own URI adds that number to its own client's list and to nobody else's: read the raw line before acting on a rule list alone. The ModSecurity v2, ModSecurity v3 and F5 line formats were checked against the engines this pack's tests run. Akamai's SIEM feed carries rule messages base64-encoded unless the add-on decodes them. Behind a CDN or load balancer the client a WAF writes is the proxy's address unless the WAF is set to take the forwarded one (mod_remoteip, nginx's real_ip module, or the iRule reading the header), and then one row holds every visitor: check what the client column holds before reading families as one client's. <WAF_INDEX> holds the WAF logs, whatever their sourcetype; src is used when the line names no client. ATT&CK T1595, T1190.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
         "Linux syslog"
       ],
       "attack_techniques": [
@@ -2167,7 +2167,7 @@
       "description": "The address rows in iocs.csv that the scheduled sweep (R-D-AGT-012) does not read, because they are marked retro-hunt, hunt or monitor only, or are a range or an IPv6 address the sweep's exact match cannot take: Microsoft's Storm-0940 addresses (window 2026-10-15 to 2026-10-16), the PLURA and Amazon MadPot shared-egress addresses, Unit 42's monitor-only and CL-STA-1238 operator addresses, Datadog's two, the Tor exit Microsoft named, the address Elastic gave for CyberStrikeAI (window 2026-09-30 to 2026-10-16), huntback's honeypot-detector host, Badbyte's 104.168.63.0/24, Check Point's three ranges (38.11.173.1-125 and 38.11.221.1-125 are also in Talos's list, which H-AGT-063 reads) and the two IPv6 addresses of a researcher's ARTEX benchmark. Most sit in shared hosting or carrier egress, so none is blocked and a hit is a lead, not a finding: read the row in iocs.csv for its source and window. Destinations come first, as in H-AGT-063. The Network_Traffic data model holds what the firewall add-on maps to it, denied sessions included where the add-on maps them. 90 days of firewall data is large: shorten the range if the search times out. ATT&CK T1071.001, T1595.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1071.001",
@@ -2246,7 +2246,7 @@
       "title": "Public addresses reaching three or more of your non-web services",
       "description": "Amazon (2026-11-20): a Cairn operator's agents tried more than 30,000 credential combinations over six hours against SSH, an admin dashboard, network storage, a VPN server and a campus portal, and spent 16 hours on an open Redis server. Three of those five are services no web log sees. Each public address the firewall let through to three or more of your remote-access, file-transfer, database or VPN services in 7 days, three being the non-web services of Amazon's case (SSH, the storage and the VPN). Services by port, as conventionally assigned: FTP (20, 21), FTPS (990), SSH and SFTP (22), Telnet (23), SMB (139, 445), NFS (2049), RDP (3389), VNC (5900), Citrix ICA (1494) and its session-reliability port, CGP (2598), WinRM (5985, 5986), SQL Server (1433), Oracle (1521), MySQL (3306), PostgreSQL (5432), Redis (6379), Elasticsearch (9200), MongoDB (27017), and IPsec (500, 4500), OpenVPN (1194) and PPTP (1723); a port names a service by convention only, so read the list against what you run. Allowed sessions only (action allowed in the Network_Traffic data model), because a refused probe is the internet's background noise and an allowed one reached a service. An address that reached 1494 or 2598 is listed whatever its count: a deployment published through a gateway carries ICA inside TLS on 443, so reaching those ports from outside means they are exposed. Source addresses in the ranges H-AGT-066 leaves out are left out, and so is a source that reads \"unknown\", as the KQL hunt leaves out an empty one; the header says where the word comes from. ATT&CK T1133, T1046.",
       "data_sources": [
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1133",
@@ -2283,7 +2283,7 @@
       "title": "A first fan-out over SSH, SMB, RDP or WinRM: one internal host reaching three or more others in 15 minutes",
       "description": "Microsoft (2026-11-25): ARTEX agents \"move laterally through remote services such as Secure Shell (SSH) and WinRM\"; Wiz (2026-11-23): in the CyberStrikeAI-run intrusion \"beacons were pushed to 19 hosts\" from a bastion; Microsoft (2026-12-01): shells placed on three peer servers within 13 minutes, which H-AGT-065 reads as three hosts in 15 minutes and this borrows. One internal address connecting to three or more internal addresses on one of these services (22, 445, 3389, 5985, 5986) in a 15-minute window, since midnight yesterday, when it never did so in the 13 days before: a jump host, a backup server or a scanner does it every day and is left out by its own history, and a host that starts doing it is listed. Attempts count as well as connections. Internal means the three private IPv4 ranges at both ends. The 14 days are written into the search, so the history stays in the result set when the time picker moves. The KQL hunt also names the connecting process from endpoint events, which the CIM network data model does not carry. ATT&CK T1021.004, T1021.006, T1021.002, T1021.001.",
       "data_sources": [
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1021.004",
@@ -2833,7 +2833,7 @@
       "description": "A server resolving an LLM API domain it has never resolved before, after at least 7 days of history. A compromised host being used as agent infrastructure, or an unsanctioned agent install. Zscaler ThreatLabz 2026-10-14 Table 2; CERT-In CIAD-2026-0058. ATT&CK T1102, T1071.001.",
       "data_sources": [
         "endpoint inventory (device and network adapter details)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
         "DNS query logs"
       ],
       "attack_techniques": [
@@ -2886,7 +2886,7 @@
       "id": "R-B-AGT-005",
       "kind": "rule",
       "title": "Web server spawns a process it never has",
-      "description": "A web-server process producing a child it has not produced on this host in 30 days, on a host with at least 7 days of history. Webshell execution after agent-driven upload, SQLi or deserialization (NorForge via GridinSoft 2026-10; CERT-In). The Sentinel copy remembers 14 days, the most a scheduled rule may read. Novelty is per host only: Morpheus R-B-L7-004 also asks the host's peer group and weights by integrity level and host criticality, which R-B-AGT-005-M keeps by reading its output. ATT&CK T1505.003, T1059.",
+      "description": "A web-server process producing a child it has not produced on this host in 30 days, on a host with at least 7 days of history. Webshell execution after agent-driven upload, SQLi or deserialization (NorForge via GridinSoft 2026-10; CERT-In). The Sentinel copy remembers 14 days, the most a scheduled rule may read. Novelty is per host only: Morpheus R-B-L7-004 also asks the host's peer group and weights by integrity level and host criticality; R-B-AGT-005-M keeps the peer-group test by reading the stage's output, and not the weighting. ATT&CK T1505.003, T1059.",
       "data_sources": [
         "endpoint process events (EDR or Sysmon)"
       ],
@@ -3033,7 +3033,7 @@
         "web access logs (web server, reverse proxy, load balancer or WAF)",
         "endpoint process events (EDR or Sysmon)",
         "endpoint inventory (device and network adapter details)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
         "this pack's own rule findings (the risk index the rules write)"
       ],
       "attack_techniques": [
@@ -3407,7 +3407,7 @@
         "authentication logs (sign-in successes and failures)",
         "workload identity sign-ins (service principals)",
         "endpoint file events (EDR or Sysmon)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
         "DNS query logs"
       ],
       "attack_techniques": [
@@ -3604,7 +3604,7 @@
       "description": "A server resolving webhook.site or dnslog.cn - GTIG saw ARTEX agents post command output to 491 rotating webhook.site URLs; Hunt.io found a dnslog.cn callback on actor infrastructure; the FBI (FLASH-20261113-001) reports agents querying api.db-ip.com to geolocate a victim. Unit 42 (2026-11-24) saw a web shell fetched from a paste site, and Wiz's Black October list has collection scripts on paste.rs, a Cloudflare quick tunnel and an sslip.io name used as attacker endpoints. Microsoft (2026-12-01) saw curl post files from Linux servers to ntfy.sh, a public notification service, with --data-binary @. Arctic Wolf (2026-12-02) lists a task-specific callback hostname under oast.online, one of the default servers of ProjectDiscovery's Interactsh, \"observed during command execution\". Legitimate services: alert from servers, not a blocklist. Build and test servers use all of these, and some platform tooling gives cluster ingress sslip.io names: exclude those hosts. ATT&CK T1567, T1071, T1614.",
       "data_sources": [
         "endpoint inventory (device and network adapter details)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
         "DNS query logs"
       ],
       "attack_techniques": [
@@ -3625,7 +3625,8 @@
         "severity": "Medium",
         "tactics": [
           "Exfiltration",
-          "CommandAndControl"
+          "CommandAndControl",
+          "Discovery"
         ],
         "frequency": "15m",
         "period": "1d",
@@ -4295,7 +4296,7 @@
       "id": "R-B-AGT-002-M",
       "kind": "morpheus_rule",
       "title": "Regular cadence to a login or API service",
-      "description": "R-B-L3-002 regularity (flow_interval_cv < 0.15, mature) but WITHOUT the size condition, restricted to destinations on web/auth ports: an agent's paced requests vary in size, a beacon's do not. Joins to the l7 stream for the user-agent family.",
+      "description": "R-B-L3-002 regularity (flow_interval_cv < 0.15, mature) but WITHOUT the size condition, restricted to destinations on web/auth ports: an agent's paced requests vary in size, a beacon's do not. It reads the layer 3 record only: the user-agent family is on layer 7 and is not joined in.",
       "data_sources": [
         "Morpheus behavioral pipeline scores (kj299/Morpheus)"
       ],
@@ -4307,7 +4308,7 @@
         "examples/agentic-ai-attacks/splunk-morpheus-native.conf"
       ],
       "splunk": {
-        "search": "index=behavior_events sourcetype=morpheus:score:l3 window_complete=true flow_regularity_mature=true flow_interval_cv<0.15 dst_port IN (80,443,8080,8443)\n| stats earliest(_time) AS _time min(flow_interval_cv) AS interval_cv max(flow_intervals) AS intervals max(flow_mean_interval_ns) AS mean_interval_ns values(event_uid) AS event_uids BY src_ip dst_ip flow_pair_key\n| lookup agt_scheduled_clients.csv src AS src_ip OUTPUT reason AS allow_reason | where isnull(allow_reason)\n| eval rule_id = \"R-B-AGT-002-M\", risk_score = 40, osi_layer = 3, entity_key = src_ip, mean_interval_s = round(mean_interval_ns / 1000000000, 1)\n| collect index=behavior_risk",
+        "search": "index=behavior_events sourcetype=morpheus:score:l3 window_complete=true flow_regularity_mature=true flow_interval_cv<0.15 dst_port IN (80,443,8080,8443)\n| stats earliest(_time) AS _time min(flow_interval_cv) AS interval_cv max(flow_intervals) AS intervals max(flow_mean_interval_ns) AS mean_interval_ns values(event_uid) AS event_uids values(lineage_id) AS lineage_id BY src_ip dst_ip flow_pair_key\n| lookup agt_scheduled_clients.csv src AS src_ip OUTPUT reason AS allow_reason | where isnull(allow_reason)\n| eval rule_id = \"R-B-AGT-002-M\", risk_score = 40, osi_layer = 3, entity_key = src_ip, mean_interval_s = round(mean_interval_ns / 1000000000, 1)\n| collect index=behavior_risk",
         "earliest": "-1h@h",
         "latest": "@h",
         "schedule": "11 * * * *",
@@ -4323,7 +4324,7 @@
       "id": "R-B-AGT-005-M",
       "kind": "morpheus_rule",
       "title": "Novel child of a web server process",
-      "description": "R-B-L7-004 process-ancestry novelty (endpoint_pair_novel from TC7EndpointStage, new to the host and to its peer group) narrowed to web-server parents, at a higher risk score than the generic rule. The parent is read out of endpoint_pair, the \"parent -> child\" text the stage writes (PAIR_SEPARATOR in tc7_endpoint_stage.py), because the layer 7 contract carries endpoint_pair and not the parent_image_path and image_path columns the stage builds it from. The parent list is the hunts': php and tomcat by prefix, so Debian's php-fpm8.2 and Tomcat's tomcat9.exe to tomcat11.exe service binaries are read.",
+      "description": "R-B-L7-004 process-ancestry novelty (endpoint_pair_novel from TC7EndpointStage, new to the host and to its peer group) narrowed to web-server parents, at one risk score (70). The generic rule weights its score by integrity level, host criticality and a watchlist, from 25 upward, and can score higher on a critical host; this one keeps the peer-group test and none of that weighting. The parent is read out of endpoint_pair, the \"parent -> child\" text the stage writes (PAIR_SEPARATOR in tc7_endpoint_stage.py), because the layer 7 contract carries endpoint_pair and not the parent_image_path and image_path columns the stage builds it from. The parent list is the hunts': php and tomcat by prefix, so Debian's php-fpm8.2 and Tomcat's tomcat9.exe to tomcat11.exe service binaries are read.",
       "data_sources": [
         "Morpheus behavioral pipeline scores (kj299/Morpheus)"
       ],
@@ -4335,7 +4336,7 @@
         "examples/agentic-ai-attacks/splunk-morpheus-native.conf"
       ],
       "splunk": {
-        "search": "index=behavior_events sourcetype=morpheus:score:l7 window_complete=true endpoint_pair_novel=true endpoint_pair=*\n| rex field=endpoint_pair \"^(?<parent>.+?) -> (?<child>.+)\"\n| where match(lower(parent), \"(^|[\\\\\\\\/])((w3wp|httpd|apache2|nginx|lighttpd|java|jspawnhelper|node)(\\.exe)?|(php|tomcat)[^\\\\\\\\/]*)$\")\n| stats values(child) AS children values(parent) AS parents values(endpoint_pair) AS pairs values(event_uid) AS event_uids earliest(_time) AS _time BY endpoint_host\n| eval rule_id = \"R-B-AGT-005-M\", risk_score = 70, osi_layer = 7, entity_key = endpoint_host\n| collect index=behavior_risk",
+        "search": "index=behavior_events sourcetype=morpheus:score:l7 window_complete=true endpoint_pair_novel=true endpoint_pair=*\n| rex field=endpoint_pair \"^(?<parent>.+?) -> (?<child>.+)\"\n| where match(lower(parent), \"(^|[\\\\\\\\/])((w3wp|httpd|apache2|nginx|lighttpd|java|jspawnhelper|node)(\\.exe)?|(php|tomcat)[^\\\\\\\\/]*)$\")\n| stats values(child) AS children values(parent) AS parents values(endpoint_pair) AS pairs values(event_uid) AS event_uids values(lineage_id) AS lineage_id earliest(_time) AS _time BY endpoint_host\n| eval rule_id = \"R-B-AGT-005-M\", risk_score = 70, osi_layer = 7, entity_key = endpoint_host\n| collect index=behavior_risk",
         "earliest": "-20m@m",
         "latest": "-10m@m",
         "schedule": "*/10 * * * *",
@@ -4349,7 +4350,7 @@
       "id": "R-C-AGT-003-M",
       "kind": "morpheus_rule",
       "title": "New TLS client then regular calls to an LLM API",
-      "description": "R-C-002's shape (a settled host's new JA4, then regular traffic to the same destination within the hour) where the destination resolves to an LLM API in llm_api_domains.csv - a new piece of agent software on the host calling its model on a loop. Kept from R-C-002: ja4_client_observations>=20, the community_id join to the flow record, and the 120 second tolerance. Changed on purpose: no flow_size_cv condition, because an agent's calls to its model vary in size (as R-B-AGT-002-M), and an interval cv under 0.3 rather than 0.15, because a loop paced by the model's answers is looser than a timer.",
+      "description": "R-C-002's shape (a settled host's new JA4, then regular traffic to the same destination within the hour) where the destination resolves to an LLM API in llm_api_domains.csv - a new piece of agent software on the host calling its model on a loop. Kept from R-C-002: ja4_client_observations>=20, the community_id join to the flow record, and the 120 second tolerance. Changed on purpose: no flow_size_cv condition, because an agent's calls to its model vary in size (as R-B-AGT-002-M), and an interval cv under 0.3 rather than 0.15, because a loop paced by the model's answers is looser than a timer. As R-C-002 does, it carries the lineage_id of both records and writes osi_layer 3.",
       "data_sources": [
         "Morpheus behavioral pipeline scores (kj299/Morpheus)"
       ],
@@ -4361,7 +4362,7 @@
         "examples/agentic-ai-attacks/splunk-morpheus-native.conf"
       ],
       "splunk": {
-        "search": "index=behavior_events sourcetype=morpheus:score:l6 window_complete=true ja4_client_first_seen=true ja4_client_observations>=20 sni=*\n| eval sni = lower(sni) | lookup llm_api_domains.csv llm_domain AS sni OUTPUT provider | where isnotnull(provider)\n| eval t_tls = _time | fields src_ip dst_ip community_id sni provider ja4_client t_tls\n| join type=left max=1 community_id [search index=behavior_events sourcetype=morpheus:score:l3 window_complete=true community_id=* | stats first(src_ip) AS carried_src first(dst_ip) AS carried_dst BY community_id]\n| eval join_method = if(isnotnull(carried_src), \"hard:community_id\", \"value:src_ip,dst_ip\"), src_ip = coalesce(carried_src, src_ip), dst_ip = coalesce(carried_dst, dst_ip)\n| join type=inner max=0 src_ip dst_ip [search index=behavior_events sourcetype=morpheus:score:l3 window_complete=true flow_regularity_mature=true flow_interval_cv<0.3 | eval t_flow = _time | fields src_ip dst_ip t_flow flow_interval_cv]\n| where t_flow >= t_tls - 120 AND t_flow <= t_tls + 3600\n| stats min(t_tls) AS _time values(sni) AS llm_api values(ja4_client) AS new_ja4 min(flow_interval_cv) AS interval_cv values(join_method) AS join_method BY src_ip\n| eval rule_id = \"R-C-AGT-003-M\", risk_score = 80, entity_key = src_ip\n| collect index=behavior_risk",
+        "search": "index=behavior_events sourcetype=morpheus:score:l6 window_complete=true ja4_client_first_seen=true ja4_client_observations>=20 sni=*\n| eval sni = lower(sni) | lookup llm_api_domains.csv llm_domain AS sni OUTPUT provider | where isnotnull(provider)\n| eval t_tls = _time | rename lineage_id AS tls_lineage | fields src_ip dst_ip community_id sni provider ja4_client t_tls tls_lineage\n| join type=left max=1 community_id [search index=behavior_events sourcetype=morpheus:score:l3 window_complete=true community_id=* | stats first(src_ip) AS carried_src first(dst_ip) AS carried_dst BY community_id]\n| eval join_method = if(isnotnull(carried_src), \"hard:community_id\", \"value:src_ip,dst_ip\"), src_ip = coalesce(carried_src, src_ip), dst_ip = coalesce(carried_dst, dst_ip)\n| join type=inner max=0 src_ip dst_ip [search index=behavior_events sourcetype=morpheus:score:l3 window_complete=true flow_regularity_mature=true flow_interval_cv<0.3 | eval t_flow = _time | rename lineage_id AS flow_lineage | fields src_ip dst_ip t_flow flow_interval_cv flow_lineage]\n| where t_flow >= t_tls - 120 AND t_flow <= t_tls + 3600\n| stats min(t_tls) AS _time values(sni) AS llm_api values(ja4_client) AS new_ja4 min(flow_interval_cv) AS interval_cv values(join_method) AS join_method values(tls_lineage) AS tls_lineage values(flow_lineage) AS flow_lineage BY src_ip\n| eval rule_id = \"R-C-AGT-003-M\", lineage_id = mvappend(tls_lineage, flow_lineage), risk_score = 80, osi_layer = 3, entity_key = src_ip\n| collect index=behavior_risk",
         "earliest": "-2h@h",
         "latest": "@h",
         "schedule": "25 * * * *",
@@ -4377,7 +4378,7 @@
       "id": "R-D-AGT-001-M",
       "kind": "morpheus_rule",
       "title": "Agent-shaped enumeration",
-      "description": "R-D-L7-005 conditions (from TC7HttpStage output) plus a non-browser user-agent family.",
+      "description": "R-D-L7-005 conditions (from TC7HttpStage output) plus a non-browser user-agent family. A request with no User-Agent header gets no http_ua_family from the stage; it is filed under \"none\" here, as R-D-AGT-001 files it, so that it is counted and not dropped by the family test.",
       "data_sources": [
         "Morpheus behavioral pipeline scores (kj299/Morpheus)"
       ],
@@ -4389,7 +4390,7 @@
         "examples/agentic-ai-attacks/splunk-morpheus-native.conf"
       ],
       "splunk": {
-        "search": "index=behavior_events sourcetype=morpheus:score:l7 window_complete=true http_distinct_paths>200 (http_distinct_paths_baseline_mature=false OR http_distinct_paths_ratio>=2)\n| where http_4xx_in_window > 0.7 * http_2xx_in_window AND NOT http_ua_family IN (\"chrome\",\"firefox\",\"edge\",\"safari\")\n| stats max(http_distinct_paths) AS distinct_paths values(http_ua_family) AS ua_families values(dst_ip) AS dst_ip values(event_uid) AS event_uids values(lineage_id) AS lineage_id earliest(_time) AS _time BY src_ip\n| eval rule_id = \"R-D-AGT-001-M\", risk_score = 55, osi_layer = 7, entity_key = src_ip\n| collect index=behavior_risk",
+        "search": "index=behavior_events sourcetype=morpheus:score:l7 window_complete=true http_distinct_paths>200 (http_distinct_paths_baseline_mature=false OR http_distinct_paths_ratio>=2)\n| fillnull value=\"none\" http_ua_family\n| where http_4xx_in_window > 0.7 * http_2xx_in_window AND NOT http_ua_family IN (\"chrome\",\"firefox\",\"edge\",\"safari\")\n| stats max(http_distinct_paths) AS distinct_paths values(http_ua_family) AS ua_families values(dst_ip) AS dst_ip values(event_uid) AS event_uids values(lineage_id) AS lineage_id earliest(_time) AS _time BY src_ip\n| eval rule_id = \"R-D-AGT-001-M\", risk_score = 55, osi_layer = 7, entity_key = src_ip\n| collect index=behavior_risk",
         "earliest": "-20m@m",
         "latest": "-15m@m",
         "schedule": "*/5 * * * *",
@@ -5182,7 +5183,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5233,7 +5234,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5279,7 +5280,7 @@
         "endpoint file events (EDR or Sysmon)",
         "agent tool calls (tool name and arguments, from the agent or an MCP transcript)",
         "endpoint process events (EDR or Sysmon)",
-        "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)"
+        "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [
         "T1552.001",
@@ -5291,7 +5292,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "critical",
@@ -5354,7 +5355,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5412,7 +5413,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5458,7 +5459,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5502,7 +5503,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5545,7 +5546,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5591,7 +5592,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5635,7 +5636,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5676,14 +5677,14 @@
         "endpoint process events (EDR or Sysmon)"
       ],
       "attack_techniques": [
-        "T1562.001"
+        "T1685"
       ],
       "platforms": [
         "morpheus"
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5696,7 +5697,7 @@
           "AML.T0051.001 LLM Prompt Injection: Indirect"
         ],
         "attack": [
-          "T1562.001 Impair Defenses: Disable or Modify Tools"
+          "T1685 Disable or Modify Tools"
         ],
         "owasp": [
           "LLM06 Excessive Agency",
@@ -5733,7 +5734,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5767,10 +5768,10 @@
   ],
   "morpheus": {
     "repository": "kj299/Morpheus",
-    "commit": "10a2cc53b0cac8774410c3e3e0d03457a12575cd",
+    "commit": "347e14f27e17ef309b170d0caf7c10720805d17c",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there",
-    "catalog": "https://github.com/kj299/Morpheus/blob/10a2cc53b0cac8774410c3e3e0d03457a12575cd/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+    "catalog": "https://github.com/kj299/Morpheus/blob/347e14f27e17ef309b170d0caf7c10720805d17c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
   },
   "baselines": [
     {
