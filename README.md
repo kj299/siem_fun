@@ -296,7 +296,7 @@ platforms this pack ships.
 | `id`, `kind`, `title` | The behavior's id; `hunt`, `rule`, `morpheus_rule`, `waf_rule` or `agent_hunt`; a short name. |
 | `description` | The pattern in prose: what is counted, over what window, against what threshold, and for most hunts and rules the source that reported it; for an agent hunt, its hypothesis. This is what you rebuild from on a platform the pack does not ship. |
 | `data_sources` | The log sources the behavior needs, named so any SOC can tell whether it collects them: `web access logs`, `authentication logs`, `endpoint process events`, `AWS CloudTrail`, and so on. Worked out from what each query reads (data models, sourcetypes, Sentinel tables), not typed by hand. |
-| `attack_techniques` | MITRE ATT&CK technique IDs, for mapping against the coverage you already have. Empty for a WAF rule, for a rule on the Morpheus pipeline and for some hunts, so select by `data_sources` as well. |
+| `attack_techniques` | MITRE ATT&CK technique IDs, for mapping against the coverage you already have. Empty for a WAF rule, for a rule on the Morpheus pipeline, for some hunts and for one scheduled rule, so select by `data_sources` as well. |
 | `platforms` | The platforms with a ready query or rule: `sentinel`, `splunk`, the WAF engines `modsecurity`, `f5`, `akamai`, or `morpheus` for an agent hunt, which Morpheus's `hunt.py` runs over agent telemetry as JSON lines. |
 | `sentinel_query`, `splunk_search`, `splunk_earliest`, `splunk_latest` | The query as written in the pack. A Splunk search runs over its `splunk_earliest` to `splunk_latest` window; a Sentinel query holds its own time bound. |
 | `placeholders` | Names such as `<AWS_INDEX>` that only your deployment knows. Replace each one; a query with one left in does not run. |
@@ -736,7 +736,8 @@ python3 scripts/tests/mutation-check.py
 
 Run the remaining unit tests under `scripts/tests` -- the golden-prompt grader
 and runner, the golden-run marker recorder, the agentic-AI asset
-consistency suite and the hunt exporter's tests (stdlib only, also in CI):
+consistency suite, the hunt exporter's tests and the behavior list's tests
+(stdlib only, also in CI):
 
 ```bash
 python -m unittest discover -s scripts/tests -p "test_*.py"
@@ -1046,6 +1047,8 @@ To get the best results with either model:
 - [scripts/tests/test_agentic_ai_attacks.py](scripts/tests/test_agentic_ai_attacks.py): keeps the IOC CSV, the Navigator layer and the reference doc's technique table consistent with each other, and the WAF rule pack consistent with the IOC CSV; and pins what can be pinned in the rule and hunt files without running them (unique identifiers, catalogued Sentinel tables, a time bound on every table a hunt reads, a Splunk hunt for each Sentinel hunt from H-AGT-032 with the same lists and thresholds, the same thresholds in a rule written for both platforms, hunts unscheduled and bounded, every cited technique live in the vendored ATT&CK 20.1 list `scripts/tests/attack-enterprise-20.1.tsv`, and a block action only on an indicator read at its source)
 - [scripts/export_agentic_hunts.py](scripts/export_agentic_hunts.py): writes the agentic-AI hunts as JSON, one record per hunt with its Sentinel query, its Splunk search and time window, its placeholders and the ATT&CK techniques it cites, for an agent or tool that wants the hunts as data; see [Importing the hunts into your own agentic hunter](#importing-the-hunts-into-your-own-agentic-hunter)
 - [scripts/tests/test_export_agentic_hunts.py](scripts/tests/test_export_agentic_hunts.py): reads the two hunt files again with the pack suite's own parsers and compares (every hunt exported, each query and each Splunk window as written), pins the list of Sentinel-only hunts, breaks a copy of the two files one way at a time and requires the export to stop, and runs the commands and the Python this README shows; the one loss the exporter cannot tell, a Sentinel-only hunt whose header line is deleted outright, has a test that says so by name
+- [scripts/export_behaviors.py](scripts/export_behaviors.py): writes the downloadable behavior list, `behaviors.csv` and `behaviors.json`, one record per hunt, rule, WAF rule and Morpheus agent hunt; see [Download the behaviors and port them to your own environment](#download-the-behaviors-and-port-them-to-your-own-environment)
+- [scripts/tests/test_export_behaviors.py](scripts/tests/test_export_behaviors.py): holds the committed list to what the exporter writes today, reads every id in the source files a second way, requires each behavior to name its log sources, runs the commands and the Python this README shows, and holds the lookups README's "used by" column to the lookups each search reads
 - [splunk-enrichment-query-builder/SKILL.md](splunk-enrichment-query-builder/SKILL.md): multi-index enrichment skill instructions
 - [splunk-enrichment-query-builder/references/splunkbase-app-catalog.md](splunk-enrichment-query-builder/references/splunkbase-app-catalog.md): Splunkbase add-on sourcetypes, key fields, and CIM mappings
 - [splunk-enrichment-query-builder/references/multi-index-patterns.md](splunk-enrichment-query-builder/references/multi-index-patterns.md): SPL patterns for multi-index search and iteration
