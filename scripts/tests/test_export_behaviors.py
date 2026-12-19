@@ -470,6 +470,30 @@ class ReadmeTests(unittest.TestCase):
         self.assertIn(f"{counts['agent_hunt']} agent hunts", flat)
         self.assertIn(f"{sum(counts.values())} in all", flat)
 
+    def test_the_lookups_readme_names_the_searches_that_read_each_file(self):
+        """The root README sends a reader to lookups/README.md to learn which files to load.
+
+        Its "used by" column was typed by hand and fell behind: nine searches added after
+        it was written read a lookup it did not list them under, and one rule was listed
+        under a file its search never reads. The list carries the lookups each search
+        reads, worked out from the search text, so the column is held to that.
+        """
+        used = {}
+        for record in json.loads((ASSETS / "behaviors.json").read_text(encoding="ascii"))["behaviors"]:
+            for name in (record.get("splunk") or {}).get("lookups") or []:
+                used.setdefault(name, set()).add(record["id"])
+        checked = 0
+        for line in (ASSETS / "lookups" / "README.md").read_text(encoding="ascii").splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) != 3 or not cells[0].endswith(".csv") or "," in cells[0]:
+                continue
+            named = set(re.findall(r"\b[HRW]-(?:[A-Z]-)?AGT-\d{3}(?:-M)?\b", cells[2]))
+            if not named or "(Sentinel)" in cells[2]:
+                continue
+            checked += 1
+            self.assertEqual(named, used.get(cells[0], set()), cells[0])
+        self.assertGreaterEqual(checked, 6, "the lookups table changed shape and nothing was compared")
+
     def test_the_columns_described_are_columns_of_the_csv(self):
         named = set()
         for row in re.findall(r"^\| (`[^|]+`) \|", self.section, re.M):

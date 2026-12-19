@@ -19,7 +19,8 @@ python -m unittest discover -s splunk-data-dictionary-builder/tests
 # Everything else under scripts/tests: the golden-prompt grader and runner,
 # the golden-run marker recorder, the agentic-AI asset consistency suite, the
 # hunt exporter's tests (scripts/export_agentic_hunts.py hands the hunts to an
-# agent as JSON), and the WAF engine tests (which skip unless the engines are
+# agent as JSON), the behavior list's tests (scripts/export_behaviors.py writes
+# behaviors.csv and behaviors.json), and the WAF engine tests (which skip unless the engines are
 # installed; see below).
 # The grader's tests also read scripts/tests/shared-rule-cases.json, the cases
 # the validator's suite checks against too, so a rule that drifts between the
