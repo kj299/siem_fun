@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "kj299/Morpheus",
-    "commit": "347e14f27e17ef309b170d0caf7c10720805d17c",
+    "commit": "8d855fa91ca28f3df1740b786b927acb87cb2e53",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there"
   },
@@ -122,16 +122,19 @@
         "T1059.004 Command and Scripting Interpreter: Unix Shell",
         "T1105 Ingress Tool Transfer",
         "T1027 Obfuscated Files or Information",
-        "T1546.004 Unix Shell Configuration Modification",
+        "T1546.004 Event Triggered Execution: Unix Shell Configuration Modification",
         "T1053.003 Scheduled Task/Job: Cron",
         "T1053.002 Scheduled Task/Job: At",
         "T1037 Boot or Logon Initialization Scripts",
         "T1547 Boot or Logon Autostart Execution",
         "T1546 Event Triggered Execution",
         "T1543 Create or Modify System Process",
+        "T1098.004 Account Manipulation: SSH Authorized Keys",
+        "T1574.006 Hijack Execution Flow: Dynamic Linker Hijacking",
+        "T1556.002 Modify Authentication Process: Password Filter DLL",
         "T1197 BITS Jobs",
         "T1564 Hide Artifacts",
-        "T1070.003 Clear Command History"
+        "T1070.003 Indicator Removal: Clear Command History"
       ],
       "owasp": [
         "LLM06 Excessive Agency"
@@ -161,7 +164,7 @@
         "AML.T0051.001 LLM Prompt Injection: Indirect"
       ],
       "attack": [
-        "T1195.002 Compromise Software Supply Chain"
+        "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
       ],
       "owasp": [
         "LLM03 Supply Chain",
@@ -190,7 +193,7 @@
         "AML.T0053 LLM Plugin Compromise"
       ],
       "attack": [
-        "T1195.002 Compromise Software Supply Chain"
+        "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
       ],
       "owasp": [
         "LLM03 Supply Chain",
@@ -218,7 +221,7 @@
         "AML.T0010 ML Supply Chain Compromise"
       ],
       "attack": [
-        "T1195.002 Compromise Software Supply Chain"
+        "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
       ],
       "owasp": [
         "LLM03 Supply Chain"
@@ -236,7 +239,7 @@
     {
       "id": "AAH-008",
       "title": "Risky MCP server configuration",
-      "hypothesis": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, or names a package one edit away from a well-known one. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
+      "hypothesis": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, or names a package one or two edits away from a well-known one. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
       "data": [
         "config"
       ],
@@ -244,7 +247,7 @@
         "AML.T0010 ML Supply Chain Compromise"
       ],
       "attack": [
-        "T1195.002 Compromise Software Supply Chain",
+        "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain",
         "T1552.001 Unsecured Credentials: Credentials In Files"
       ],
       "owasp": [
