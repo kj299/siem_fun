@@ -901,9 +901,11 @@ triggerThreshold: 0
 tactics:
 - Exfiltration
 - CommandAndControl
+- Discovery
 relevantTechniques:
 - T1567
 - T1071
+- T1614
 query: |
   let servers = DeviceInfo | where TimeGenerated > ago(1d) | summarize arg_max(TimeGenerated, DeviceType) by DeviceId | where DeviceType in ("Server", "DomainController") | project DeviceId;
   DeviceNetworkEvents

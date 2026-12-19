@@ -1653,9 +1653,9 @@ the ATT&CK 20.1 catalogue.
   [behaviors.json](../../examples/agentic-ai-attacks/behaviors.json),
   written by [export_behaviors.py](../../scripts/export_behaviors.py) from
   the files named above. A record gives the pattern in prose
-  (`description`), the log sources it needs named without reference to a
-  product (`data_sources`), its ATT&CK IDs, and the shipped Splunk search or
-  Sentinel query where there is one. Use it when the user asks which of
+  (`description`), the log sources it needs, named by what the log is and
+  not by a SIEM's table (`data_sources`), its ATT&CK IDs where it has any,
+  and the shipped Splunk search or Sentinel query where there is one. Use it when the user asks which of
   these detections their log sources support (answer from `data_sources`)
   or wants one moved to a platform this skill does not write, such as
   Elastic or QRadar: point to the record and the

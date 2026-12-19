@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "kj299/Morpheus",
-    "commit": "10a2cc53b0cac8774410c3e3e0d03457a12575cd",
+    "commit": "347e14f27e17ef309b170d0caf7c10720805d17c",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there"
   },
@@ -330,7 +330,7 @@
         "AML.T0051.001 LLM Prompt Injection: Indirect"
       ],
       "attack": [
-        "T1562.001 Impair Defenses: Disable or Modify Tools"
+        "T1685 Disable or Modify Tools"
       ],
       "owasp": [
         "LLM06 Excessive Agency",

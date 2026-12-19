@@ -1255,6 +1255,19 @@ ASSET_MUTS = [
     ("hunts (KQL): the command Unit 42 prints is rewritten inside its quotation marks",
      HUNTS, '// hxxps[:]//backup@gitcopies[.]com/team/{projectname}.git" (the address as Unit 42 prints it), then',
      '// https://backup@gitcopies[.]com/team/{projectname}.git", then'),
+    ("morpheus: R-B-AGT-002-M writes no lineage_id, the field chain assembly groups by",
+     MORPHEUS, "values(event_uid) AS event_uids values(lineage_id) AS lineage_id BY src_ip dst_ip flow_pair_key",
+     "values(event_uid) AS event_uids BY src_ip dst_ip flow_pair_key"),
+    ("morpheus: R-C-AGT-003-M writes no osi_layer",
+     MORPHEUS, "risk_score = 80, osi_layer = 3, entity_key = src_ip", "risk_score = 80, entity_key = src_ip"),
+    ("morpheus: R-D-AGT-001-M tests a user-agent family it has not filled",
+     MORPHEUS, '| fillnull value="none" http_ua_family \\\n', ''),
+    ("behavior list: a log source name holds the separator a CSV cell is split on",
+     "scripts/export_behaviors.py",
+     '    ("network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",',
+     '    ("network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",'),
+    ("behavior list: --refresh-morpheus with an empty path does nothing and exits 0",
+     "scripts/export_behaviors.py", "    if args.refresh_morpheus is not None:\n", "    if args.refresh_morpheus:\n"),
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)

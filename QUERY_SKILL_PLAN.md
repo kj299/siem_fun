@@ -1463,7 +1463,25 @@ right. The other answers were re-graded with the new fixture in place, not
 re-run: 19 of 19, with fixtures 8 to 10 unchanged as before. `CLAUDE.md`'s
 example of recording a run now reads "22 of 22".
 
-Thirteen fixture defects and two skill-content gaps across twenty-eight runs,
+Twenty-ninth run, 2026-12-19, by subagents, after a drift check across this
+repository, kj299/Morpheus and kj299/threat-intel changed one sentence of
+agentic-ai-attacks.md. The "Portable list" bullet said a record gives "its
+ATT&CK IDs" and names its log sources "without reference to a product". 53
+of the 154 records carry no technique ID, and some log sources are one
+vendor's log (AWS CloudTrail), so the bullet now says "its ATT&CK IDs where
+it has any" and "named by what the log is and not by a SIEM's table". The
+nineteen fixtures that load the query builder were answered again by fresh
+subagents: 19 of 19 on the first grading. Fixtures 8 to 10 load the other
+two skills, which did not change, and were not re-run. The drift check
+itself found no defect in a skill or a fixture. What it found was in the
+assets and the documents around them, and is in the pull request: a log
+source name that held the separator the CSV joins values with, three
+Morpheus-native rules that wrote no lineage_id, one that dropped clients
+with no User-Agent header, a revoked technique ID carried in from
+Morpheus's catalog that a test here had passed, and rule descriptions and
+README sentences that said more than the files do.
+
+Thirteen fixture defects and two skill-content gaps across twenty-nine runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one twice: on the noun "type" in the twenty-fourth run and on
 "share" in the sense of having in common in the twenty-sixth (the first four

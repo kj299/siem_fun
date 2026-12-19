@@ -108,7 +108,7 @@ DATA_SOURCES = (
     ("endpoint registry events", (r"datamodel=Endpoint\.Registry",), ("DeviceRegistryEvents",)),
     ("endpoint module loads", (), ("DeviceImageLoadEvents",)),
     ("endpoint inventory (device and network adapter details)", (), ("DeviceInfo", "DeviceNetworkInfo")),
-    ("network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+    ("network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
      (r"datamodel=Network_Traffic\.", r"<FIREWALL_INDEX>", r"sourcetype=cp_log"),
      ("_Im_NetworkSession", "DeviceNetworkEvents", "AZFWApplicationRule", "AZFWNetworkRule", "CommonSecurityLog")),
     ("DNS query logs", (r"datamodel=Network_Resolution\.",), ()),
@@ -145,7 +145,7 @@ AGENT_TELEMETRY = {
     "config": "MCP client configuration files (.mcp.json, claude_desktop_config.json and the like)",
     "process": "endpoint process events (EDR or Sysmon)",
     "file": "endpoint file events (EDR or Sysmon)",
-    "network": "network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",
+    "network": "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
     "auth": "agent identity sign-ins (tokens and service accounts an agent uses)",
 }
 
@@ -599,7 +599,10 @@ def build(repo=REPO, kinds=None):
 
 
 def to_csv(catalogue):
-    """One row per behavior. Multi-valued cells are joined with '; '; a query keeps its line breaks."""
+    """One row per behavior. Multi-valued cells are joined with '; ', so no value may hold that separator.
+
+    A query keeps its line breaks, and an agent hunt's triage steps and benign causes are one per line.
+    """
     out = io.StringIO()
     writer = csv.DictWriter(out, fieldnames=CSV_COLUMNS, lineterminator="\n")
     writer.writeheader()
@@ -656,7 +659,7 @@ def main(argv=None):
     parser.add_argument("--refresh-morpheus", metavar="MORPHEUS_CHECKOUT",
                         help=f"rewrite {MORPHEUS_SNAPSHOT} from that checkout's hunt.py, then do what --write does")
     args = parser.parse_args(argv)
-    if args.refresh_morpheus:
+    if args.refresh_morpheus is not None:
         try:
             text = morpheus_from_checkout(args.refresh_morpheus)
             _write(pathlib.Path(args.repo) / MORPHEUS_SNAPSHOT, text)
