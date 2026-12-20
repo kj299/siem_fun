@@ -1830,6 +1830,9 @@ class TwinHuntTests(unittest.TestCase):
             self.assertIn('like(cmd, "%%%s%%")' % word, s)
         self.assertEqual(set(re.findall(r'FileName startswith "(\w+)"', k)), {"zz", "artx"})
         self.assertEqual(set(re.findall(r'Filesystem\.file_name="(\w+)\*"', s)), {"zz", "artx"})
+        # A sensor writes a device name in the case it finds it; both platforms group on the lower-cased name.
+        self.assertIn("Host = tolower(DeviceName)", k)
+        self.assertIn("| where isnotnull(signal) \\\n| eval dest = lower(dest) \\\n| stats sum(count) AS events", s)
         self.assertEqual(self._thresholds(k), set())
         self.assertEqual(self._thresholds(s), set())
 
