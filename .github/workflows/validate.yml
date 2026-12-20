@@ -251,8 +251,8 @@ jobs:
           git add examples/golden-run.json
           git commit -m "Record a full passing golden-run"
           # main can move between checkout and this push (a merge while the
-          # model run was in flight, which can take minutes across 10
-          # fixtures); rebase onto the latest and retry rather than losing
+          # model run was in flight, which can take minutes across every
+          # fixture); rebase onto the latest and retry rather than losing
           # the marker to a rejected push.
           attempts=3
           for i in $(seq 1 $attempts); do
