@@ -351,7 +351,7 @@ platforms this pack ships.
    and results, MCP tool listings and client configurations, as their
    `data_sources` name. Collect those from your agents or an MCP gateway,
    then either run them with kj299/Morpheus's
-   [hunting package](https://github.com/kj299/Morpheus/blob/branch-25.10/examples/agentic_ai_hunting/README.md),
+   [hunting package](https://github.com/kj299/Morpheus/blob/main/examples/agentic_ai_hunting/README.md),
    which reads them as JSON lines, or rebuild each from its `description`,
    `grading` and `triage` in your own tools. Their `process`, `file` and
    `network` needs are the same endpoint and network logs the other kinds
@@ -675,7 +675,7 @@ shows. It ends in `OK`.
 The hunts here read your estate's logs for someone else's agent working
 against you. They do not read what your own agents do. That is the job of
 the agentic hunting package in
-[kj299/Morpheus](https://github.com/kj299/Morpheus/blob/branch-25.10/examples/agentic_ai_hunting/README.md#importing-the-hunts-into-your-own-agentic-hunter),
+[kj299/Morpheus](https://github.com/kj299/Morpheus/blob/main/examples/agentic_ai_hunting/README.md#importing-the-hunts-into-your-own-agentic-hunter),
 which hunts agent telemetry (sessions, tool calls, MCP configurations) and
 has its own import instructions. A hunter that watches both sides loads
 both.
