@@ -1503,7 +1503,29 @@ load the other two skills, which did not change, and were not re-run. No
 fixture asks for one of the six new hunts, so this run shows the section did
 not disturb the answers the fixtures do ask for, and nothing about the hunts.
 
-Thirteen fixture defects and two skill-content gaps across thirty runs,
+Thirty-first run, 2026-12-20, by subagents, after the two findings the
+thirtieth run left open were read at their sources and applied to
+agentic-ai-attacks.md. Unit 42's page of 2026-11-24 lists one address as a
+"GSocket and SSH tunnel relay" and names neither the gs-netcat client nor
+Chisel, which the reference had it naming; the T1572 row now gives Chisel
+and SoftEther to CrowdStrike alone. GTIG's tracker of 2026-11-16 says it "has
+seen experimentation with CyberStrikeAI and HexStrike AI", where the
+reference had "only experimentation". Both entries now link their page; the
+missing links were why the thirtieth run could not check them. The nineteen
+fixtures that load the query builder were answered from rebuilt inputs by
+five fresh subagents: 18 of 19 on the first grading. Fixture 7 failed. Its
+answer returned discovery, as the skill's stop conditions say to, and asked
+for "the field names that carry the process file name, the device name and
+the parent process file name", where the fixture's spec requires the three
+KQL field names written out. Nothing in the change touches translation, and
+SKILL.md does not say that a discovery answer must name the source fields.
+A second fresh subagent answered fixture 7 alone, named them and passed, and
+the marker records that. This is recorded as an open question and not as a
+fixture defect or a skill gap: either SKILL.md should say that a blocked
+translation names the source fields it needs mapped, or fixture 7 should
+accept the fields described. Fixtures 8 to 10 were not re-run.
+
+Thirteen fixture defects and two skill-content gaps across thirty-one runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one twice: on the noun "type" in the twenty-fourth run and on
 "share" in the sense of having in common in the twenty-sixth (the first four

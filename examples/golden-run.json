@@ -13,7 +13,7 @@
     "splunk-enrichment-query-builder/references/splunk-cloud-index-management.md": "5f83d841584bacd11c878593672a2fc4dbfc9901f13d82f835ee923e263ff5cd",
     "splunk-enrichment-query-builder/references/splunkbase-app-catalog.md": "196e2f823bd166b2bfc619fa063d04a84741fc44abe17016ee8fe161ad6ab545",
     "splunk-sentinel-query-builder/SKILL.md": "b759ecf5cd836a4dbd632c067094b55d952dbeeb62adfcfcd00b4476f70f8ec4",
-    "splunk-sentinel-query-builder/references/agentic-ai-attacks.md": "8a461c82128a348331b5f2818bb256427d350295f7b24c868d2dd54bba70583f",
+    "splunk-sentinel-query-builder/references/agentic-ai-attacks.md": "eb6cb0723dfe78e33c06b4ac65e9abf94a0d3701c6d9ada70646973a39c75774",
     "splunk-sentinel-query-builder/references/cim-vendor-alignment.md": "464415ae42d7a075529c4fa3ee9b9a236998f2d71d7036e7862a87de214aa1fe",
     "splunk-sentinel-query-builder/references/data-dictionary-integration.md": "99b20a27e1de404e912fe501159b530b68342e77098ac785de036ab538699729",
     "splunk-sentinel-query-builder/references/examples-and-troubleshooting.md": "f74d85862f43c968921d1f7e2df89a1ee2e4b948d29341ef8f07feeee58b6526",
