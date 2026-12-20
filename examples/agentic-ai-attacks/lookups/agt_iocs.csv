@@ -22,8 +22,8 @@ xcai.pro,domain,medium,LLM API reseller used as ARTEX model gateway,CrowdStrike 
 144.172.64.128,ipv4,high,Storm-0940 sign-ins / Graph; .99 = Oct 10-14 spray source,Microsoft 2026-10-21 Storm-0940
 144.172.64.99,ipv4,high,Storm-0940 sign-ins / Graph; .99 = Oct 10-14 spray source,Microsoft 2026-10-21 Storm-0940
 144.172.64.60,ipv4,high,Storm-0940 sign-ins / Graph; .99 = Oct 10-14 spray source,Microsoft 2026-10-21 Storm-0940
-104.194.150.21,ipv4,high,Storm-0940 infrastructure (Wiz),Wiz 2026-10-22 Storm-0940
-167.88.172.97,ipv4,high,Storm-0940 infrastructure (Wiz),Wiz 2026-10-22 Storm-0940
+104.194.150.21,ipv4,high,address in Wiz's indicator table for an ARTEX-using actor overlapping with Storm-0940; Wiz gives this address no attribution of its own,Wiz 2026-10-22 Storm-0940
+167.88.172.97,ipv4,high,address in Wiz's indicator table for an ARTEX-using actor overlapping with Storm-0940; Wiz gives this address no attribution of its own,Wiz 2026-10-22 Storm-0940
 23.248.226.250,ipv4,high,ARTEX work server,Zscaler ThreatLabz 2026-10-21
 23.248.226.251,ipv4,high,ARTEX work server,Zscaler ThreatLabz 2026-10-21
 23.248.226.252,ipv4,high,ARTEX work server,Zscaler ThreatLabz 2026-10-21
