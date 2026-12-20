@@ -54,16 +54,18 @@ mystery failure in whatever PR happens to come next. A push to a topic branch
 with no open PR runs nothing, so run them locally before pushing; several bugs
 in this repo's history reached CI only because a local run was skipped.
 
-The weekly schedule (and a manual `workflow_dispatch`) additionally runs a
-fourth job, `golden-run`, which does call a model: it needs `validate` and
-`python` green first, then runs every fixture against the `ANTHROPIC_API_KEY`
-repository secret. A full pass pushes the refreshed marker to `main` itself,
-so a stale NOTICE never has to wait on a person running
-`record_golden_run.py` by hand; a real fixture failure opens an issue naming
-it instead, and touches nothing. A setup or credential problem (the runner's
-exit 2) fails the job without an issue; until the secret is added, that is
-every week. This is a second, narrower path to the same mechanism the weekly
-Routine in issue #44 already drives with subagents, not a replacement for it.
+A second workflow, `golden-run` (`.github/workflows/golden-run.yml`), does
+call a model. It is chained by `workflow_run` after a scheduled or manually
+dispatched run of the validate workflow on the default branch, and runs only
+when that whole run succeeded; pull requests never trigger or show it. It runs
+every fixture against the `ANTHROPIC_API_KEY` repository secret. A full pass
+pushes the refreshed marker to `main` itself, so a stale NOTICE never has to
+wait on a person running `record_golden_run.py` by hand; a real fixture
+failure opens an issue naming it instead, and touches nothing. A setup or
+credential problem (the runner's exit 2) fails the job without an issue; until
+the secret is added, that is every week. This is a second, narrower path to
+the same mechanism the weekly Routine in issue #44 already drives with
+subagents, not a replacement for it.
 
 ## Hard rules
 
@@ -334,6 +336,12 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   tests something else (an event type, a branch name) runs even after a
   needed job failed. Write `success() && <condition>` explicitly whenever a
   job combines `needs` with its own `if`.
+- A job's `if:` is evaluated only after every job it `needs` has finished. A
+  job gated to some events (schedule, dispatch) but needing slow jobs therefore
+  shows on every other run as waiting for those jobs and is then skipped:
+  `golden-run` sat behind the half-hour mutation harness on every pull request.
+  Gate it before it is queued instead, in a separate workflow chained by
+  `workflow_run`, as `golden-run.yml` now is.
 
 ## Testing policy
 
@@ -366,6 +374,16 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   you add a REGRESSION test or a validator check; if a test genuinely cannot be
   mutated, record it in that script's `NOT_MUTATABLE` with the reason rather
   than leaving a silent gap.
+
+  Two things keep its several hundred unit mutations affordable, and a new
+  case gets both for free through `unit_mutation`. Between cases the scratch
+  repo is put back with `git reset --hard` and `git clean`, not rebuilt; the
+  validator sections still rebuild it, because their breakers stage, rename
+  and re-encode files. And `grader_suite` runs the `scripts/tests` modules one
+  at a time, fail-fast, those that name the mutated file first, and stops at
+  the first red one. That changes the order and the stopping, never the
+  verdict: a case is CAUGHT exactly when some module fails, so a test that
+  only an unexpected module catches costs time, not a catch.
 - The validator runs only on windows-latest, which checks out CRLF while your
   tree is almost certainly LF. Three checks have now been silently no-ops on CI
   for exactly this reason. The mutation-check script exercises a CRLF checkout,

@@ -63,6 +63,7 @@ Supporting all three:
 siem_fun/
 |-- .github/
 |   `-- workflows/
+|       |-- golden-run.yml
 |       `-- validate.yml
 |-- .claude/
 |   `-- settings.json
@@ -755,13 +756,14 @@ WAF_ENGINES_REQUIRED=1 python -m unittest discover -s scripts/tests -p "test_waf
 ```
 
 Run the golden prompts against a model and grade the answers. `validate`,
-`python` and `waf-engines`, the jobs that run on every pull request, cannot run this: a
-pull_request or a push holds no model credential. A fourth job, `golden-run`,
-runs it weekly (and on a manual dispatch) with a repository secret instead,
-pushing the refreshed marker on a full pass or opening an issue on a real
-failure; run it locally too after changing a `SKILL.md` or reference file
-rather than waiting for Monday. The SDK reads the key from the environment;
-the script never takes it as an argument.
+`python` and `waf-engines`, the jobs that run on every pull request, cannot
+run this: a pull_request or a push holds no model credential. A separate
+workflow, `golden-run`, runs it after each scheduled (or manually dispatched)
+validate run on `main` that passed, with a repository secret instead, pushing
+the refreshed marker on a full pass or opening an issue on a real failure; run
+it locally too after changing a `SKILL.md` or reference file rather than
+waiting for Monday. The SDK reads the key from the environment; the script
+never takes it as an argument.
 
 ```bash
 pip install anthropic

@@ -159,6 +159,7 @@ siem_fun/
 |-- .env.example
 |-- .github/
 |   `-- workflows/
+|       |-- golden-run.yml
 |       `-- validate.yml
 |-- .gitignore
 |-- examples/
