@@ -1525,15 +1525,30 @@ fixture defect or a skill gap: either SKILL.md should say that a blocked
 translation names the source fields it needs mapped, or fixture 7 should
 accept the fields described. Fixtures 8 to 10 were not re-run.
 
-Thirteen fixture defects and two skill-content gaps across thirty-one runs,
+Thirty-second run, 2026-12-20, by subagents, to settle the question the
+thirty-first left open. It was settled on the skill's side: SKILL.md's
+translation rules now say that when a translation is blocked on an unknown
+dataset or field mapping, the answer names each field of the source query,
+as the source query writes it, that needs a local mapping. The nineteen
+fixtures that load the query builder were answered from rebuilt inputs by
+five fresh subagents: 19 of 19 on the first grading. Fixture 7 was answered
+by three of them separately, and all three answers named `FileName`,
+`DeviceName` and `InitiatingProcessFileName` and passed; before the line,
+one answer of two had described the fields without naming them. Three
+samples show the line is followed, not that it always will be. Fixtures 8 to
+10 load the other two skills and were not re-run.
+
+Thirteen fixture defects and three skill-content gaps across thirty-two runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one twice: on the noun "type" in the twenty-fourth run and on
 "share" in the sense of having in common in the twenty-sixth (the first four
 are listed under the first run). Fixture 11's change before the twenty-sixth
-run is not counted, because a review found it and not a run. Both gaps
+run is not counted, because a review found it and not a run. The first two gaps
 were a hunt the reference named while leaving its key values in a file the
 skill does not load, and both were found by the first fixture to ask for that
-hunt. Nothing on the list of uncovered items remains; what a fixture still
+hunt. The third was a rule the skill never stated, that a blocked
+translation names the source fields it needs mapped, found when one answer
+to fixture 7 did not. Nothing on the list of uncovered items remains; what a fixture still
 cannot show is whether a hunt returns anything on real data.
 
 ## For your own environment
