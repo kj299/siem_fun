@@ -36,7 +36,8 @@
               "*pentagi/*",
               "*tcp_beacon*",
               "*antifox-enrich/*",
-              "*compatible exploit*"
+              "*compatible exploit*",
+              "*artex-recon*"
             ],
             "valueCase": false,
             "valueWildcard": true

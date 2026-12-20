@@ -262,10 +262,10 @@ how to load it beside these.
 Every behavior this pack looks for, and every agent hunt of kj299/Morpheus,
 is in one file, so an
 institution on any SIEM, EDR or WAF can take the patterns and rebuild them
-in its own tools. A behavior is one thing to look for, under one id: 82
+in its own tools. A behavior is one thing to look for, under one id: 88
 hunts (`H-AGT-`), 32 scheduled rules (`R-x-AGT-`), 4 rules for estates
 running the kj299/Morpheus pipeline (`-M`), 24 WAF rules (`W-AGT-`), and
-12 agent hunts from kj299/Morpheus (`AAH-`), 154 in all. The first four
+12 agent hunts from kj299/Morpheus (`AAH-`), 160 in all. The first four
 kinds read your logs for an attacker's agent working against you; the
 agent hunts read your own agents' telemetry for an agent that has been
 turned (prompt injection it acted on, poisoned MCP tools, a credential

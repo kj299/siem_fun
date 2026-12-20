@@ -12,3 +12,4 @@ pentagi/
 tcp_beacon
 antifox-enrich/
 compatible exploit
+artex-recon

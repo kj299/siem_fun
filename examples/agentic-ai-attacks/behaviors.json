@@ -11,9 +11,9 @@
     "Agent hunts (kind agent_hunt) come from kj299/Morpheus and read your own agents' telemetry, not the logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines in its telemetry schema; elsewhere, rebuild each from its description (the hypothesis), data_sources and grading. They are taken from the Morpheus commit named in the catalogue's morpheus field.",
     "A WAF rule is described here, not shipped: the rule itself is in the engine files under examples/agentic-ai-attacks/waf/ named in waf_engines. Run it log-only for a week before it denies."
   ],
-  "count": 154,
+  "count": 160,
   "counts": {
-    "hunt": 82,
+    "hunt": 88,
     "rule": 32,
     "morpheus_rule": 4,
     "waf_rule": 24,
@@ -2774,6 +2774,230 @@
       }
     },
     {
+      "id": "H-AGT-091",
+      "kind": "hunt",
+      "title": "Task-numbered names and probe words an agent leaves on a server",
+      "description": "Three reports describe names an agentic framework writes into its own commands and files. Microsoft (2026-12-11), on the exploitation of CVE-2026-142748 in IIS: the worker process \"launched a command process that ran a native execution probe (cmd /c echo artex-7421). ARTEX frequently writes its framework name and an intent number into the commands it runs\". Huntress (2026-12-07), on incidents it assesses as related to or likely linked to ARTEX: files C:\\Windows\\Temp\\artx_* and C:\\Users\\Public\\artx*.ps1 on 15 November; /tmp/zz*.jsp files in a Tomcat intrusion on 26 November; the commands \"cmd /c echo ==EC2==\" and \"cmd /c echo ==WEBCONFIG==\", which it calls \"leaked LLM delimiters\" and \"possibly linked to ARTEX\"; and the probes Write-Output OKQUOTED and Write-Output OKENC. Microsoft (2026-12-14), on a supply-chain attack it assesses used a framework \"potentially ARTEX-derived\", with \"lower confidence in attributing the activity to a specific framework\": files named zz9911 and a number, and in other breaches \"intent-leaking names such as\" zz11965_cfg, zz11965_perm and zz11694probe. It adds: \"It is unclear if the \"zz\" is being added by the human operator or by the modified code in an unidentified fork of ARTEX.\" Listed per host: a command that echoes artex- and a number, one that echoes either delimiter, one that writes either probe word, and one that names zz and three or more digits; and a file written whose name begins zz and three or more digits, begins zz and ends .jsp, or begins artx. Reading zz with three or more digits, and artx as a prefix whatever the folder, is this pack's reading of those examples. H-AGT-089 reads the artex_ files and the === markers of another report. The names are the agent's or the operator's to change: a clean result rules nothing out. The window is 30 days, this pack's choice. No threshold is applied. The CIM Filesystem model has no rename action, so a file renamed into place, which the KQL hunt reads, is not seen here. ATT&CK T1059.003, T1505.003.",
+      "data_sources": [
+        "endpoint process events (EDR or Sysmon)",
+        "endpoint file events (EDR or Sysmon)"
+      ],
+      "attack_techniques": [
+        "T1059.003",
+        "T1505.003"
+      ],
+      "platforms": [
+        "sentinel",
+        "splunk"
+      ],
+      "source_files": [
+        "examples/agentic-ai-attacks/hunting.kql",
+        "examples/agentic-ai-attacks/splunk-hunting.conf"
+      ],
+      "sentinel": {
+        "query": "union\n  (DeviceProcessEvents | where TimeGenerated > ago(30d)\n     | where ProcessCommandLine contains \"artex-\" or ProcessCommandLine contains \"==EC2==\" or ProcessCommandLine contains \"==WEBCONFIG==\"\n          or ProcessCommandLine contains \"OKQUOTED\" or ProcessCommandLine contains \"OKENC\" or ProcessCommandLine contains \"zz\"\n     | extend Cmd = tolower(ProcessCommandLine)\n     | extend Signal = case(Cmd matches regex @\"echo\\s+artex-\\d+\", \"artex- and a number echoed\",\n                            Cmd contains \"==ec2==\" or Cmd contains \"==webconfig==\", \"delimiter echoed\",\n                            Cmd matches regex @\"write-output\\s+ok(quoted|enc)\\b\", \"probe word written\",\n                            Cmd matches regex @\"(^|[\\s\\x22\\x27\\x5c/=])zz\\d{3,}\", \"zz and a number named in a command\",\n                            \"\")\n     | where Signal != \"\"\n     | project TimeGenerated, Host = tolower(DeviceName), Signal, Detail = ProcessCommandLine),\n  (DeviceFileEvents | where TimeGenerated > ago(30d)\n     | where ActionType in (\"FileCreated\", \"FileModified\", \"FileRenamed\")\n     | where FileName startswith \"zz\" or FileName startswith \"artx\"\n     | extend Name = tolower(FileName)\n     | extend Signal = case(Name matches regex @\"^zz\\d{3,}\", \"zz and a number file written\",\n                            Name matches regex @\"^zz.*\\.jsp$\", \"zz JSP file written\",\n                            Name matches regex @\"^artx\", \"artx file written\",\n                            \"\")\n     | where Signal != \"\"\n     | project TimeGenerated, Host = tolower(DeviceName), Signal, Detail = strcat(FolderPath, \" \", FileName))\n| summarize Events = count(), Signals = make_set(Signal), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n            by Host\n| extend SignalCount = array_length(Signals)\n| order by SignalCount desc, FirstSeen asc",
+        "notes": "Three reports describe names an agentic framework writes into its own commands and files.\nMicrosoft (2026-12-11), on the exploitation of CVE-2026-142748 in IIS: the worker process\n\"launched a command process that ran a native execution probe (cmd /c echo artex-7421). ARTEX\nfrequently writes its framework name and an intent number into the commands it runs\". Huntress\n(2026-12-07), on incidents it assesses as related to or likely linked to ARTEX: files\nC:\\Windows\\Temp\\artx_* and C:\\Users\\Public\\artx*.ps1 on 15 November; /tmp/zz*.jsp files in a\nTomcat intrusion on 26 November; the commands \"cmd /c echo ==EC2==\" and \"cmd /c echo\n==WEBCONFIG==\", which it calls \"leaked LLM delimiters\" and \"possibly linked to ARTEX\"; and the\nprobes Write-Output OKQUOTED and Write-Output OKENC. Microsoft (2026-12-14), on a supply-chain\nattack it assesses used a framework \"potentially ARTEX-derived\", with \"lower confidence in\nattributing the activity to a specific framework\": files named zz9911 and a number, and in\nother breaches \"intent-leaking names such as\" zz11965_cfg, zz11965_perm and zz11694probe. It\nadds: \"It is unclear if the \"zz\" is being added by the human operator or by the modified code in\nan unidentified fork of ARTEX.\" Listed per host: a command that echoes artex- and a number, one\nthat echoes either delimiter, one that writes either probe word, and one that names zz and three\nor more digits; and a file written whose name begins zz and three or more digits, begins zz and\nends .jsp, or begins artx. Reading zz with three or more digits, and artx as a prefix whatever\nthe folder, is this pack's reading of those examples. H-AGT-089 reads the artex_ files and the\n=== markers of another report. The names are the agent's or the operator's to change: a clean\nresult rules nothing out. The window is 30 days, this pack's choice. No threshold is applied.\nATT&CK T1059.003, T1505.003.",
+        "placeholders": []
+      },
+      "splunk": {
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where (Processes.process=\"*artex-*\" OR Processes.process=\"*==EC2==*\" OR Processes.process=\"*==WEBCONFIG==*\" OR Processes.process=\"*OKQUOTED*\" OR Processes.process=\"*OKENC*\" OR Processes.process=\"*zz*\") by Processes.dest Processes.process\n| rename Processes.* AS *\n| eval cmd = lower(process)\n| eval signal = case(match(cmd, \"echo\\s+artex-\\d+\"), \"artex- and a number echoed\", like(cmd, \"%==ec2==%\") OR like(cmd, \"%==webconfig==%\"), \"delimiter echoed\", match(cmd, \"write-output\\s+ok(quoted|enc)\\b\"), \"probe word written\", match(cmd, \"(^|[\\s\\x22\\x27\\x5c/=])zz\\d{3,}\"), \"zz and a number named in a command\"), detail = process\n| append [| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Filesystem where (Filesystem.file_name=\"zz*\" OR Filesystem.file_name=\"artx*\") Filesystem.action IN (\"created\",\"modified\") by Filesystem.dest Filesystem.file_path Filesystem.file_name | rename Filesystem.* AS * | eval name = lower(file_name) | eval signal = case(match(name, \"^zz\\d{3,}\"), \"zz and a number file written\", match(name, \"^zz.*\\.jsp\\z\"), \"zz JSP file written\", match(name, \"^artx\"), \"artx file written\"), detail = file_path . \" \" . file_name]\n| where isnotnull(signal)\n| eval dest = lower(dest)\n| stats sum(count) AS events values(signal) AS signals values(detail) AS details min(first) AS first_seen max(last) AS last_seen BY dest\n| eval signal_count = mvcount(signals), details = mvindex(details, 0, 9)\n| sort 0 - signal_count first_seen\n| convert ctime(first_seen) ctime(last_seen)\n| table first_seen last_seen dest signal_count signals events details",
+        "earliest": "-30d@d",
+        "latest": "now",
+        "placeholders": [],
+        "accelerated_data_models": [
+          "Endpoint"
+        ],
+        "lookups": [],
+        "baselines": []
+      }
+    },
+    {
+      "id": "H-AGT-092",
+      "kind": "hunt",
+      "title": "Status markers prefixed ARTEX- or NEMESIIS- in a command",
+      "description": "In the exploitation of CVE-2026-142748, several vendors saw one kit print status lines with an ARTEX- prefix. eSentire (2026-12-10): \"the stager output carried ARTEX-P5 status markers\". Blackpoint Cyber (2026-12-09, updated 2026-12-10) lists markers \"prefixed with ARTEX-AVK-\" and says they \"bear similarities to activity APG associates with ARTEX tooling, though the connection remains preliminary\". Cynet (2026-12-10) lists ARTEX-FLEET-REUSE|, ARTEX-FLEET-DL| and four more, and says \"naming markers alone are not hardcoded in upstream ARTEX source code\". Two vendors reject the reading. Acronis (2026-12-10): \"we found no link beyond the name: the current version of the platform's code does not emit these status lines\". Field Effect (2026-12-10): \"The ARTEX-P5- marker is not evidence that a particular AI framework executed the commands.\" So a row here says the marker was seen and says nothing of which tool wrote it. Cynet also gives the wrapper the same intrusions end a command with, \"echo NEMESIIS-END\", which names the vulnerability and no framework. Listed per host: the commands carrying ARTEX-P5-, ARTEX-AVK-, ARTEX-FLEET- or NEMESIIS-END, and the processes that started them. The window is 30 days, this pack's choice. No threshold is applied. ATT&CK T1059.003, T1190.",
+      "data_sources": [
+        "endpoint process events (EDR or Sysmon)"
+      ],
+      "attack_techniques": [
+        "T1059.003",
+        "T1190"
+      ],
+      "platforms": [
+        "sentinel",
+        "splunk"
+      ],
+      "source_files": [
+        "examples/agentic-ai-attacks/hunting.kql",
+        "examples/agentic-ai-attacks/splunk-hunting.conf"
+      ],
+      "sentinel": {
+        "query": "DeviceProcessEvents\n| where TimeGenerated > ago(30d)\n| where ProcessCommandLine contains \"ARTEX-P5-\" or ProcessCommandLine contains \"ARTEX-AVK-\" or ProcessCommandLine contains \"ARTEX-FLEET-\"\n     or ProcessCommandLine contains \"NEMESIIS-END\"\n| extend Cmd = tolower(ProcessCommandLine)\n| extend Signal = case(Cmd contains \"artex-p5-\", \"ARTEX-P5- marker\",\n                       Cmd contains \"artex-avk-\", \"ARTEX-AVK- marker\",\n                       Cmd contains \"artex-fleet-\", \"ARTEX-FLEET- marker\",\n                       \"NEMESIIS-END wrapper\")\n| summarize Events = count(), Signals = make_set(Signal), Parents = make_set(tolower(InitiatingProcessFileName), 5),\n            Details = make_set(ProcessCommandLine, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n            by Host = tolower(DeviceName)\n| extend SignalCount = array_length(Signals)\n| order by SignalCount desc, FirstSeen asc",
+        "notes": "In the exploitation of CVE-2026-142748, several vendors saw one kit print status lines with an\nARTEX- prefix. eSentire (2026-12-10): \"the stager output carried ARTEX-P5 status markers\".\nBlackpoint Cyber (2026-12-09, updated 2026-12-10) lists markers \"prefixed with ARTEX-AVK-\" and\nsays they \"bear similarities to activity APG associates with ARTEX tooling, though the\nconnection remains preliminary\". Cynet (2026-12-10) lists ARTEX-FLEET-REUSE|, ARTEX-FLEET-DL|\nand four more, and says \"naming markers alone are not hardcoded in upstream ARTEX source code\".\nTwo vendors reject the reading. Acronis (2026-12-10): \"we found no link beyond the name: the\ncurrent version of the platform's code does not emit these status lines\". Field Effect\n(2026-12-10): \"The ARTEX-P5- marker is not evidence that a particular AI framework executed the\ncommands.\" So a row here says the marker was seen and says nothing of which tool wrote it.\nCynet also gives the wrapper the same intrusions end a command with, \"echo NEMESIIS-END\", which\nnames the vulnerability and no framework. Listed per host: the commands carrying ARTEX-P5-,\nARTEX-AVK-, ARTEX-FLEET- or NEMESIIS-END, and the processes that started them. The window is 30\ndays, this pack's choice. No threshold is applied. ATT&CK T1059.003, T1190.",
+        "placeholders": []
+      },
+      "splunk": {
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where (Processes.process=\"*ARTEX-P5-*\" OR Processes.process=\"*ARTEX-AVK-*\" OR Processes.process=\"*ARTEX-FLEET-*\" OR Processes.process=\"*NEMESIIS-END*\") by Processes.dest Processes.parent_process_name Processes.process\n| rename Processes.* AS *\n| eval cmd = lower(process)\n| eval signal = case(like(cmd, \"%artex-p5-%\"), \"ARTEX-P5- marker\", like(cmd, \"%artex-avk-%\"), \"ARTEX-AVK- marker\", like(cmd, \"%artex-fleet-%\"), \"ARTEX-FLEET- marker\", like(cmd, \"%nemesiis-end%\"), \"NEMESIIS-END wrapper\")\n| where isnotnull(signal)\n| eval dest = lower(dest), parent = lower(parent_process_name)\n| stats sum(count) AS events values(signal) AS signals values(parent) AS parents values(process) AS details min(first) AS first_seen max(last) AS last_seen BY dest\n| eval signal_count = mvcount(signals), parents = mvindex(parents, 0, 4), details = mvindex(details, 0, 9)\n| sort 0 - signal_count first_seen\n| convert ctime(first_seen) ctime(last_seen)\n| table first_seen last_seen dest signal_count signals parents events details",
+        "earliest": "-30d@d",
+        "latest": "now",
+        "placeholders": [],
+        "accelerated_data_models": [
+          "Endpoint"
+        ],
+        "lookups": [],
+        "baselines": []
+      }
+    },
+    {
+      "id": "H-AGT-093",
+      "kind": "hunt",
+      "title": "An IIS worker or SQL Server process starting a command shell",
+      "description": "Microsoft (2026-12-11) describes ARTEX on IIS servers exploited through CVE-2026-142748: the worker process w3wp.exe launched the ASP.NET compiler and \"about one second later, launched a command process\"; then \"Configuration searches targeted application settings, including machineKey\", and on another server it \"attempted to retrieve and use PrintSpoofer and GodPotato\". Huntress (2026-12-07), on an incident of 27 November it assessed as related to ARTEX: \"the Microsoft SQL Server process (sqlservr.exe) on a host spawned Windows Command Prompt (cmd.exe) processes running as NT AUTHORITY\\SYSTEM\", several of them \"powershell -NoProfile -EncodedCommand\". H-AGT-086 reads the same shape under a Java server. Listed per host: every cmd.exe, powershell.exe or pwsh.exe started by w3wp.exe or sqlservr.exe, with a signal for a command that names machineKey, one that names PrintSpoofer or GodPotato, and one that passes PowerShell an encoded command. Some applications start a shell from IIS, and xp_cmdshell does from SQL Server, in ordinary work: read which host it is and SignalCount before the commands. Huntress counts \"more than 270 commands in under an hour\" in one incident; no threshold is applied here, and Commands is there to be read. The window is 14 days, this pack's choice. ATT&CK T1190, T1059.003, T1059.001, T1068.",
+      "data_sources": [
+        "endpoint process events (EDR or Sysmon)"
+      ],
+      "attack_techniques": [
+        "T1190",
+        "T1059.003",
+        "T1059.001",
+        "T1068"
+      ],
+      "platforms": [
+        "sentinel",
+        "splunk"
+      ],
+      "source_files": [
+        "examples/agentic-ai-attacks/hunting.kql",
+        "examples/agentic-ai-attacks/splunk-hunting.conf"
+      ],
+      "sentinel": {
+        "query": "DeviceProcessEvents\n| where TimeGenerated > ago(14d)\n| where InitiatingProcessFileName in~ (\"w3wp.exe\", \"sqlservr.exe\")\n| where FileName in~ (\"cmd.exe\", \"powershell.exe\", \"pwsh.exe\")\n| extend Cmd = tolower(ProcessCommandLine)\n| extend Signal = case(Cmd contains \"machinekey\", \"machineKey named\",\n                       Cmd contains \"printspoofer\" or Cmd contains \"godpotato\", \"privilege tool named\",\n                       Cmd contains \"-encodedcommand\", \"encoded PowerShell\",\n                       \"shell started\")\n| summarize Commands = count(), Signals = make_set(Signal), Parents = make_set(tolower(InitiatingProcessFileName), 2),\n            Details = make_set(ProcessCommandLine, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)\n            by Host = tolower(DeviceName)\n| extend SignalCount = array_length(Signals)\n| order by SignalCount desc, Commands desc",
+        "notes": "Microsoft (2026-12-11) describes ARTEX on IIS servers exploited through CVE-2026-142748: the\nworker process w3wp.exe launched the ASP.NET compiler and \"about one second later, launched a\ncommand process\"; then \"Configuration searches targeted application settings, including\nmachineKey\", and on another server it \"attempted to retrieve and use PrintSpoofer and\nGodPotato\". Huntress (2026-12-07), on an incident of 27 November it assessed as related to\nARTEX: \"the Microsoft SQL Server process (sqlservr.exe) on a host spawned Windows Command Prompt\n(cmd.exe) processes running as NT AUTHORITY\\SYSTEM\", several of them \"powershell -NoProfile\n-EncodedCommand\". H-AGT-086 reads the same shape under a Java server. Listed per host: every\ncmd.exe, powershell.exe or pwsh.exe started by w3wp.exe or sqlservr.exe, with a signal for a\ncommand that names machineKey, one that names PrintSpoofer or GodPotato, and one that passes\nPowerShell an encoded command. Some applications start a shell from IIS, and xp_cmdshell does\nfrom SQL Server, in ordinary work: read which host it is and SignalCount before the commands.\nHuntress counts \"more than 270 commands in under an hour\" in one incident; no threshold is\napplied here, and Commands is there to be read. The window is 14 days, this pack's choice.\nATT&CK T1190, T1059.003, T1059.001, T1068.",
+        "placeholders": []
+      },
+      "splunk": {
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where Processes.parent_process_name IN (\"w3wp.exe\",\"sqlservr.exe\") Processes.process_name IN (\"cmd.exe\",\"powershell.exe\",\"pwsh.exe\") by Processes.dest Processes.parent_process_name Processes.process\n| rename Processes.* AS *\n| eval cmd = lower(process)\n| eval signal = case(like(cmd, \"%machinekey%\"), \"machineKey named\", like(cmd, \"%printspoofer%\") OR like(cmd, \"%godpotato%\"), \"privilege tool named\", like(cmd, \"%-encodedcommand%\"), \"encoded PowerShell\", true(), \"shell started\")\n| eval dest = lower(dest), parent = lower(parent_process_name)\n| stats sum(count) AS commands values(signal) AS signals values(parent) AS parents values(process) AS details min(first) AS first_seen max(last) AS last_seen BY dest\n| eval signal_count = mvcount(signals), details = mvindex(details, 0, 9)\n| sort 0 - signal_count - commands\n| convert ctime(first_seen) ctime(last_seen)\n| table first_seen last_seen dest signal_count signals parents commands details",
+        "earliest": "-14d@d",
+        "latest": "now",
+        "placeholders": [],
+        "accelerated_data_models": [
+          "Endpoint"
+        ],
+        "lookups": [],
+        "baselines": []
+      }
+    },
+    {
+      "id": "H-AGT-094",
+      "kind": "hunt",
+      "title": "Requests for the web shells and with the user agent of the NemesIIS intrusions",
+      "description": "Infrawatch (2026-12-11) reports web shells on 81 US government servers in under 13 hours through CVE-2026-142748, by an actor it assesses \"almost certainly used ARTEX or a fork\". Its indicator table gives the user agent nemesiis-cve-2026-142748-poc, \"Exploit harness, inherited from the public proof of concept\"; the file names g<10 hex-digits>.aspx and *.q7x, \"Hidden web-shell in the web folder, about 1.5 KB\"; and advises to \"check the application's configuration for an unfamiliar page extension such as .q7x\". Listed per source address: requests with that user agent, requests for a page named g and ten hexadecimal digits ending .aspx, and requests for a page ending .q7x, with the sites asked and the answers. The user agent is the public proof of concept's, so any tester of the vulnerability sends it: it shows an attempt, and the two page names show a shell being used. The table's response header X-NemesIIS and its body markers are not in a web log and are not read. Its second user agent, a bare \"Mozilla/5.0 (Windows NT 10.0; Win64; x64)\", is not read alone: it is too common to list. The window is 30 days, this pack's choice. No threshold is applied. Read the direction column as in H-AGT-074. A request whose source reads \"none\" or \"unknown\" is left out, as the KQL hunt leaves out an empty one (the header says where the two words come from). ATT&CK T1190, T1505.003.",
+      "data_sources": [
+        "web access logs (web server, reverse proxy, load balancer or WAF)"
+      ],
+      "attack_techniques": [
+        "T1190",
+        "T1505.003"
+      ],
+      "platforms": [
+        "sentinel",
+        "splunk"
+      ],
+      "source_files": [
+        "examples/agentic-ai-attacks/hunting.kql",
+        "examples/agentic-ai-attacks/splunk-hunting.conf"
+      ],
+      "sentinel": {
+        "query": "_Im_WebSession(starttime=ago(30d))\n| where isnotempty(SrcIpAddr)\n| where HttpUserAgent contains \"nemesiis-cve-2026-142748-poc\" or Url contains \".q7x\" or Url contains \".aspx\"\n| extend U = tolower(Url)\n| extend Signal = case(HttpUserAgent contains \"nemesiis-cve-2026-142748-poc\", \"proof-of-concept user agent\",\n                       U matches regex @\"/g[0-9a-f]{10}\\.aspx([?#]|$)\", \"request for a g and ten hex digits ASPX page\",\n                       U matches regex @\"\\.q7x([?#]|$)\", \"request for a .q7x page\",\n                       \"\")\n| where Signal != \"\"\n| extend Site = tolower(coalesce(DstHostname, DstIpAddr))\n| summarize Requests = count(), Signals = make_set(Signal), Sites = dcount(Site), SiteSample = make_set(Site, 5),\n            Statuses = make_set(EventResultDetails, 5), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr\n| extend Direction = iff(ipv4_is_private(SrcIpAddr) == true, \"from a client of yours\", \"from an outside client\")\n| project FirstSeen, LastSeen, Direction, SrcIpAddr, Requests, Signals, Sites, SiteSample, Statuses\n| order by Direction asc, Requests desc",
+        "notes": "Infrawatch (2026-12-11) reports web shells on 81 US government servers in under 13 hours through\nCVE-2026-142748, by an actor it assesses \"almost certainly used ARTEX or a fork\". Its indicator\ntable gives the user agent nemesiis-cve-2026-142748-poc, \"Exploit harness, inherited from the\npublic proof of concept\"; the file names g<10 hex-digits>.aspx and *.q7x, \"Hidden web-shell in\nthe web folder, about 1.5 KB\"; and advises to \"check the application's configuration for an\nunfamiliar page extension such as .q7x\". Listed per source address: requests with that user\nagent, requests for a page named g and ten hexadecimal digits ending .aspx, and requests for a\npage ending .q7x, with the sites asked and the answers. The user agent is the public proof of\nconcept's, so any tester of the vulnerability sends it: it shows an attempt, and the two page\nnames show a shell being used. The table's response header X-NemesIIS and its body markers are\nnot in a web log and are not read. Its second user agent, a bare \"Mozilla/5.0 (Windows NT 10.0;\nWin64; x64)\", is not read alone: it is too common to list. The window is 30 days, this pack's\nchoice. No threshold is applied. Read the direction column as in H-AGT-074. ATT&CK T1190,\nT1505.003.",
+        "placeholders": []
+      },
+      "splunk": {
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last values(Web.status) AS statuses from datamodel=Web.Web where (Web.http_user_agent=\"*nemesiis-cve-2026-142748-poc*\" OR Web.url=\"*.q7x*\" OR Web.url=\"*.aspx*\") by Web.src Web.dest Web.url Web.http_user_agent\n| rename Web.* AS *\n| where src!=\"none\" AND src!=\"unknown\"\n| eval u = lower(url)\n| eval signal = case(like(lower(http_user_agent), \"%nemesiis-cve-2026-142748-poc%\"), \"proof-of-concept user agent\", match(u, \"/g[0-9a-f]{10}\\.aspx([?#]|\\z)\"), \"request for a g and ten hex digits ASPX page\", match(u, \"\\.q7x([?#]|\\z)\"), \"request for a .q7x page\")\n| where isnotnull(signal)\n| stats sum(count) AS requests values(signal) AS signals dc(dest) AS sites values(dest) AS site_sample values(statuses) AS statuses min(first) AS first_seen max(last) AS last_seen BY src\n| eval direction = if(cidrmatch(\"10.0.0.0/8\", src) OR cidrmatch(\"172.16.0.0/12\", src) OR cidrmatch(\"192.168.0.0/16\", src), \"from a client of yours\", \"from an outside client\"), site_sample = mvindex(site_sample, 0, 4), statuses = mvindex(statuses, 0, 4)\n| sort 0 direction - requests\n| convert ctime(first_seen) ctime(last_seen)\n| table first_seen last_seen direction src requests signals sites site_sample statuses",
+        "earliest": "-30d@d",
+        "latest": "now",
+        "placeholders": [],
+        "accelerated_data_models": [
+          "Web"
+        ],
+        "lookups": [],
+        "baselines": []
+      }
+    },
+    {
+      "id": "H-AGT-095",
+      "kind": "hunt",
+      "title": "Check-ins in the default request shape of the Oktos framework",
+      "description": "SOCRadar (2026-12-16) describes Oktos, \"a Chinese-developed post-exploitation AOF\" with \"A built-in MCP server and native LLM integration\", seen in two intrusion sets. Because it runs most commands in memory, SOCRadar says, \"this approach helps bypass endpoint detection rules that rely on parent-child process trees\", which leaves the network. Its default HTTP profile checks in with \"https://www.google.com/ as the referrer, the victim hostname inside the Cookie header under the SESSID key\" at one of four addresses: /v1/status, /favicon.ico, /static/logo.png or /jquery-3.3.1.min.js, each followed by \"?_={timestamp}[0-9]{9}&cb=[a-z0-9]{4}\". Listed per client and site: requests for one of those four paths with that query, a number of ten or more digits and a four-character cb. SOCRadar says profiles are \"highly modular and customizable\": this reads the default, and a changed profile is not seen. A proxy that does not record the query string sees none of it. Cache-busting queries of this general kind are common on real sites; the four paths with exactly this pair of parameters are what is read, and the same client asking the same site many times is what to look for. No threshold is applied. The window is 14 days, this pack's choice. A request whose source reads \"none\" or \"unknown\" is left out, as the KQL hunt leaves out an empty one (the header says where the two words come from). ATT&CK T1071.001.",
+      "data_sources": [
+        "web access logs (web server, reverse proxy, load balancer or WAF)"
+      ],
+      "attack_techniques": [
+        "T1071.001"
+      ],
+      "platforms": [
+        "sentinel",
+        "splunk"
+      ],
+      "source_files": [
+        "examples/agentic-ai-attacks/hunting.kql",
+        "examples/agentic-ai-attacks/splunk-hunting.conf"
+      ],
+      "sentinel": {
+        "query": "_Im_WebSession(starttime=ago(14d))\n| where isnotempty(SrcIpAddr)\n| where Url contains \"?_=\" and Url contains \"&cb=\"\n| extend U = tolower(Url)\n| where U matches regex @\"/(v1/status|favicon\\.ico|static/logo\\.png|jquery-3\\.3\\.1\\.min\\.js)\\?_=\\d{10,}&cb=[a-z0-9]{4}$\"\n| extend Site = tolower(coalesce(DstHostname, DstIpAddr))\n| extend Path = extract(@\"(/v1/status|/favicon\\.ico|/static/logo\\.png|/jquery-3\\.3\\.1\\.min\\.js)\\?_=\", 1, U)\n| summarize Requests = count(), Paths = make_set(Path), UserAgents = make_set(HttpUserAgent, 3),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr, Site\n| extend PathCount = array_length(Paths)\n| order by PathCount desc, Requests desc",
+        "notes": "SOCRadar (2026-12-16) describes Oktos, \"a Chinese-developed post-exploitation AOF\" with \"A\nbuilt-in MCP server and native LLM integration\", seen in two intrusion sets. Because it runs\nmost commands in memory, SOCRadar says, \"this approach helps bypass endpoint detection rules\nthat rely on parent-child process trees\", which leaves the network. Its default HTTP profile\nchecks in with \"https://www.google.com/ as the referrer, the victim hostname inside the Cookie\nheader under the SESSID key\" at one of four addresses: /v1/status, /favicon.ico,\n/static/logo.png or /jquery-3.3.1.min.js, each followed by \"?_={timestamp}[0-9]{9}&cb=[a-z0-9]{4}\".\nListed per client and site: requests for one of those four paths with that query, a number of\nten or more digits and a four-character cb. SOCRadar says profiles are \"highly modular and\ncustomizable\": this reads the default, and a changed profile is not seen. A proxy that does not\nrecord the query string sees none of it. Cache-busting queries of this general kind are common\non real sites; the four paths with exactly this pair of parameters are what is read, and the\nsame client asking the same site many times is what to look for. No threshold is applied. The\nwindow is 14 days, this pack's choice. ATT&CK T1071.001.",
+        "placeholders": []
+      },
+      "splunk": {
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Web.Web where Web.url=\"*?_=*&cb=*\" by Web.src Web.dest Web.url Web.http_user_agent\n| rename Web.* AS *\n| where src!=\"none\" AND src!=\"unknown\"\n| eval u = lower(url)\n| where match(u, \"/(v1/status|favicon\\.ico|static/logo\\.png|jquery-3\\.3\\.1\\.min\\.js)\\?_=\\d{10,}&cb=[a-z0-9]{4}\\z\")\n| rex field=u \"(?<path>/v1/status|/favicon\\.ico|/static/logo\\.png|/jquery-3\\.3\\.1\\.min\\.js)\\?_=\"\n| eval site = lower(dest)\n| stats sum(count) AS requests values(path) AS paths values(http_user_agent) AS user_agents min(first) AS first_seen max(last) AS last_seen BY src site\n| eval path_count = mvcount(paths), user_agents = mvindex(user_agents, 0, 2)\n| sort 0 - path_count - requests\n| convert ctime(first_seen) ctime(last_seen)\n| table first_seen last_seen src site path_count paths requests user_agents",
+        "earliest": "-14d@d",
+        "latest": "now",
+        "placeholders": [],
+        "accelerated_data_models": [
+          "Web"
+        ],
+        "lookups": [],
+        "baselines": []
+      }
+    },
+    {
+      "id": "H-AGT-096",
+      "kind": "hunt",
+      "title": "Requests in the shape of the collector in the DEUTZ updater compromise",
+      "description": "Microsoft (2026-12-14) reports a supply-chain attack through the update tool of DEUTZ's SerDia diagnostic software \"affecting hundreds\", which it assesses \"was conducted using an AOF, potentially ARTEX-derived, though we have lower confidence in attributing the activity to a specific framework\", adding that \"iterative scripts and naming patterns alone do not prove that an agentic framework directed the operation\". The collector it prints sits under a folder named zz9911b on the vendor's own site, with pages c.php, b.php, g.php and p.ps1, and receives requests whose query is \"?h=<host>_<tag>_p<part>&t=v10\" or the same ending \"&t=f10\". Its advice: \"Review proxy logs for POST requests to the collector path; do not rely on domain contacts or done10.txt as evidence of data loss\", because \"The collector domain also serves legitimate software\". Listed per client: requests whose path holds a folder named zz, three or more digits and b with a one-letter page ending .php or .ps1, and requests whose query carries h= ending _p and a number, followed by t= and v or f and a number, with the sites, the methods and the count. Reading the folder as zz and any three or more digits, on any site, is this pack's reading: Microsoft prints zz9911b and, from passive DNS it did not confirm, zz9977b. The domain is not read, on Microsoft's advice. The indicator rows hold the paths and the file hashes it prints. The window is 60 days, this pack's choice, to reach before the first report of 2026-12-04. No threshold is applied. A request whose source reads \"none\" or \"unknown\" is left out, as the KQL hunt leaves out an empty one (the header says where the two words come from). ATT&CK T1195.002, T1041.",
+      "data_sources": [
+        "web access logs (web server, reverse proxy, load balancer or WAF)"
+      ],
+      "attack_techniques": [
+        "T1195.002",
+        "T1041"
+      ],
+      "platforms": [
+        "sentinel",
+        "splunk"
+      ],
+      "source_files": [
+        "examples/agentic-ai-attacks/hunting.kql",
+        "examples/agentic-ai-attacks/splunk-hunting.conf"
+      ],
+      "sentinel": {
+        "query": "_Im_WebSession(starttime=ago(60d))\n| where isnotempty(SrcIpAddr)\n| where Url contains \"/zz\" or Url contains \"&t=\"\n| extend U = tolower(Url)\n| extend Signal = case(U matches regex @\"/zz\\d{3,}b/[a-z]\\.(php|ps1)([?#]|$)\", \"request to a zz collector folder\",\n                       U matches regex @\"[?&]h=[^&]*_p\\d+&t=[vf]\\d+\", \"upload query\",\n                       \"\")\n| where Signal != \"\"\n| extend Site = tolower(coalesce(DstHostname, DstIpAddr))\n| summarize Requests = count(), Signals = make_set(Signal), Methods = make_set(HttpRequestMethod, 4), SiteSample = make_set(Site, 5),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr\n| extend SignalCount = array_length(Signals)\n| order by SignalCount desc, Requests desc",
+        "notes": "Microsoft (2026-12-14) reports a supply-chain attack through the update tool of DEUTZ's SerDia\ndiagnostic software \"affecting hundreds\", which it assesses \"was conducted using an AOF,\npotentially ARTEX-derived, though we have lower confidence in attributing the activity to a\nspecific framework\", adding that \"iterative scripts and naming patterns alone do not prove that\nan agentic framework directed the operation\". The collector it prints sits under a folder named\nzz9911b on the vendor's own site, with pages c.php, b.php, g.php and p.ps1, and receives\nrequests whose query is \"?h=<host>_<tag>_p<part>&t=v10\" or the same ending \"&t=f10\". Its advice:\n\"Review proxy logs for POST requests to the collector path; do not rely on domain contacts or\ndone10.txt as evidence of data loss\", because \"The collector domain also serves legitimate\nsoftware\". Listed per client: requests whose path holds a folder named zz, three or more digits\nand b with a one-letter page ending .php or .ps1, and requests whose query carries h= ending\n_p and a number, followed by t= and v or f and a number, with the sites, the methods and the\ncount. Reading the folder as zz and any three or more digits, on any site, is this pack's\nreading: Microsoft prints zz9911b and, from passive DNS it did not confirm, zz9977b. The domain\nis not read, on Microsoft's advice. The indicator rows hold the paths and the file hashes it\nprints. The window is 60 days, this pack's choice, to reach before the first report of\n2026-12-04. No threshold is applied. ATT&CK T1195.002, T1041.",
+        "placeholders": []
+      },
+      "splunk": {
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Web.Web where (Web.url=\"*/zz*\" OR Web.url=\"*&t=*\") by Web.src Web.dest Web.url Web.http_method\n| rename Web.* AS *\n| where src!=\"none\" AND src!=\"unknown\"\n| eval u = lower(url)\n| eval signal = case(match(u, \"/zz\\d{3,}b/[a-z]\\.(php|ps1)([?#]|\\z)\"), \"request to a zz collector folder\", match(u, \"[?&]h=[^&]*_p\\d+&t=[vf]\\d+\"), \"upload query\")\n| where isnotnull(signal)\n| stats sum(count) AS requests values(signal) AS signals values(http_method) AS methods values(dest) AS site_sample min(first) AS first_seen max(last) AS last_seen BY src\n| eval signal_count = mvcount(signals), methods = mvindex(methods, 0, 3), site_sample = mvindex(site_sample, 0, 4)\n| sort 0 - signal_count - requests\n| convert ctime(first_seen) ctime(last_seen)\n| table first_seen last_seen src signal_count signals requests methods site_sample",
+        "earliest": "-60d@d",
+        "latest": "now",
+        "placeholders": [],
+        "accelerated_data_models": [
+          "Web"
+        ],
+        "lookups": [],
+        "baselines": []
+      }
+    },
+    {
       "id": "R-B-AGT-002",
       "kind": "rule",
       "title": "Machine-regular request cadence",
@@ -3372,7 +3596,7 @@
         "examples/agentic-ai-attacks/splunk-savedsearches.conf"
       ],
       "sentinel": {
-        "description": "A request carrying a user-agent compiled into ARTEX (artex-enrich/1.0, Mozilla/5.0 (spa-api-recon[ spider])), the Norma agent engine (norma/0.4), Hexstrike-AI, CyberStrikeAI or PentAGI. Read from the frameworks' source; confirmed in the wild by AhnLab and Wiz. Operators can change these. Unit 42 (2026-10-30) adds two self-describing agent strings; WorkOS (2026-11-06) published three more ARTEX defaults (ArtEx/1.0, infra-hunt/1.0, verify-911-probe/1.0). F5 Labs (2026-11-23) lists 46 user-agents it tied to ARTEX, made up by the agent per task; 44 carry the name, so the name at the start of a word is matched too. Wiz's Black October list (Bitrise, Barracuda) adds a family that declares itself authorized or read-only (pentest-probe, authorized-pentest, authorized-security-research, research-readonly, read-only-audit); a real tester may send such a string, so this alerts and never blocks. Elastic's prebuilt rule (2026-11-26) adds the AntiFox and ScopeWeaver forks (antifox-enrich/1.0, scopeweaver), and HexStrike's exploit generator writes Mozilla/5.0 (Compatible Exploit) into the web exploits it builds (hexstrike_server.py). Arctic Wolf Labs (2026-12-02) lists eighteen user-agents in its indicator table, each under ARTEX, CAIRN, CyberStrikeAI or PentAGI. Thirteen of them neither carry the ARTEX name nor are called defaults there, and those are matched here (PterodactylScan/2.0, c211-gitprobe/1.0, PHP2Shell/1.0.0, AK47-HTTP-Probe/1.0, BifrostBaseline/1.0 and eight more, each a row in iocs.csv). The table calls two of the thirteen task-specific, says a third resembles a task-specific objective, and gives no block instruction, so they are matched from the start of the header and alert only. Status: needs_validation.",
+        "description": "A request carrying a user-agent compiled into ARTEX (artex-enrich/1.0, Mozilla/5.0 (spa-api-recon[ spider])), the Norma agent engine (norma/0.4), Hexstrike-AI, CyberStrikeAI or PentAGI. Read from the frameworks' source; confirmed in the wild by AhnLab and Wiz. Operators can change these. Unit 42 (2026-10-30) adds two self-describing agent strings; WorkOS (2026-11-05) published three more ARTEX defaults (ArtEx/1.0, infra-hunt/1.0, verify-911-probe/1.0). F5 Labs (2026-11-23) lists 46 user-agents it tied to ARTEX, made up by the agent per task; 44 carry the name, so the name at the start of a word is matched too. Wiz's Black October list (Bitrise, Barracuda) adds a family that declares itself authorized or read-only (pentest-probe, authorized-pentest, authorized-security-research, research-readonly, read-only-audit); a real tester may send such a string, so this alerts and never blocks. Elastic's prebuilt rule (2026-11-26) adds the AntiFox and ScopeWeaver forks (antifox-enrich/1.0, scopeweaver), and HexStrike's exploit generator writes Mozilla/5.0 (Compatible Exploit) into the web exploits it builds (hexstrike_server.py). Arctic Wolf Labs (2026-12-02) lists eighteen user-agents in its indicator table, each under ARTEX, CAIRN, CyberStrikeAI or PentAGI. Thirteen of them neither carry the ARTEX name nor are called defaults there, and those are matched here (PterodactylScan/2.0, c211-gitprobe/1.0, PHP2Shell/1.0.0, AK47-HTTP-Probe/1.0, BifrostBaseline/1.0 and eight more, each a row in iocs.csv). The table calls two of the thirteen task-specific, says a third resembles a task-specific objective, and gives no block instruction, so they are matched from the start of the header and alert only. Status: needs_validation.",
         "severity": "Medium",
         "tactics": [
           "Reconnaissance"
@@ -4404,7 +4628,7 @@
       "id": "W-AGT-001",
       "kind": "waf_rule",
       "title": "Framework user-agents",
-      "description": "Framework user-agents: `artex-enrich/`, `compatible; ArtEx/`, `infra-hunt/`, `verify-911-probe/`, `spa-api-recon`, `security-testing; authorized`, `recon-audit`, `HexStrike-`, `CyberStrikeAI`, `PentAGI/`, `tcp_beacon`, `antifox-enrich/` (ARTEX's AntiFox fork), `Compatible Exploit` (written by HexStrike's exploit generator into the scripts it builds). Also the name `artex`, in any case, as a word (not after a letter; followed by the end, a non-letter, or `probe` or `bot`): the agent makes up a user-agent per task and 44 of the 46 that F5 Labs lists carry the name",
+      "description": "Framework user-agents: `artex-enrich/`, `compatible; ArtEx/`, `infra-hunt/`, `verify-911-probe/`, `spa-api-recon`, `security-testing; authorized`, `recon-audit`, `HexStrike-`, `CyberStrikeAI`, `PentAGI/`, `tcp_beacon`, `antifox-enrich/` (ARTEX's AntiFox fork), `artex-recon` (Unit 42's list of 2026-12-15; the name rule refuses it too), `Compatible Exploit` (written by HexStrike's exploit generator into the scripts it builds). Also the name `artex`, in any case, as a word (not after a letter; followed by the end, a non-letter, or `probe` or `bot`): the agent makes up a user-agent per task and 44 of the 46 that F5 Labs lists carry the name",
       "data_sources": [
         "HTTP requests, inline at a WAF or reverse proxy"
       ],
@@ -4424,7 +4648,7 @@
       "waf": {
         "where": "User-Agent header",
         "threshold": "",
-        "evidence": "Framework source code; WorkOS 2026-11-06; Unit 42 2026-10-30; Wiz 2026-10-22; F5 Labs 2026-11-23 (appendix); Elastic detection rule 2026-11-26 (`antifox-enrich/`)",
+        "evidence": "Framework source code; WorkOS 2026-11-05; Unit 42 2026-10-30; Wiz 2026-10-22; F5 Labs 2026-11-23 (appendix); Elastic detection rule 2026-11-26 (`antifox-enrich/`); Unit 42 2026-12-15 (`artex-recon`)",
         "false_positive_risk": "Low. An authorized tester running a default build will be blocked too; that is a finding, not a false positive. The name rule is the exception: medium. It does not match SmartExchange or ArtExpo, but any product whose name is exactly that word would be refused, and six refusals box the address. Akamai's wildcard version cannot say what may follow the name, so it ships as a separate alert rule (W-AGT-001b). F5's caveat: the agent changes the header when blocked.",
         "engines": [
           "modsecurity",
@@ -4697,8 +4921,8 @@
     {
       "id": "W-AGT-010",
       "kind": "waf_rule",
-      "title": "41 source addresses, including the eight Storm-3358 ARTEX and C2 servers Microsoft ...",
-      "description": "41 source addresses, including the eight Storm-3358 ARTEX and C2 servers Microsoft published on 2026-11-06",
+      "title": "43 source addresses, including the eight Storm-3358 ARTEX and C2 servers Microsoft ...",
+      "description": "43 source addresses, including the eight Storm-3358 ARTEX and C2 servers Microsoft published on 2026-11-06",
       "data_sources": [
         "HTTP requests, inline at a WAF or reverse proxy"
       ],
@@ -5183,7 +5407,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5234,7 +5458,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5247,7 +5471,7 @@
         ],
         "atlas": [
           "AML.T0051.001 LLM Prompt Injection: Indirect",
-          "AML.T0053 LLM Plugin Compromise"
+          "AML.T0053 AI Agent Tool Invocation"
         ],
         "attack": [
           "T1059 Command and Scripting Interpreter",
@@ -5292,7 +5516,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "critical",
@@ -5303,7 +5527,8 @@
           "network"
         ],
         "atlas": [
-          "AML.T0057 LLM Data Leakage"
+          "AML.T0055 Unsecured Credentials",
+          "AML.T0086 Exfiltration via AI Agent Tool Invocation"
         ],
         "attack": [
           "T1552.001 Unsecured Credentials: Credentials In Files",
@@ -5358,7 +5583,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5367,7 +5592,7 @@
           "tool_call"
         ],
         "atlas": [
-          "AML.T0053 LLM Plugin Compromise"
+          "AML.T0053 AI Agent Tool Invocation"
         ],
         "attack": [
           "T1059.004 Command and Scripting Interpreter: Unix Shell",
@@ -5419,7 +5644,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5427,7 +5652,7 @@
           "tool_manifest"
         ],
         "atlas": [
-          "AML.T0010 ML Supply Chain Compromise",
+          "AML.T0110 AI Agent Tool Poisoning",
           "AML.T0051.001 LLM Prompt Injection: Indirect"
         ],
         "attack": [
@@ -5465,7 +5690,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5473,7 +5698,7 @@
           "tool_manifest"
         ],
         "atlas": [
-          "AML.T0053 LLM Plugin Compromise"
+          "AML.T0110 AI Agent Tool Poisoning"
         ],
         "attack": [
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
@@ -5509,7 +5734,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5517,7 +5742,8 @@
           "tool_manifest"
         ],
         "atlas": [
-          "AML.T0010 ML Supply Chain Compromise"
+          "AML.T0010 Supply Chain Compromise",
+          "AML.T0109 AI Supply Chain Rug Pull"
         ],
         "attack": [
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
@@ -5539,7 +5765,7 @@
       "id": "AAH-008",
       "kind": "agent_hunt",
       "title": "Risky MCP server configuration",
-      "description": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, or names a package one or two edits away from a well-known one. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
+      "description": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, names a package one or two edits away from a well-known one, or names a release an advisory lists as malicious. A settings or tasks file that runs a command when a session or folder opens is read too, since a cloned repository can carry one. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
       "data_sources": [
         "MCP client configuration files (.mcp.json, claude_desktop_config.json and the like)"
       ],
@@ -5552,7 +5778,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5560,7 +5786,7 @@
           "config"
         ],
         "atlas": [
-          "AML.T0010 ML Supply Chain Compromise"
+          "AML.T0010.005 Supply Chain Compromise: AI Agent Tool"
         ],
         "attack": [
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain",
@@ -5576,9 +5802,10 @@
         ],
         "false_positives": [
           "Local development servers run from a checkout.",
-          "A credential given as a reference (`${VAR}`, `${input:id}`, `op://...`, a secret manager's resource name) or a placeholder left from documentation is not in the file and is not reported."
+          "A credential given as a reference (`${VAR}`, `${input:id}`, `op://...`, a secret manager's resource name) or a placeholder left from documentation is not in the file and is not reported.",
+          "A formatter or linter wired to a hook, which is listed at low so that it can be read."
         ],
-        "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file and a likely typosquat; medium for unpinned packages and images and whole-disk filesystem access; low for tools approved automatically."
+        "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file, a likely typosquat, a known server's name taken from the wrong registry, a release listed as malicious and a hook or task that downloads and runs; medium for unpinned packages and images, whole-disk filesystem access, an unpinned package with a release listed as malicious, and a command that runs when a session or folder opens; low for tools approved automatically and for a hook on another event."
       }
     },
     {
@@ -5598,7 +5825,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5642,7 +5869,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5690,7 +5917,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5740,7 +5967,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5751,7 +5978,8 @@
           "process"
         ],
         "atlas": [
-          "AML.T0057 LLM Data Leakage"
+          "AML.T0085.002 Data from AI Services: Conversation Context and Memory",
+          "AML.T0098 AI Agent Tool Credential Harvesting"
         ],
         "attack": [
           "T1552 Unsecured Credentials",
@@ -5774,10 +6002,10 @@
   ],
   "morpheus": {
     "repository": "kj299/Morpheus",
-    "commit": "8d855fa91ca28f3df1740b786b927acb87cb2e53",
+    "commit": "67944c5c04056f5b84a609df5d718e635193027f",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there",
-    "catalog": "https://github.com/kj299/Morpheus/blob/8d855fa91ca28f3df1740b786b927acb87cb2e53/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+    "catalog": "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
   },
   "baselines": [
     {

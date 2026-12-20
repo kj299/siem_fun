@@ -13,6 +13,7 @@ t "001 ArtEx mixed case" {headers {User-Agent "Mozilla/5.0 (compatible; ArtEx/1.
 t "001 security-testing" {headers {User-Agent "Mozilla/5.0 (security-testing; authorized)"}} 403 W-AGT-001
 t "001 artex-agent (Dragos) by the name rule" {headers {User-Agent artex-agent}} 403 W-AGT-001
 t "001 artex-judge-r121 (Dragos) by the name rule" {headers {User-Agent artex-judge-r121}} 403 W-AGT-001
+t "001 Mozilla/5.0 (artex-recon), from Unit 42's list of 2026-12-15" {headers {User-Agent "Mozilla/5.0 (artex-recon)"}} 403 W-AGT-001
 t "002 webshell manager" {headers {User-Agent "Mozilla/5.0 (compatible; CyberStrikeAI-WebShell/1.0)"}} 403 {W-AGT-001 W-AGT-002}
 t "003 ffuf logged only" {headers {User-Agent "Fuzz Faster U Fool v2.1.0-dev"}} pass W-AGT-003
 t "003 norma/0.4 logged only" {headers {User-Agent norma/0.4}} pass W-AGT-003
