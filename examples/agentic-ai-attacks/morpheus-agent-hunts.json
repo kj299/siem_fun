@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "kj299/Morpheus",
-    "commit": "8d855fa91ca28f3df1740b786b927acb87cb2e53",
+    "commit": "67944c5c04056f5b84a609df5d718e635193027f",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there"
   },
@@ -49,7 +49,7 @@
       ],
       "atlas": [
         "AML.T0051.001 LLM Prompt Injection: Indirect",
-        "AML.T0053 LLM Plugin Compromise"
+        "AML.T0053 AI Agent Tool Invocation"
       ],
       "attack": [
         "T1059 Command and Scripting Interpreter",
@@ -84,7 +84,8 @@
         "network"
       ],
       "atlas": [
-        "AML.T0057 LLM Data Leakage"
+        "AML.T0055 Unsecured Credentials",
+        "AML.T0086 Exfiltration via AI Agent Tool Invocation"
       ],
       "attack": [
         "T1552.001 Unsecured Credentials: Credentials In Files",
@@ -116,7 +117,7 @@
         "tool_call"
       ],
       "atlas": [
-        "AML.T0053 LLM Plugin Compromise"
+        "AML.T0053 AI Agent Tool Invocation"
       ],
       "attack": [
         "T1059.004 Command and Scripting Interpreter: Unix Shell",
@@ -160,7 +161,7 @@
         "tool_manifest"
       ],
       "atlas": [
-        "AML.T0010 ML Supply Chain Compromise",
+        "AML.T0110 AI Agent Tool Poisoning",
         "AML.T0051.001 LLM Prompt Injection: Indirect"
       ],
       "attack": [
@@ -190,7 +191,7 @@
         "tool_manifest"
       ],
       "atlas": [
-        "AML.T0053 LLM Plugin Compromise"
+        "AML.T0110 AI Agent Tool Poisoning"
       ],
       "attack": [
         "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
@@ -218,7 +219,8 @@
         "tool_manifest"
       ],
       "atlas": [
-        "AML.T0010 ML Supply Chain Compromise"
+        "AML.T0010 Supply Chain Compromise",
+        "AML.T0109 AI Supply Chain Rug Pull"
       ],
       "attack": [
         "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
@@ -239,12 +241,12 @@
     {
       "id": "AAH-008",
       "title": "Risky MCP server configuration",
-      "hypothesis": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, or names a package one or two edits away from a well-known one. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
+      "hypothesis": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, names a package one or two edits away from a well-known one, or names a release an advisory lists as malicious. A settings or tasks file that runs a command when a session or folder opens is read too, since a cloned repository can carry one. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
       "data": [
         "config"
       ],
       "atlas": [
-        "AML.T0010 ML Supply Chain Compromise"
+        "AML.T0010.005 Supply Chain Compromise: AI Agent Tool"
       ],
       "attack": [
         "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain",
@@ -261,9 +263,10 @@
       ],
       "false_positives": [
         "Local development servers run from a checkout.",
-        "A credential given as a reference (`${VAR}`, `${input:id}`, `op://...`, a secret manager's resource name) or a placeholder left from documentation is not in the file and is not reported."
+        "A credential given as a reference (`${VAR}`, `${input:id}`, `op://...`, a secret manager's resource name) or a placeholder left from documentation is not in the file and is not reported.",
+        "A formatter or linter wired to a hook, which is listed at low so that it can be read."
       ],
-      "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file and a likely typosquat; medium for unpinned packages and images and whole-disk filesystem access; low for tools approved automatically."
+      "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file, a likely typosquat, a known server's name taken from the wrong registry, a release listed as malicious and a hook or task that downloads and runs; medium for unpinned packages and images, whole-disk filesystem access, an unpinned package with a release listed as malicious, and a command that runs when a session or folder opens; low for tools approved automatically and for a hook on another event."
     },
     {
       "id": "AAH-009",
@@ -361,7 +364,8 @@
         "process"
       ],
       "atlas": [
-        "AML.T0057 LLM Data Leakage"
+        "AML.T0085.002 Data from AI Services: Conversation Context and Memory",
+        "AML.T0098 AI Agent Tool Credential Harvesting"
       ],
       "attack": [
         "T1552 Unsecured Credentials",
