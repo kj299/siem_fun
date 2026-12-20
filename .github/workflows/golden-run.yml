@@ -1,0 +1,135 @@
+name: Golden run
+
+# The behavioral half of the golden prompts: every fixture against a real model.
+# Runs only after a scheduled or manually dispatched "Validate skill pack" run
+# on the default branch has succeeded, never for a pull_request or a push: this
+# calls a paid model API per fixture and, on a full pass, writes back to main,
+# and doing either on every PR would be surprising and wasteful. There is no
+# point spending an API call proving the model half still holds when the pack
+# itself fails validation, likely to runner-image or module drift on that same
+# schedule.
+#
+# A separate workflow rather than a job in validate.yml. As a job it needed
+# validate and python, and GitHub evaluates a job's `if` only after every job it
+# needs has finished, so on every pull request it sat waiting for the whole
+# mutation harness -- half an hour -- and was then skipped. Chained by
+# workflow_run it never appears on a pull request at all. workflow_run uses this
+# file as it is on the default branch, whichever branch the validate run was on.
+#
+# The default-branch condition is what makes the push below safe: a manual
+# dispatch on a topic branch would otherwise check out that branch and push it,
+# with the marker on top, to main.
+#
+# ANTHROPIC_API_KEY is a repository secret (Settings -> Secrets and variables ->
+# Actions), never a workflow literal; CI is a second, narrower credential path
+# alongside the weekly subagent-driven Routine described in issue #44, not a
+# replacement for it.
+on:
+  workflow_run:
+    workflows: ["Validate skill pack"]
+    types: [completed]
+
+jobs:
+  golden-run:
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success'
+      && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+      && github.event.workflow_run.head_branch == github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      # The commit the validate run checked, not whatever main is by now.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install anthropic SDK
+        run: pip install anthropic
+
+      # Captured rather than let fail outright: a graded fixture failure
+      # (exit 1) is expected data this job reports on below, not an
+      # infrastructure error. Anything else that stops the run -- no
+      # credential, an API error, the SDK missing -- is exit 2 from the
+      # script itself, with nothing gradeable to report, and is treated as a
+      # real job failure by the next step instead. Until 2026-11 an uncaught
+      # exception reached Python's own exit 1, so a missing secret was filed
+      # as a fixture failure every week (nine issues between #53 and #65).
+      - name: Run the golden prompts against a model
+        id: golden_run
+        if: ${{ !cancelled() }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set +e
+          python3 scripts/run_golden_prompts.py 2>&1 | tee golden-run-output.log
+          status="${PIPESTATUS[0]}"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Fail on a setup or credential problem
+        if: ${{ !cancelled() && steps.golden_run.outputs.status != '0' && steps.golden_run.outputs.status != '1' }}
+        run: |
+          echo "golden-run setup or credential problem (exit ${{ steps.golden_run.outputs.status }}); see the run log above" >&2
+          exit 1
+
+      # A real fixture failure. record_golden_run.py's own full_pass gate
+      # already refused a marker for this run (see the tail of
+      # scripts/run_golden_prompts.py's main()), so main is untouched; this
+      # issue is the report. Every model run that has failed so far failed on
+      # a fixture that contradicted the skill, never on a skill defect -- read
+      # the relevant SKILL.md and reference file before assuming the answer is
+      # at fault.
+      - name: Open an issue naming the failure
+        if: ${{ !cancelled() && steps.golden_run.outputs.status == '1' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          summary=$(tail -n 1 golden-run-output.log)
+          gh issue create \
+            --title "Golden-run check (CI): ${summary}" \
+            --body "$(printf 'Scheduled run of scripts/run_golden_prompts.py found a failing fixture.\nRead the relevant SKILL.md and reference file before assuming the answer\nis at fault -- every failing model run so far failed on a fixture that\ncontradicted the skill, never on a skill defect (see QUERY_SKILL_PLAN.md).\nThis job does not fix or push; examples/golden-run.json was left untouched.\n\n%s\n' "$(cat golden-run-output.log)")"
+
+      - name: Fail the job on a graded fixture failure
+        if: ${{ !cancelled() && steps.golden_run.outputs.status == '1' }}
+        run: exit 1
+
+      # Every fixture passed. run_golden_prompts.py already wrote a fresh
+      # examples/golden-run.json in this checkout as a side effect (see its
+      # --no-record flag); push it so a stale NOTICE never has to wait on a
+      # person running record_golden_run.py by hand. If main requires a pull
+      # request before merging, this push fails with a protected-branch error
+      # in the log -- exempt this workflow's actor or loosen that rule for
+      # this one file.
+      - name: Push the refreshed marker
+        if: ${{ !cancelled() && steps.golden_run.outputs.status == '0' }}
+        run: |
+          if git diff --quiet -- examples/golden-run.json; then
+            echo "marker already fresh; nothing to push"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add examples/golden-run.json
+          git commit -m "Record a full passing golden-run"
+          # main can move between the validated commit and this push (a merge
+          # while the model run was in flight, which can take minutes across
+          # every fixture); rebase onto the latest and retry rather than losing
+          # the marker to a rejected push.
+          attempts=3
+          for i in $(seq 1 $attempts); do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "push attempt $i of $attempts failed; fetching and rebasing"
+            git fetch origin main
+            git rebase origin/main
+          done
+          echo "failed to push the refreshed marker after $attempts attempts" >&2
+          exit 1

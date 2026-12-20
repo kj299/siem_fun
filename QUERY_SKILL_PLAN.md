@@ -159,6 +159,7 @@ siem_fun/
 |-- .env.example
 |-- .github/
 |   `-- workflows/
+|       |-- golden-run.yml
 |       `-- validate.yml
 |-- .gitignore
 |-- examples/
@@ -1550,6 +1551,34 @@ hunt. The third was a rule the skill never stated, that a blocked
 translation names the source fields it needs mapped, found when one answer
 to fixture 7 did not. Nothing on the list of uncovered items remains; what a fixture still
 cannot show is whether a hunt returns anything on real data.
+
+## Half an hour of CI, 2026-12-20
+
+On PR #93 the `golden-run` job sat in the checks list for 33 minutes and was
+then skipped. Nothing in it was broken. It declared `needs: [validate,
+python]` plus an `if:` limited to the schedule and dispatch, and GitHub
+evaluates a job's `if` only after every job it needs has finished, so on every
+pull request it waited for the whole `validate` job and was then skipped as
+designed. It is now its own workflow, `.github/workflows/golden-run.yml`,
+chained by `workflow_run` after a scheduled or dispatched validate run on the
+default branch that succeeded, and pull requests never show it. It now needs
+the whole validate run green, `waf-engines` included, and it runs only for
+the default branch: a manual dispatch on a topic branch used to check that
+branch out and push it, with the marker on top, to `main`.
+
+The 33 minutes were the mutation harness, 32 of them, up from 11 in
+November as the case count went from about 120 to about 390. Each unit
+mutation rebuilt the scratch repo (delete, copy with `.git`, commit) and ran
+all of `scripts/tests`, 332 tests, though the module naming the broken file
+almost always catches it. Unit mutations now reset the scratch repo with git
+and verify it, rebuilding only if the reset left anything behind, and
+`grader_suite` runs the modules one at a time, fail-fast, those naming the
+mutated file first, stopping at the first red one. Neither change can turn a
+miss into a catch: a case is still caught exactly when some module fails.
+Measured on Linux, the whole harness went from 1,249 s to 747 s, with the
+same 403 results line for line. The validator and environment sections are
+untouched and still rebuild the repo for every case, so they are where the
+remaining time is next worth looking.
 
 ## For your own environment
 

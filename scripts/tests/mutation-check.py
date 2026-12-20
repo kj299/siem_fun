@@ -94,20 +94,49 @@ def unittest_green(stderr: str) -> bool:
     return bool(lines) and re.fullmatch(r"OK(?: \(skipped=\d+\))?", lines[-1]) is not None
 
 
-def py_suite() -> str:
+def py_suite(path: str | None = None) -> str:
     r = sh(f"{PY_EXE} -m unittest discover -s splunk-data-dictionary-builder/tests")
     return "OK" if unittest_green(r.stderr) else "FAILED"
 
 
 GRADER = "scripts/grade_golden_output.py"
 
+# The modules under scripts/tests, smallest file first as a rough proxy for
+# cheapest. A mutation is CAUGHT when any
+# test in the directory fails, which is still exactly what grader_suite decides:
+# it runs every module until one goes red. What changed is the order and the
+# stopping. Running the whole directory once per mutation cost about 2 s on
+# Linux and several times that on the Windows runner, across some 400 mutations,
+# while most mutations are caught by the one module that names the file they
+# break. A wrong guess about which module that is costs time, never a catch.
+SCRIPT_TESTS_DIR = os.path.join(REPO, "scripts", "tests")
+SCRIPT_TEST_MODULES = sorted(
+    (f for f in os.listdir(SCRIPT_TESTS_DIR) if f.startswith("test_") and f.endswith(".py")),
+    key=lambda f: os.path.getsize(os.path.join(SCRIPT_TESTS_DIR, f)))
+_MODULE_TEXT = {f: open(os.path.join(SCRIPT_TESTS_DIR, f), encoding="utf-8").read()
+                for f in SCRIPT_TEST_MODULES}
 
-def grader_suite() -> str:
-    r = sh(f'{PY_EXE} -m unittest discover -s scripts/tests -p "test_*.py"')
-    return "OK" if unittest_green(r.stderr) else "FAILED"
+
+def _modules_for(path: str | None) -> list[str]:
+    """Every test module, those that name the mutated file first."""
+    if not path:
+        return list(SCRIPT_TEST_MODULES)
+    name = os.path.basename(path)
+    stem = os.path.splitext(name)[0]
+    named = [m for m in SCRIPT_TEST_MODULES if name in _MODULE_TEXT[m] or stem in _MODULE_TEXT[m]]
+    return named + [m for m in SCRIPT_TEST_MODULES if m not in named]
 
 
-def ps_suite() -> str:
+def grader_suite(path: str | None = None) -> str:
+    # -f stops a module at its first failure: one red test is the whole verdict.
+    for module in _modules_for(path):
+        r = sh(f'{PY_EXE} -m unittest discover -f -s scripts/tests -p "{module}"')
+        if not unittest_green(r.stderr):
+            return "FAILED"
+    return "OK"
+
+
+def ps_suite(path: str | None = None) -> str:
     r = sh("pwsh -NoProfile -File ./scripts/tests/validate-skill-pack.tests.ps1")
     for line in r.stdout.splitlines():
         if "passed," in line:
@@ -170,16 +199,39 @@ def fresh() -> None:
     """
     _rmtree(WORK)
     shutil.copytree(REPO, WORK)
-    sh("git add -A && git -c user.email=t@t -c user.name=t commit -qm mutation-base")
+    # Ignored files are dropped too (caches, out/), so a tree rebuilt here and
+    # one put back by reset() below are the same tree: exactly the commit.
+    sh("git add -A && git -c user.email=t@t -c user.name=t commit -qm mutation-base"
+       " && git clean -qfdX")
+
+
+def reset() -> None:
+    """Put WORK back to the commit fresh() made, without rebuilding it.
+
+    The unit mutations change file contents and nothing else, so resetting the
+    index and the tree to that commit and deleting every untracked or ignored
+    file restores it; `reset --hard` restores from the COMMIT, not the index,
+    which is what fresh() warns about. Copying the repo and committing it again
+    for each of some 400 mutations cost minutes on the Windows runner. If the
+    tree is still not exactly the commit afterwards, rebuild it rather than
+    trust it. The validator sections keep fresh(): their breakers stage,
+    rename and re-encode files, which this does not set out to undo.
+    """
+    if not os.path.exists(os.path.join(WORK, ".git")):
+        fresh()
+        return
+    sh("git reset -q --hard HEAD && git clean -qfdx")
+    if sh("git status --porcelain --ignored").stdout.strip():
+        fresh()
 
 
 def unit_mutation(label: str, path: str, old: str, new: str, suite) -> None:
-    fresh()
+    reset()
     if not edit(path, old, new):
         print(f"  SETUP-FAIL     {label}")
         fails.append(f"setup: {label}")
         return
-    res = suite()
+    res = suite(path)
     caught = res in ("FAILED",) or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
     print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
     if not caught:
@@ -1299,7 +1351,7 @@ def function_mutation(label: str, breaker, suite) -> None:
     """unit_mutation for a defect one text replacement cannot express: two files changed together
     so that only the check under test sees a difference, or a JSON edit that must not depend on the
     numbers the file happens to hold today."""
-    fresh()
+    reset()
     if not breaker():
         print(f"  SETUP-FAIL     {label}")
         fails.append(f"setup: {label}")
@@ -1443,9 +1495,9 @@ def _empty_the_corpus() -> None:
 
 for label, suite in (("corpus: gutted case lists fail the python reader", grader_suite),
                      ("corpus: gutted case lists fail the powershell reader", ps_suite)):
-    fresh()
+    reset()
     _empty_the_corpus()
-    res = suite()
+    res = suite(CORPUS)
     caught = res == "FAILED" or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
     print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
     if not caught:
