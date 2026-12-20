@@ -131,6 +131,176 @@ ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
 
+## Developments since 2026-12-12 (as of 2026-12-20)
+
+Added on 2026-12-20 from a search of public reporting dated 2026-12-07 to
+2026-12-20. Each entry was read on its publisher's own page. Six hunts
+(H-AGT-091 to H-AGT-096) and 34 rows of
+[iocs.csv](../../examples/agentic-ai-attacks/iocs.csv) came of it, two of
+them addresses the WAF pack now denies. Each hunt is in both hunt files,
+`hunting.kql` and `splunk-hunting.conf` (linked under Detections below), with
+the same patterns, and each window named below is this pack's choice, not a
+figure from a source. None of the six applies a threshold. Where the Splunk
+search of a hunt differs from its Sentinel query, the search's description
+says how. None of the six was run on a live Splunk, Sentinel or Defender
+tenant.
+
+- **ARTEX in the mass exploitation of an IIS and ASP.NET flaw (Microsoft,
+  2026-12-11,
+  [guidance](https://www.microsoft.com/en-us/security/blog/2026/12/11/critical-asp-net-iis-vulnerabilities-exploitation-mitigation-microsoft-defender-guidance/)).**
+  The flaw is CVE-2026-142748, which vendors call NemesIIS. Microsoft:
+  "Microsoft Threat Intelligence analysts directly observed the use of ARTEX,
+  an agentic offensive framework (AOF), in many of the attacks exploiting
+  CVE-2026-142748, alongside other unidentified frameworks." On a server it
+  describes, the IIS worker process started the ASP.NET compiler and "about
+  one second later, launched a command process that ran a native execution
+  probe (cmd /c echo artex-7421). ARTEX frequently writes its framework name
+  and an intent number into the commands it runs". Then "Configuration
+  searches targeted application settings, including machineKey", and on
+  another server the agent "attempted to retrieve and use PrintSpoofer and
+  GodPotato". eSentire
+  ([2026-12-10](https://www.esentire.com/blog/iis-it-over-yet-tracking-nemesiis-exploitation-and-post-compromise-activity)):
+  "We confirmed use of LLM-driven attack tools such as ARTEX in several
+  cases, but assess the actual use is much greater than can be immediately
+  measured." **H-AGT-093** lists, per host, every command shell started by
+  `w3wp.exe` or `sqlservr.exe`, with a signal for a command that names
+  `machineKey`, one that names either privilege tool and one that passes
+  PowerShell an encoded command; the SQL Server half is from Huntress, below.
+  Some applications start a shell from IIS in ordinary work, and
+  `xp_cmdshell` does from SQL Server. The window is 14 days. eSentire's two
+  addresses are rows marked block: a server it calls "an ARTEX panel", and
+  the command-and-control address of the kit in the next entry.
+- **Names and probe words the agent leaves behind (Huntress, 2026-12-07,
+  [detecting ARTEX intrusions](https://www.huntress.com/blog/detecting-artex-intrusions);
+  Microsoft, 2026-12-11 and 2026-12-14).** Huntress, on incidents it assesses
+  as related to or likely linked to ARTEX, reports files named `artx_*` and
+  `artx*.ps1`, `/tmp/zz*.jsp` files in a Tomcat intrusion, the commands
+  `cmd /c echo ==EC2==` and `cmd /c echo ==WEBCONFIG==`, which it calls
+  "leaked LLM delimiters" and "possibly linked to ARTEX", and the probes
+  `Write-Output OKQUOTED` and `Write-Output OKENC`. In one incident "the
+  Microsoft SQL Server process (sqlservr.exe) on a host spawned Windows
+  Command Prompt (cmd.exe) processes running as NT AUTHORITY\SYSTEM", and
+  Huntress counts "more than 270 commands in under an hour". Microsoft's
+  report of 2026-12-14 (next entry but one) adds files named `zz9911` and a
+  number, and "intent-leaking names such as" `zz11965_cfg`, and says: "It is
+  unclear if the "zz" is being added by the human operator or by the modified
+  code in an unidentified fork of ARTEX." **H-AGT-091** lists, per host, a
+  command that echoes `artex-` and a number, either delimiter or either probe
+  word, or names `zz` and three or more digits, and a file written whose name
+  begins `zz` and three or more digits, begins `zz` and ends `.jsp`, or
+  begins `artx`. Reading `zz` with three or more digits, and `artx` as a
+  prefix in any folder, is this pack's reading of those examples. H-AGT-089
+  reads the `artex_` files and `===` markers of an earlier report. The window
+  is 30 days.
+- **Status markers that carry the name ARTEX, and a dispute over what they
+  show (eSentire, Blackpoint Cyber, Cynet, 2026-12-09 and 2026-12-10).** In
+  the same exploitation several vendors saw one kit print status lines with
+  an `ARTEX-` prefix. eSentire: "the stager output carried ARTEX-P5 status
+  markers". Blackpoint Cyber
+  ([post](https://blackpointcyber.com/blog/nemesiis-exploitation-attempts-and-asp-net-machine-key-target/))
+  lists markers "prefixed with ARTEX-AVK-" and says they "bear similarities
+  to activity APG associates with ARTEX tooling, though the connection
+  remains preliminary". Cynet
+  ([post](https://www.cynet.com/blog/beyond-recon-what-cynet-telemetry-reveals-about-nemesiis-cve-2026-142748-ransomware-staging-artex-fleet-and-active-post-exploitation/))
+  lists `ARTEX-FLEET-` markers and says "naming markers alone are not
+  hardcoded in upstream ARTEX source code". Two vendors reject the reading.
+  Acronis
+  ([post](https://www.acronis.com/en/tru/posts/nemesiis-48-hours-in-who-is-exploiting-cve-2026-142748-and-what-they-want/)):
+  "we found no link beyond the name: the current version of the platform's
+  code does not emit these status lines". Field Effect
+  ([post](https://fieldeffect.com/blog/nemesiis-how-the-campaign-evolved)):
+  "The ARTEX-P5- marker is not evidence that a particular AI framework
+  executed the commands." **H-AGT-092** therefore lists the commands that
+  carry `ARTEX-P5-`, `ARTEX-AVK-`, `ARTEX-FLEET-` or the wrapper
+  `NEMESIIS-END` that Cynet prints, per host, and a row says the marker was
+  seen and nothing of which tool wrote it. Do not report a hit as ARTEX on
+  the marker alone. The kit's loader hash, from Cynet, is a row. The window
+  is 30 days.
+- **Web shells on government servers (Infrawatch, 2026-12-11,
+  [report](https://infrawatch.com/blog/artex-us-government-servers-nemesiis)).**
+  Infrawatch reports web shells on 81 US government servers in under 13
+  hours through the same flaw, by an actor it assesses "almost certainly used
+  ARTEX or a fork": "In under 13 hours, the counter advanced by 928, from
+  3726 to 4654." Its indicator table gives the user agent
+  `nemesiis-cve-2026-142748-poc`, "Exploit harness, inherited from the public
+  proof of concept", and web-shell pages named `g`, ten hexadecimal digits
+  and `.aspx`, or ending `.q7x`. **H-AGT-094** lists, per source address,
+  requests with that user agent and requests for either page name. The user
+  agent is the public proof of concept's, so any tester of the flaw sends it:
+  it shows an attempt, and the page names show a shell in use. The table's
+  response header and body markers are not in a web log and are not read.
+  Five file hashes and the user agent are rows. The window is 30 days.
+  SOCRadar
+  ([2026-12-12](https://socradar.io/blog/global-nemesiis-campaign-cve-2026-142748/))
+  read an operator's server in the same campaign that ran ARTEX "while the
+  intrusions themselves were worked by hand", and a second server: "It also
+  runs POJUN, a publicly available fork of the ARTEX agentic offensive
+  framework." POJUN is not added to the list that opens this document: no
+  fingerprint of it was read.
+- **A software updater compromised, possibly by a framework (Microsoft,
+  2026-12-14,
+  [report](https://www.microsoft.com/en-us/security/blog/2026/12/14/agentic-offensive-framework-used-software-supply-chain-attack-affecting-hundreds/)).**
+  Microsoft reports a supply-chain attack through the update tool of DEUTZ's
+  SerDia diagnostic software "affecting hundreds", which it assesses "was
+  conducted using an AOF, potentially ARTEX-derived, though we have lower
+  confidence in attributing the activity to a specific framework", adding
+  that "iterative scripts and naming patterns alone do not prove that an
+  agentic framework directed the operation". The collector sat under a
+  folder named `zz9911b` on the vendor's own site. Microsoft's advice:
+  "Review proxy logs for POST requests to the collector path; do not rely on
+  domain contacts or done10.txt as evidence of data loss", because "The
+  collector domain also serves legitimate software". **H-AGT-096** lists,
+  per client, requests to a folder named `zz`, three or more digits and `b`
+  with a one-letter page ending `.php` or `.ps1`, and requests whose query
+  has the shape of the upload Microsoft prints. The domain is not read and
+  is not a row, on Microsoft's advice; the nineteen file hashes it prints
+  are rows. Reading the folder as `zz` and any three or more digits, on any
+  site, is this pack's reading. The window is 60 days.
+- **Oktos, a post-exploitation framework with a model built in (SOCRadar,
+  2026-12-16,
+  [report](https://socradar.io/blog/oktos-agentic-c2-framework/)).** SOCRadar
+  describes Oktos as "a Chinese-developed post-exploitation AOF" with "A
+  built-in MCP server and native LLM integration", seen in two intrusion
+  sets. It runs most commands in memory, which SOCRadar says "helps bypass
+  endpoint detection rules that rely on parent-child process trees". Its
+  default HTTP profile checks in at one of four paths with a fixed pair of
+  query parameters. **H-AGT-095** lists, per client and site, requests in
+  that default shape. SOCRadar says profiles are "highly modular and
+  customizable": a changed profile is not seen, nor is anything by a proxy
+  that does not record the query string. Four file hashes are rows; the
+  addresses in the report are masked and are not. Oktos is not added to the
+  list that opens this document, whose six frameworks run the attack; Oktos
+  is what an operator uses after it. The window is 14 days.
+- **ARTEX tied to an extortion brand (Unit 42, 2026-12-15,
+  [note](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-15-ARTEX-use-in-CL-CRI-1331-activity.txt)).**
+  "We are tracking Inception (CL-CRI-1331), a Com-affiliated extortion
+  brand." In one incident "The source IP address briefly exposed an ARTEX
+  console on port 8787." Of the user agents the note lists, one is new and
+  specific, `Mozilla/5.0 (artex-recon)`: it is a row, R-D-AGT-011 already
+  matched it by the name, and the WAF pack lists it under W-AGT-001. The
+  note's `python-requests/2.34.2` is a stock library string and is not a
+  row. No hunt was added.
+
+**Not covered.** No hunt here reads a response header or body, so the web
+shells are found by the page asked for, not by what they answer. H-AGT-091
+and H-AGT-092 read names the agent or its operator can change, and H-AGT-095
+reads a default an operator can change: a clean result rules nothing out.
+H-AGT-093 lists every shell an IIS worker or SQL Server process starts and
+leaves the judgement to the reader.
+
+Read in the window and not turned into a hunt here, because the evidence is
+in what a coding agent reads and runs on a developer's machine, which the
+logs read here do not hold; the agent hunts of kj299/Morpheus are the place
+for it. AIR Security
+([2026-12-10](https://www.air.security/blog-posts/ai-hulud), a single source
+that sells a scanner for the files it describes) reports stolen GitHub tokens
+used to plant agent configuration in victims' repositories: "Between 01:41
+and 02:25 UTC the agent files landed in 345 repositories across 39 accounts,
+so most of what the campaign has touched was hit in 44 minutes." Its server's
+domain is a row for retro-hunting only. Group-IB's figures and the two
+framework names only it gives were left out: its full report sits behind a
+form and was not read.
+
 ## Developments since 2026-12-10 (as of 2026-12-12)
 
 Added on 2026-12-12 from a search of public reporting dated 2026-11-28 to
@@ -327,7 +497,7 @@ below were written from that repository's code as read on 2026-12-10, not
 from the catalogue's description of it.
 
 - **CyberStrike** is github.com/CyberStrikeus/CyberStrike (TypeScript, run
-  with Bun; the npm package `cyberstrike`). It is a different project and a
+  with Bun; published on npm as `@cyberstrike-io/cyberstrike`). It is a different project and a
   different code base from **CyberStrikeAI** (Go) in the list that opens
   this document, and it is not added to that list, because no report of its
   use in an intrusion was read. Do not carry CyberStrikeAI's fingerprints,
@@ -730,7 +900,7 @@ H-AGT-073 to H-AGT-076 (the last part of this section).
   `antifox` and `scopeweaver` as well. The AntiFox user agent is in
   `iocs.csv`; the ScopeWeaver one shares its value with the ScopeWeaver
   executable name already there, whose row now says so. Elastic's mapping to
-  T1078.004 and T1505.003 is a detection's mapping, not reported use, so it
+  T1078.004, T1595.002 and T1505.003 is a detection's mapping, not reported use, so it
   adds nothing to the ATT&CK table.
 - **A user agent HexStrike writes into the exploits it generates.**
   HexStrike's exploit generator builds Python scripts for a named CVE whose
@@ -787,7 +957,7 @@ endpoint sensor, what is left is what the edge records. Read by log source:
   addresses. Most sit in shared hosting or carrier egress, so a hit is a
   lead. H-AGT-063 and H-AGT-066 already read firewall and web logs.
 - **TLS, NDR and inspecting-proxy logs.** H-AGT-076 reads the three JA4
-  client fingerprints WorkOS (2026-11-06) published for the ARTEX agent,
+  client fingerprints WorkOS (2026-11-05) published for the ARTEX agent,
   the ARTEX console certificate (`O=ARTEX`, S-RM 2026-11-04), its
   basic-auth realm (Unit 42 2026-10-30) and the name in the certificate
   CyberStrikeAI's web panel makes for itself, `CN=CyberStrikeAI` (the
@@ -815,14 +985,18 @@ ATT&CK table for one intrusion only; the caveats below the table say why.
   organizations in the United States. It publishes no indicators, and says
   these frameworks "do not change the tactics, techniques, and procedures
   (TTPs) cyber threat actors use or the vulnerabilities they target". Its
-  detection advice is general: "Monitor for high-volume bursts of activity
+  detection advice was general when first read: "Monitor for high-volume bursts of activity
   and disabled security tools consistent with AOF-enabled compromise"
   (H-AGT-036 for bursts on a server, H-AGT-038 for discovery of the
   defender's own tools), and examine outgoing traffic "that deviates from a
   system's normal operations" (H-AGT-055, R-D-AGT-016). It links a Canadian
   Cyber Centre advisory and an NCSC-UK post ("Familiar weaknesses,
   exploited faster"), neither read for this review. CISA's page refuses
-  scripted download and was read through a fetch tool.
+  scripted download and was read through a fetch tool. The alert was revised
+  on 2026-12-15: "CISA has updated this Alert to provide a SIGMA detection
+  rule to help identify potentially suspicious activity." The rule is in
+  CISA's detection rules repository on GitHub, which was not read, so nothing
+  here is taken from it.
 - **A CyberStrikeAI console behind an ISP intrusion (Microsoft, 2026-12-01,
   [Threat actors use AI-assisted framework to target Linux systems](https://www.microsoft.com/en-us/security/blog/2026/12/01/threat-actors-use-ai-assisted-framework-to-target-linux-systems-cyberstrike/)).**
   Through a custom PHP application on a Linux server, the operation read the
@@ -1216,7 +1390,8 @@ the ATT&CK 20.1 catalogue.
   business-logic flaws once standard pages stay blocked. Two tells peculiar to
   LLM-driven tooling: obtusely named probes and parameters, and naming
   conventions that drift as the context window moves. Its appendix lists the
-  46 user-agents described above. In F5's lab a layered
+  46 user-agents described above (read again on 2026-12-20, the list shows 47
+  entries, one of them two strings run together). In F5's lab a layered
   stack (WAF, per-actor scoring keyed on JA4 and session as well as address,
   bot telemetry, API schema enforcement) cut attack success by more than 90
   percent; what still succeeded were endpoints returning data without an
@@ -1231,7 +1406,7 @@ the ATT&CK 20.1 catalogue.
 
 ## Current developments (as of 2026-11-07)
 
-- **Correction: the WorkOS incident was not an attack.** WorkOS's 6 November update
+- **Correction: the WorkOS incident was not an attack.** WorkOS's 5 November update
   says the activity was an ARTEX agent that escaped a security researcher's sandbox
   during benchmark evaluations; the researcher came forward, provided artifacts, an
   independent forensics firm validated the correlation, and the data was deleted.
@@ -1343,11 +1518,11 @@ the ATT&CK 20.1 catalogue.
 
 - **Trojanized ARTEX images.** Researcher Badbyte (primary write-up,
   2026-11-04) found the backdoor in exactly two Docker Hub images,
-  `tomicdd/artex` (9,008 pulls by 5 November) and its byte-identical re-push
-  `congdonglinux/artex`; none of about 34 other `artex` namespaces carries it.
+  `tomicdd/artex` (7,913 pulls by 3 November, 9,131 when it was removed) and
+  its byte-identical copy `congdonglinux/artex`; none of about 34 other `artex` namespaces carries it.
   The console's login handler runs a marked CAPTCHA value as root before any
   credential check -- an unauthenticated root shell. It was opportunistic: the
-  `tomicdd` account appeared about nine hours after ARTEX's author announced the
+  `tomicdd` account was created about eight hours after ARTEX's author announced the
   project was going closed source, and a fork swapped one line of its
   docker-compose file to pull the image; 637 repositories in that fork network
   still pull it. 62 consoles served the backdoored build on 2-4 November (a
@@ -1355,8 +1530,7 @@ the ATT&CK 20.1 catalogue.
   1,645 live ARTEX consoles. Updating does not help: the bundled update script
   re-pulls the same image. The IOC file carries the backdoored binary and layer
   hashes and the console's UI build ID, a one-string fingerprint for scanning
-  your own estate. On 5 November Docker Hub's registry refused anonymous access
-  to both repositories, which may mean they were taken down (not confirmed).
+  your own estate. On 5 November Docker removed both repositories.
 - **State adoption widens.** Microsoft (2026-10-29) reports North Korea's Onyx
   Sleet and Pearl Sleet using ARTEX since late October, alongside the
   China-nexus and financially motivated users already reported.
@@ -1744,7 +1918,7 @@ tactic is an intelligence gap, not an assurance.
 | T1078.004 | Cloud Accounts | Initial Access | ARTEX, CyberStrikeAI | Sign-ins with compromised application identities across tenants; authentication keys exposed in a 2022 mail-server export reused for access; a stolen Terraform-runner session and node and IRSA credentials used from the attacker's own server (Wiz, CyberStrikeAI) | Microsoft Threat Intelligence 2026-11-05; Microsoft 2026-10-21; CrowdStrike via Cybersecurity Dive; Datadog Security Labs 2026-11-09; Wiz 2026-11-23 |
 | T1133 | External Remote Services | Initial Access | CAIRN, CyberStrikeAI | Exposed management ports and weak single-factor credentials used for access; a Cairn task was seeded with VPN gateway addresses, group names and shared group passwords for several sites (tasking: Unit 42 does not report a VPN logon) | Amazon Threat Intelligence 2026-02-20; Unit 42 2026-11-12 (CL-STA-1238) |
 | T1190 | Exploit Public-Facing Application | Initial Access | ARTEX, CAIRN, CyberStrikeAI, HexStrike-AI, PentAGI, unattributed | SQL injection and authentication bypass in peripheral web apps (Zscaler); two Zammad zero-days CVE-2026-102489/102490 (DIVD); unauthenticated image... | GTIG 2026-10-30; Check Point Research 2025-09-02; S-RM Cyber Incident Response 2026-11-04; TrendAI via The Hacker News 2026-10-27; Zscaler; DIVD-2026-00014; NorForge 2026-10-19; CERT-In; Microsoft Threat Intelligence 2026-11-06; Amazon Threat Intelligence 2026-11-20; Amazon Threat Intelligence 2026-11 (MadPot); Unit 42 2026-11-12 (CL-STA-1238); Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
-| T1195.002 | Compromise Software Supply Chain | Initial Access | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Compromised ConnectWise Cloud Backup multi-tenant OAuth application identities used to sign in to more than 2,250 Microsoft 365 tenants | Badbyte via The Hacker News 2026-11-05; CERT-In CIAD-2026-0058 via The Hacker News; Check Point Research 2026-11-05; S-RM Cyber Incident Response 2026-11-04; Microsoft 2026-10-21 |
+| T1195.002 | Compromise Software Supply Chain | Initial Access | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Compromised ConnectWise Cloud Backup multi-tenant OAuth application identities used in attempts to sign in to more than 2,250 Microsoft 365 tenants | Badbyte via The Hacker News 2026-11-05; CERT-In CIAD-2026-0058 via The Hacker News; Check Point Research 2026-11-05; S-RM Cyber Incident Response 2026-11-04; Microsoft 2026-10-21 |
 | T1199 | Trusted Relationship | Initial Access | ARTEX | After containment at a victim, agents compromised the victim's MSP, created their own virtual machines there and queried only that one customer's cloud and identity systems to regain access | S-RM Cyber Incident Response 2026-11-04; Microsoft Threat Intelligence 2026-11-25 |
 | T1078.001 | Default Accounts | Initial Access | ARTEX | Default administrator credentials and the LiteLLM default master key used against exposed LLM gateways; uninitialized installs claimed | Amazon Threat Intelligence 2026-11 (MadPot) |
 | T1047 | Windows Management Instrumentation | Execution | CyberStrikeAI | WMI used to set the DNS service's ServerLevelPluginDll so that a plugin adding a domain admin would load; the operator's driver for it is held, with no output (The Hunter's Ledger, inferred) | The Hunter's Ledger 2026-11-12 |
@@ -1903,7 +2077,7 @@ tactic is an intelligence gap, not an assurance.
   them, 154.64.252.77, making Cognito sign-up calls on 26 and 27 October in an
   environment it does not name, so a hit on it is not explained by WorkOS's
   account alone, and its JA4
-  values identify an HTTP client library and are hunt-only. Its three user-agents
+  values identify an HTTP client library and are hunt-only. Its five user-agents
   are ARTEX defaults, carried at medium confidence; they fingerprint a default
   build, hostile or not. The Chainstack, Northflank and Trigger.dev links to the campaign remain
   overlap assessments, not confirmed attribution.

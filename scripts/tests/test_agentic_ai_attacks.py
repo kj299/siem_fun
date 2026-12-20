@@ -1794,6 +1794,112 @@ class TwinHuntTests(unittest.TestCase):
             row = next(r for r in csv.DictReader(fh) if (r["type"], r["value"]) == ("domain", "dnslog.cn"))
         self.assertIn('"Out-of-band vulnerability testing callback domain embedded in user agents"', row["context"])
 
+    # ----- H-AGT-091 to H-AGT-096, added 2026-12-20 from reporting of 2026-12-07 to 2026-12-16 -----
+
+    @staticmethod
+    def _patterns(kql, spl):
+        """The regular expressions of a hunt on each platform, with Splunk's \\z read as KQL's $."""
+        k = set(re.findall(r'matches regex @"([^"]+)"', kql))
+        s = {p.replace(r"\z", "$") for p in re.findall(r'match\(\w+, "([^"]+)"\)', spl)}
+        return k, s
+
+    def _same_patterns(self, uid, count):
+        k, s = self._patterns(self.kql[uid], self.spl[uid])
+        self.assertEqual(len(k), count, uid)
+        self.assertEqual(s, k, uid)
+        return {p: re.compile(p) for p in k}
+
+    def test_h_agt_091_reads_the_names_and_probe_words_the_reports_print(self):
+        # Every pattern is taken from the query files and run here against the strings Microsoft
+        # (2026-12-11, 2026-12-14) and Huntress (2026-12-07) print, lower-cased as both queries do.
+        pats = self._same_patterns("H-AGT-091", 6)
+        hit = lambda text: {p for p, rx in pats.items() if rx.search(text)}
+        for command in ("cmd /c echo artex-7421", "cmd /c echo ==ec2==", "write-output okquoted", "write-output okenc",
+                        "type c:\\windows\\temp\\zz9911.txt", "copy zz11965_cfg x"):
+            if "==" in command:
+                continue
+            self.assertTrue(hit(command), command)
+        for name in ("zz9911", "zz11965_cfg", "zz11694probe", "zzab.jsp", "artx_1.ps1"):
+            self.assertTrue(hit(name), name)
+        # A word that only contains the letters, and a number too short, are not read.
+        for quiet in ("echo artex", "pizza123.txt", "write-output okay", "zz12"):
+            self.assertEqual(hit(quiet), set(), quiet)
+        k, s = self.kql["H-AGT-091"], self.spl["H-AGT-091"]
+        for word in ("==ec2==", "==webconfig=="):
+            self.assertIn('Cmd contains "%s"' % word, k)
+            self.assertIn('like(cmd, "%%%s%%")' % word, s)
+        self.assertEqual(set(re.findall(r'FileName startswith "(\w+)"', k)), {"zz", "artx"})
+        self.assertEqual(set(re.findall(r'Filesystem\.file_name="(\w+)\*"', s)), {"zz", "artx"})
+        self.assertEqual(self._thresholds(k), set())
+        self.assertEqual(self._thresholds(s), set())
+
+    def test_h_agt_092_lists_the_markers_and_says_the_vendors_disagree(self):
+        k, s = self.kql["H-AGT-092"], self.spl["H-AGT-092"]
+        markers = ["ARTEX-P5-", "ARTEX-AVK-", "ARTEX-FLEET-", "NEMESIIS-END"]
+        self.assertEqual(re.findall(r'ProcessCommandLine contains "([^"]+)"', k), markers)
+        self.assertEqual(re.findall(r'Processes\.process="\*([^"*]+)\*"', s), markers)
+        self.assertEqual(re.findall(r'like\(cmd, "%([^"%]+)%"\)', s), [m.lower() for m in markers])
+        # A row says the marker was seen, not which tool wrote it: both descriptions carry the
+        # two vendors that reject the reading, in their own words.
+        raw = read_asset("hunting.kql")
+        start = raw.index("// --- H-AGT-092")
+        comment = re.sub(r"\n// ", " ", raw[start:raw.index("DeviceProcessEvents", start)])
+        description = next(keys["description"] for _f, name, keys in splunk_searches() if name.startswith("H-AGT-092 "))
+        for text in (comment, description):
+            self.assertIn("we found no link beyond the name", text)
+            self.assertIn("is not evidence that a particular AI framework executed the commands", text)
+            self.assertIn("says nothing of which tool wrote it", text)
+
+    def test_h_agt_093_reads_the_same_parents_children_and_signals(self):
+        k, s = self.kql["H-AGT-093"], self.spl["H-AGT-093"]
+        self.assertEqual(self._in_list(k, "InitiatingProcessFileName"), {"w3wp.exe", "sqlservr.exe"})
+        self.assertEqual(self._in_list(s, "Processes.parent_process_name"), {"w3wp.exe", "sqlservr.exe"})
+        self.assertEqual(self._in_list(k, "FileName"), {"cmd.exe", "powershell.exe", "pwsh.exe"})
+        self.assertEqual(self._in_list(s, "Processes.process_name"), {"cmd.exe", "powershell.exe", "pwsh.exe"})
+        words = ["machinekey", "printspoofer", "godpotato", "-encodedcommand"]
+        self.assertEqual(re.findall(r'Cmd contains "([^"]+)"', k), words)
+        self.assertEqual(re.findall(r'like\(cmd, "%([^"%]+)%"\)', s), words)
+
+    def test_h_agt_094_reads_the_user_agent_and_page_names_infrawatch_prints(self):
+        pats = self._same_patterns("H-AGT-094", 2)
+        hit = lambda text: {p for p, rx in pats.items() if rx.search(text)}
+        for url in ("https://a.example/app/g0123456789.aspx", "https://a.example/g0a1b2c3d4e.aspx?x=1", "https://a.example/x.q7x"):
+            self.assertEqual(len(hit(url)), 1, url)
+        # One digit short, a page that only begins with the letter, and a longer extension.
+        for url in ("https://a.example/g012345678.aspx", "https://a.example/gallery.aspx", "https://a.example/x.q7xy"):
+            self.assertEqual(hit(url), set(), url)
+        k, s = self.kql["H-AGT-094"], self.spl["H-AGT-094"]
+        ua = "nemesiis-cve-2026-142748-poc"
+        self.assertIn('HttpUserAgent contains "%s"' % ua, k)
+        self.assertIn('like(lower(http_user_agent), "%%%s%%")' % ua, s)
+        with open(IOCS, newline="") as fh:
+            row = next(r for r in csv.DictReader(fh) if (r["type"], r["value"]) == ("user_agent", ua))
+        self.assertTrue(row["action"].startswith("hunt"), row["action"])
+
+    def test_h_agt_095_reads_the_four_default_paths_with_both_parameters(self):
+        pats = self._same_patterns("H-AGT-095", 1)
+        rx = next(iter(pats.values()))
+        for path in ("/v1/status", "/favicon.ico", "/static/logo.png", "/jquery-3.3.1.min.js"):
+            self.assertTrue(rx.search("https://a.example%s?_=1797768261&cb=a1b2" % path), path)
+        # Another path, a short number, a longer cb, and a third parameter after it.
+        for url in ("https://a.example/v2/status?_=1797768261&cb=a1b2", "https://a.example/favicon.ico?_=17977&cb=a1b2",
+                    "https://a.example/favicon.ico?_=1797768261&cb=a1b2c", "https://a.example/favicon.ico?_=1797768261&cb=a1b2&x=1"):
+            self.assertIsNone(rx.search(url), url)
+
+    def test_h_agt_096_reads_the_collector_folder_and_the_upload_query(self):
+        pats = self._same_patterns("H-AGT-096", 2)
+        hit = lambda text: {p for p, rx in pats.items() if rx.search(text)}
+        for url in ("https://a.example/zz9911b/c.php", "https://a.example/zz9977b/p.ps1", "https://a.example/x?h=host1_ab_p3&t=v10",
+                    "https://a.example/zz9911b/b.php?h=host1_ab_p12&t=f10"):
+            self.assertTrue(hit(url), url)
+        self.assertEqual(len(hit("https://a.example/zz9911b/b.php?h=host1_ab_p12&t=f10")), 2)
+        # A folder with no b, a page name of two letters, and a query with no part number.
+        for url in ("https://a.example/zz9911/c.php", "https://a.example/zz9911b/cc.php", "https://a.example/x?h=host1&t=v10"):
+            self.assertEqual(hit(url), set(), url)
+        # Microsoft: the collector domain "also serves legitimate software". Neither query names it.
+        for text in (self.kql["H-AGT-096"], self.spl["H-AGT-096"]):
+            self.assertNotIn("deutz", text.lower())
+
 
 class PerimeterHuntTests(unittest.TestCase):
     """A SIEM that holds only WAF, firewall, proxy and TLS logs has to find what the indicator file
@@ -2446,6 +2552,9 @@ class MissingValueTests(unittest.TestCase):
         "H-AGT-080": {"TargetUsername": ('Authentication.user!="unknown"',)},
         "H-AGT-087": {"HttpUserAgent": ('Web.http_user_agent!="unknown"',), "SrcIpAddr": ('Web.src!="unknown"',)},
         "H-AGT-090": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" AND',)},
+        "H-AGT-094": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" \\',)},
+        "H-AGT-095": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" \\',)},
+        "H-AGT-096": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" \\',)},
         "R-D-AGT-001": {"HttpUserAgent": ('http_user_agent="none" OR http_user_agent="unknown", "none"',)},
         "R-B-AGT-002": {"Src": ('from datamodel=Web.Web where Web.src!="unknown" by',
                                 'from datamodel=Authentication.Authentication where Authentication.src!="unknown" by')},
@@ -2568,7 +2677,7 @@ class FileEventActionTests(unittest.TestCase):
                 self.assertIn("reads as FileRenamed, may not be seen here", keys["description"], m.group(0))
             checked.add(m.group(0))
         self.assertEqual(checked, {"H-AGT-039", "H-AGT-040", "H-AGT-056", "H-AGT-065", "H-AGT-070", "H-AGT-084", "H-AGT-089",
-                                   "R-D-AGT-013"})
+                                   "H-AGT-091", "R-D-AGT-013"})
 
 
 class CallbackServiceListTests(unittest.TestCase):
@@ -2737,7 +2846,7 @@ class KqlShapeTests(unittest.TestCase):
                 self.assertIn("Signals = make_set(Signal)", body, uid)
                 counted.add(uid)
         self.assertEqual(counted, {"H-AGT-014", "H-AGT-039", "H-AGT-054", "H-AGT-068", "H-AGT-070", "H-AGT-084", "H-AGT-086",
-                                   "H-AGT-089"})
+                                   "H-AGT-089", "H-AGT-091", "H-AGT-092", "H-AGT-093", "H-AGT-096"})
 
     def test_a_comparison_is_not_cast_to_a_number(self):
         for uid, body in kql_units():

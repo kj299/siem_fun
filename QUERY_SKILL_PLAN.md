@@ -1481,7 +1481,29 @@ with no User-Agent header, a revoked technique ID carried in from
 Morpheus's catalog that a test here had passed, and rule descriptions and
 README sentences that said more than the files do.
 
-Thirteen fixture defects and two skill-content gaps across twenty-nine runs,
+Thirtieth run, 2026-12-20, by subagents, after agentic-ai-attacks.md gained a
+section for reporting of 2026-12-07 to 2026-12-20 and eight corrections from
+a re-check of its cited sources. The section names hunts H-AGT-091 to
+H-AGT-096 and 34 new indicator rows. The corrections, each read again at its
+source before the edit: the WorkOS bulletin is dated 5 November and lists
+five user agents, not three; Microsoft says the stolen identities were used
+to "attempt to sign-in to more than 2,250 tenants"; Badbyte's pull counts,
+the eight hours and Docker's removal of both images; CISA's revision of
+2026-12-15, which adds a Sigma rule that was not read; the npm package name
+of CyberStrike; the third technique in Elastic's rule; and F5's list, which
+now shows 47 entries. Two findings of the re-check were not applied, because
+the pages they concern could not be identified from the reference: the
+relays in the Unit 42 entry of 2026-11-24 and the wording of the GTIG entry
+of 2026-11-16. Okta's post was left at 6 November, the date the page shows;
+its metadata says 5 November. The nineteen fixtures that load the query
+builder were answered from rebuilt inputs by five fresh subagents, three or
+four fixtures each and each fixture in its own file: 19 of 19 on the first
+grading. Earlier runs gave each fixture its own subagent. Fixtures 8 to 10
+load the other two skills, which did not change, and were not re-run. No
+fixture asks for one of the six new hunts, so this run shows the section did
+not disturb the answers the fixtures do ask for, and nothing about the hunts.
+
+Thirteen fixture defects and two skill-content gaps across thirty runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one twice: on the noun "type" in the twenty-fourth run and on
 "share" in the sense of having in common in the twenty-sixth (the first four

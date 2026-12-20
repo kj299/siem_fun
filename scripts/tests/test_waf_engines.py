@@ -99,6 +99,7 @@ TIER_CASES = [
     ("001 a product whose name contains the letters is served", dict(ua="SmartExchange/2.1"), 200),
     ("001 artex-agent (Dragos) is refused by the name rule", dict(ua="artex-agent"), 403),
     ("001 artex-judge-r121 (Dragos) is refused by the name rule", dict(ua="artex-judge-r121"), 403),
+    ("001 Mozilla/5.0 (artex-recon), from Unit 42's list of 2026-12-15", dict(ua="Mozilla/5.0 (artex-recon)"), 403),
     ("002 web-shell manager", dict(ua="Mozilla/5.0 (compatible; CyberStrikeAI-WebShell/1.0)"), 403),
     ("a scripted client is not blocked for being scripted", dict(ua="python-urllib/3.12"), 200),
     ("001 ReconProbe is logged, not denied (low confidence, hunt only)", dict(ua="ReconProbe/1.0"), 200),
