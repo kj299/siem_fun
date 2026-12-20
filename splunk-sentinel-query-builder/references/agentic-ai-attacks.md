@@ -1214,7 +1214,8 @@ passing, such as SSM commands, run commands, role assignments and created
 accounts that carry the identifier, were not counted), and Google's LLMJacking
 report, which names none of the six frameworks.
 
-- **No custom implant recovered (Unit 42, 2026-11-24).** Across more than ten
+- **No custom implant recovered (Unit 42, 2026-11-24,
+  [report](https://unit42.paloaltonetworks.com/autonomous-ai-agent-threat-campaigns/)).** Across more than ten
   agent-run campaigns seen between July and September 2026, Unit 42 extracted
   hundreds of script payloads and "did not recover a single compiled backdoor,
   custom C2 framework, DLL implant or shellcode loader". The agent wrote
@@ -1235,7 +1236,9 @@ report, which names none of the six frameworks.
   for sixteen security scanners, a switch to IMDSv2 token requests the moment
   IMDSv1 was refused, twenty AWS services enumerated across eight regions,
   and ASPX web shells pushed to more than forty folders of an IIS server over
-  SMB in 26 minutes. GSocket (`gs-netcat`) joins Chisel as a relay.
+  SMB in 26 minutes. One address in its indicator list is a "GSocket and SSH
+  tunnel relay"; the page names neither the `gs-netcat` client nor Chisel,
+  so matching GSocket by its client's names is this pack's addition.
 - **The agent labels what it creates (Wiz, 2026-11-23 and 2026-11-25).** The
   model names cloud resources after its task identifier, so the identifier
   survives in role session names, SSM command comments, bucket, role, policy
@@ -1300,10 +1303,12 @@ report, which names none of the six frameworks.
   The report's two network indicators, both labelled "LLM Mixer", are in
   `iocs.csv` as alert, not block; the fuller indicator collection is for
   registered users and was not read.
-- **Google GTIG AI Threat Tracker (2026-11-16; read 2026-11-27).** GTIG says it
+- **Google GTIG AI Threat Tracker (2026-11-16,
+  [report](https://cloud.google.com/blog/topics/threat-intelligence/agentic-threat-activity-crosses-a-significant-threshold);
+  read 2026-11-27).** GTIG says it
   has itself observed CAIRN and PentAGI deployed in the wild, CAIRN in
   intrusion activity against targets including the US aerospace sector, and
-  has seen only experimentation with CyberStrikeAI and HexStrike AI. Between
+  "has seen experimentation with CyberStrikeAI and HexStrike AI". Between
   late August and early October 2026 it tracked an actor using a platform built on PentAGI for
   systematic reconnaissance and vulnerability scanning of organizations in
   Asia. It also describes `exploit_agent`, found on an exposed staging server,
@@ -2014,7 +2019,7 @@ tactic is an intelligence gap, not an assurance.
 | T1090.003 | Multi-hop Proxy | Command and Control | ARTEX | Routed traffic through Tor, SOCKS proxies and a compromised relay (CrowdStrike); proxy pool API and upstream SOCKS proxy on the actor's infrastruct... | CrowdStrike; Zscaler; CERT-In; S-RM Cyber Incident Response 2026-11-04; F5 Labs 2026-11-23 |
 | T1102 | Web Service | Command and Control | ARTEX, CAIRN, unattributed | Agents call LLM APIs (api.deepseek.com, open.bigmodel.cn, api.x.ai, api.anthropic.com) and resellers such as xcai.pro; a compromised host turned in... | Zscaler ThreatLabz 2026-10-14; CrowdStrike 2026-10-07; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24 |
 | T1105 | Ingress Tool Transfer | Command and Control | ARTEX, CyberStrikeAI, unattributed | Scripts fetched with curl onto the victim's internal Windows database server | GTIG 2026-10-30; Microsoft Threat Intelligence 2026-11-06; Microsoft Threat Intelligence 2026-11-25; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-12-01 |
-| T1572 | Protocol Tunneling | Command and Control | ARTEX, unattributed | Tunneled traffic via Chisel and SoftEther | CrowdStrike 2026-10-29; Unit 42 2026-11-24 |
+| T1572 | Protocol Tunneling | Command and Control | ARTEX, unattributed | Tunneled traffic via Chisel and SoftEther (CrowdStrike); an address used as a "GSocket and SSH tunnel relay" (Unit 42) | CrowdStrike 2026-10-29; Unit 42 2026-11-24 |
 | T1090.002 | External Proxy | Command and Control | ARTEX | Operators configured agents to use residential proxies to get around WAF restrictions and IP blocks; one wrote a dedicated proxy skill | Check Point Research 2026-11-05; Okta Threat Intelligence 2026-11-06 |
 | T1219 | Remote Access Tools | Command and Control | ARTEX | Storm-3358 ARTEX agents used netcat and curl to download the open-source WISP, vshell and AdaptixC2 RATs for persistence and lateral movement | Microsoft Threat Intelligence 2026-11-06 |
 | T1071.004 | DNS | Command and Control | CyberStrikeAI | The rootkit carried "a DNS-tunnel channel" | Wiz 2026-11-23 |
@@ -2167,7 +2172,7 @@ tactic is an intelligence gap, not an assurance.
   could not be verified against a primary source and is not used.
 - **HexStrike-AI**: GTIG (2026-10-30) says it observed HexStrike in incident
   response engagements, without detail; GTIG's later report (2026-11-16) says
-  only that it has seen experimentation with HexStrike AI. Beyond that the reporting is largely vendor and dark-web chatter; the
+  that it "has seen experimentation with CyberStrikeAI and HexStrike AI". Beyond that the reporting is largely vendor and dark-web chatter; the
   speed-of-exploitation claims are threat-actor claims, not measured, and
   exploitation success is unverified.
 - No vendor detection signature exists for **STRIX** beyond the exposed-panel

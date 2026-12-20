@@ -159,6 +159,7 @@ Load only the smallest relevant reference:
 - Preserve intent before syntax.
 - Map scope first, then filters, then parsing, then aggregation.
 - If no safe one-to-one mapping exists, say so and provide the closest operational pattern.
+- When a translation is blocked on an unknown dataset or field mapping, name each field of the source query, as the source query writes it, that needs a local mapping. Describing the fields without their names leaves the user to work out which ones were meant.
 
 Read [references/splunk-to-kql-mapping.md](references/splunk-to-kql-mapping.md) for command mappings.
 
