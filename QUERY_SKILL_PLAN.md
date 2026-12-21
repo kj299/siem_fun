@@ -1583,6 +1583,36 @@ same 403 results line for line. The validator and environment sections are
 untouched and still rebuild the repo for every case, so they are where the
 remaining time is next worth looking.
 
+## The marker arrives in a pull request, 2026-12-21
+
+`main` gained a branch rule: a pull request, and the `validate`, `python` and
+`waf-engines` checks, with no one exempt. It is what stops a commit pushed
+with a stolen token from landing there, which the agent startup guard can only
+report afterwards. `golden-run.yml` pushed its refreshed marker straight to
+`main`, so the rule would have refused it on the first full pass.
+
+The workflow now commits the one file on top of the commit the validate run
+checked, pushes that to its own branch `golden-run/marker`, and opens a pull
+request, or brings an open one up to date. The step was run here against a
+scratch remote with a stand-in for `gh`, in four situations: marker unchanged,
+changed with no pull request open, changed with one open, and the pull request
+refused. In all four `main` did not move, and the commit held only
+`examples/golden-run.json`. A test now fails on any workflow that pushes to
+the default branch, and the mutation harness puts the old push back to prove
+it.
+
+What was not run: the workflow itself. `workflow_run` uses the file on the
+default branch and the job needs the `ANTHROPIC_API_KEY` secret, which has
+never been set, so the first real run is the first test of two things read
+from GitHub's documentation and not seen here. The repository setting "Allow
+GitHub Actions to create and approve pull requests" is off by default in a
+personal repository, and without it the pull request does not open; the step
+fails saying so, with the marker already on its branch. And the pull request's
+checks wait until someone with write access selects "Approve workflows to
+run". A manual run of the validate workflow on the marker branch would not
+satisfy the rule: a required check counts only from a run that a
+`pull_request` or `push` event started.
+
 ## For your own environment
 
 1. Run `splunk-data-dictionary-builder` against your instance and pass its JSON

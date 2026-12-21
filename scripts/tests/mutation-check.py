@@ -706,6 +706,12 @@ RECORDER_MUTS = [
 for label, old, new in RECORDER_MUTS:
     unit_mutation(label, RECORDER, old, new, grader_suite)
 
+# The golden-run workflow proposes its marker in a pull request. Until 2026-12-21 it pushed the
+# marker to main, which the branch rule on main now refuses.
+unit_mutation("golden-run: the workflow pushes its marker to main again",
+              ".github/workflows/golden-run.yml",
+              'git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"', 'git push origin HEAD:main', grader_suite)
+
 # The runner's exit code is the golden-run job's only signal: 1 opens an issue
 # naming a fixture failure, 2 fails the job as a setup problem. An uncaught
 # exception that reaches Python's own exit 1 turns a missing credential into a

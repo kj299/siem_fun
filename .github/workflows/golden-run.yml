@@ -3,11 +3,11 @@ name: Golden run
 # The behavioral half of the golden prompts: every fixture against a real model.
 # Runs only after a scheduled or manually dispatched "Validate skill pack" run
 # on the default branch has succeeded, never for a pull_request or a push: this
-# calls a paid model API per fixture and, on a full pass, writes back to main,
-# and doing either on every PR would be surprising and wasteful. There is no
-# point spending an API call proving the model half still holds when the pack
-# itself fails validation, likely to runner-image or module drift on that same
-# schedule.
+# calls a paid model API per fixture and, on a full pass, opens a pull request
+# with the refreshed marker, and doing either on every PR would be surprising
+# and wasteful. There is no point spending an API call proving the model half
+# still holds when the pack itself fails validation, likely to runner-image or
+# module drift on that same schedule.
 #
 # A separate workflow rather than a job in validate.yml. As a job it needed
 # validate and python, and GitHub evaluates a job's `if` only after every job it
@@ -16,9 +16,25 @@ name: Golden run
 # workflow_run it never appears on a pull request at all. workflow_run uses this
 # file as it is on the default branch, whichever branch the validate run was on.
 #
-# The default-branch condition is what makes the push below safe: a manual
-# dispatch on a topic branch would otherwise check out that branch and push it,
-# with the marker on top, to main.
+# The default-branch condition keeps the marker branch below honest: a manual
+# dispatch on a topic branch would otherwise check out that branch and propose
+# it, with the marker on top, for main.
+#
+# This workflow never pushes to main. main requires a pull request and the
+# validate, python and waf-engines checks (ruleset "main", 2026-12-21), so that
+# a commit pushed with a stolen token cannot land there unseen, and a workflow
+# that pushed there itself would need to be exempt from that rule. It pushes the
+# marker to its own branch and opens a pull request. Two things then take a
+# person, both on purpose:
+#
+#   - Settings -> Actions -> General -> Workflow permissions -> "Allow GitHub
+#     Actions to create and approve pull requests" must be on, or the last step
+#     fails saying so. It is off by default in a personal repository.
+#   - GitHub holds the checks of a pull request opened with GITHUB_TOKEN until
+#     someone with write access selects "Approve workflows to run" on it. A
+#     manual run of the validate workflow on the marker branch does not count:
+#     a required check is satisfied only by a run a pull_request or push event
+#     started.
 #
 # ANTHROPIC_API_KEY is a repository secret (Settings -> Secrets and variables ->
 # Actions), never a workflow literal; CI is a second, narrower credential path
@@ -36,9 +52,11 @@ jobs:
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
       && github.event.workflow_run.head_branch == github.event.repository.default_branch }}
     runs-on: ubuntu-latest
+    # contents: write is for the marker branch, never main (see above).
     permissions:
       contents: write
       issues: write
+      pull-requests: write
     steps:
       # The commit the validate run checked, not whatever main is by now.
       - name: Checkout
@@ -94,7 +112,7 @@ jobs:
           summary=$(tail -n 1 golden-run-output.log)
           gh issue create \
             --title "Golden-run check (CI): ${summary}" \
-            --body "$(printf 'Scheduled run of scripts/run_golden_prompts.py found a failing fixture.\nRead the relevant SKILL.md and reference file before assuming the answer\nis at fault -- every failing model run so far failed on a fixture that\ncontradicted the skill, never on a skill defect (see QUERY_SKILL_PLAN.md).\nThis job does not fix or push; examples/golden-run.json was left untouched.\n\n%s\n' "$(cat golden-run-output.log)")"
+            --body "$(printf 'Scheduled run of scripts/run_golden_prompts.py found a failing fixture.\nRead the relevant SKILL.md and reference file before assuming the answer\nis at fault -- every failing model run so far failed on a fixture that\ncontradicted the skill, never on a skill defect (see QUERY_SKILL_PLAN.md).\nThis job does not fix or propose anything; examples/golden-run.json was left untouched.\n\n%s\n' "$(cat golden-run-output.log)")"
 
       - name: Fail the job on a graded fixture failure
         if: ${{ !cancelled() && steps.golden_run.outputs.status == '1' }}
@@ -102,34 +120,53 @@ jobs:
 
       # Every fixture passed. run_golden_prompts.py already wrote a fresh
       # examples/golden-run.json in this checkout as a side effect (see its
-      # --no-record flag); push it so a stale NOTICE never has to wait on a
-      # person running record_golden_run.py by hand. If main requires a pull
-      # request before merging, this push fails with a protected-branch error
-      # in the log -- exempt this workflow's actor or loosen that rule for
-      # this one file.
-      - name: Push the refreshed marker
+      # --no-record flag). Propose it, so a stale NOTICE never has to wait on a
+      # person running record_golden_run.py by hand: one commit holding that
+      # one file, on top of the commit the validate run checked, pushed to
+      # this workflow's own branch.
+      #
+      # The branch is rebuilt each time, which is what the force is for: it
+      # holds nothing but the last marker, and an open pull request from an
+      # earlier week is brought up to date rather than joined by a second one.
+      # If main has moved since the validated commit in a file the run depends
+      # on, the marker is already stale when it merges and the validator's
+      # NOTICE names the file; that was equally true of the direct push.
+      - name: Open a pull request with the refreshed marker
         if: ${{ !cancelled() && steps.golden_run.outputs.status == '0' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MARKER_BRANCH: golden-run/marker
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if git diff --quiet -- examples/golden-run.json; then
-            echo "marker already fresh; nothing to push"
+            echo "marker already fresh; nothing to propose"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$MARKER_BRANCH"
           git add examples/golden-run.json
           git commit -m "Record a full passing golden-run"
-          # main can move between the validated commit and this push (a merge
-          # while the model run was in flight, which can take minutes across
-          # every fixture); rebase onto the latest and retry rather than losing
-          # the marker to a rejected push.
-          attempts=3
-          for i in $(seq 1 $attempts); do
-            if git push origin HEAD:main; then
-              exit 0
-            fi
-            echo "push attempt $i of $attempts failed; fetching and rebasing"
-            git fetch origin main
-            git rebase origin/main
-          done
-          echo "failed to push the refreshed marker after $attempts attempts" >&2
-          exit 1
+          git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"
+
+          open=$(gh pr list --head "$MARKER_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            echo "pull request #$open already proposes the marker; its branch now holds this run's"
+            exit 0
+          fi
+
+          body=$(printf '%s\n' \
+            "Opened by the golden-run workflow after every fixture passed against a model." \
+            "It changes one file, examples/golden-run.json, which records the content that run saw." \
+            "" \
+            "GitHub holds this pull request's checks until someone with write access selects" \
+            "\"Approve workflows to run\". They are required before it can merge." \
+            "" \
+            "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          if ! gh pr create --base "$BASE_BRANCH" --head "$MARKER_BRANCH" \
+              --title "Record a full passing golden-run" --body "$body"; then
+            echo "could not open the pull request; the marker is on the branch $MARKER_BRANCH." >&2
+            echo "If the error above says GitHub Actions is not permitted to create pull requests, turn on" >&2
+            echo "Settings -> Actions -> General -> Workflow permissions -> Allow GitHub Actions to create and approve pull requests." >&2
+            exit 1
+          fi
