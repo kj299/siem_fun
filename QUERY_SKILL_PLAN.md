@@ -207,6 +207,7 @@ siem_fun/
 |   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
+|   |   |-- test_check_agent_startup.py
 |   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
@@ -218,6 +219,8 @@ siem_fun/
 |   |   |   |-- irule_runtime.tcl
 |   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
+|   |-- agent-startup-allow.json
+|   |-- check_agent_startup.py
 |   |-- export_agentic_hunts.py
 |   |-- export_behaviors.py
 |   |-- grade_golden_output.py

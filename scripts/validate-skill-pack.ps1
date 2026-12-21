@@ -1118,6 +1118,12 @@ $requiredFiles = @(
     "scripts/tests/test_record_golden_run.py",
     "examples/golden-run.json",
     "scripts/required-checks.txt",
+    # The guard against files that make an agent or editor run something
+    # unasked (the AI Hulud path), its allow file and its tests. Deleting the
+    # guard is how a planted hook would stop being reported.
+    "scripts/check_agent_startup.py",
+    "scripts/agent-startup-allow.json",
+    "scripts/tests/test_check_agent_startup.py",
     "examples/golden-prompts.md",
     "splunk-enrichment-query-builder/SKILL.md",
     "splunk-enrichment-query-builder/agents/openai.yaml",

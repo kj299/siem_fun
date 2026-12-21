@@ -114,6 +114,7 @@ siem_fun/
 |   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
 |   |   |-- test_agentic_ai_attacks.py
+|   |   |-- test_check_agent_startup.py
 |   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
@@ -125,6 +126,8 @@ siem_fun/
 |   |   |   |-- irule_runtime.tcl
 |   |   |   `-- waf-hunt-log-lines.txt
 |   |   `-- validate-skill-pack.tests.ps1
+|   |-- agent-startup-allow.json
+|   |-- check_agent_startup.py
 |   |-- export_agentic_hunts.py
 |   |-- export_behaviors.py
 |   |-- grade_golden_output.py
@@ -863,6 +866,14 @@ read at its source); no check runs one. They ship marked
 ## Security
 
 This public repo has GitHub secret scanning, push protection, Dependabot alerts, and Dependabot security updates enabled. Local secret-like files are ignored by `.gitignore`; use `.env.example` as the documented template and keep real credentials in `.env`.
+
+A repository can carry files that an AI agent or an editor acts on as soon as the folder is opened: a session-start hook in agent settings, a task that runs when the folder opens, a rule file the model reads before every request, an MCP server it launches. The "AI Hulud" campaign committed exactly these to victims' repositories with stolen tokens. [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every tracked file and fails on them, and its test runs in CI with the rest of `scripts/tests`. It uses the standard library only. Run it yourself after a pull, before opening the folder with an agent:
+
+```bash
+python3 scripts/check_agent_startup.py
+```
+
+The check reads the tree it is run on; it does not stop a push. That takes a branch rule on `main` that requires a pull request and the `python` job.
 
 ## Splunk CIM and vendor integration coverage
 
