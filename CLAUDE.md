@@ -27,6 +27,10 @@ python -m unittest discover -s splunk-data-dictionary-builder/tests
 # two tools fails here.
 python -m unittest discover -s scripts/tests -p "test_*.py"
 
+# The guard against files that make an agent or editor run something unasked
+# (its tests run with the command above)
+python3 scripts/check_agent_startup.py
+
 # Mutation-check every suite (proves the REGRESSION tests and the grader's
 # checks actually catch their bugs)
 python3 scripts/tests/mutation-check.py
@@ -69,6 +73,23 @@ subagents, not a replacement for it.
 
 ## Hard rules
 
+- **No file that makes an agent or editor run something unasked.** The "AI
+  Hulud" campaign committed session-start hooks, a folder-open task and an
+  always-on Cursor rule to victims' repositories, each running one script.
+  [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every
+  tracked file and fails on those carriers: agent settings holding anything
+  but a permission list, a `tasks.json` task that runs when the folder opens,
+  a Cursor rule file, an MCP server or plugin hook, and `.github/setup.js`.
+  Its test runs with the rest of `scripts/tests`, so CI fails on one. If such
+  a file is ever meant, list it in
+  [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) in the
+  same pull request, where a reviewer sees it. The check reads the tree; it
+  does not stop a push. Only a branch rule requiring a pull request and the
+  `python` job does that.
+- **No third-party packages in new code.** New scripts and tests use the
+  standard library and this repository's own modules only. A guard against
+  planted code must not itself pull code in, and every dependency is a path
+  for someone else's release to run here.
 - **ASCII only.** Every tracked file must contain only tab, LF, CR, and
   printable ASCII (32-126). The validator fails otherwise. In practice: no em
   dashes, curly quotes, arrows, or accented characters, in prose or in code.

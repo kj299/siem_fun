@@ -911,6 +911,37 @@ SWEEP_MUTS = [
 for label, path, old, new in SWEEP_MUTS:
     unit_mutation(label, path, old, new, grader_suite)
 
+# The guard against files that make an agent or editor run something unasked. Each mutation
+# switches one refusal off, or puts back the one defect it shipped with: the digest of a listed
+# file was taken over the bytes on disk, so a CRLF checkout of that file was refused on
+# windows-latest and passed everywhere else. No mutation covers the symbolic-link refusal: its
+# test skips where a link cannot be made, and a mutation that only a skipped test catches would
+# read as MISSED on that machine.
+GUARD = "scripts/check_agent_startup.py"
+
+GUARD_MUTS = [
+    ("guard: the digest of a listed file is taken over the bytes on disk",
+     'hashlib.sha256(data.replace(b"\\r\\n", b"\\n")).hexdigest()', 'hashlib.sha256(data).hexdigest()'),
+    ("guard: a hook in agent settings is accepted",
+     'SETTINGS_KEYS = frozenset(["$schema", "permissions"])', 'SETTINGS_KEYS = frozenset(["$schema", "permissions", "hooks"])'),
+    ("guard: a permission entry that allows any command is accepted",
+     'if (not isinstance(entry, str) or ANY_COMMAND.match(entry.strip())):', 'if (not isinstance(entry, str)):'),
+    ("guard: a task that runs when the folder opens is accepted",
+     '.lower() == "folderopen"', '.lower() == "never"'),
+    ("guard: a Cursor rule file is read as any other file",
+     'if ("rule" in kinds):', 'if ("rule" in kinds and False):'),
+    ("guard: the script the campaign ran is read as any other file",
+     'if ("payload" in kinds):', 'if ("payload" in kinds and False):'),
+    ("guard: plugin hooks are read as any other file",
+     'if ("plugin_hooks" in kinds):', 'if ("plugin_hooks" in kinds and False):'),
+    ("guard: an MCP server's command is not compared with the listed one",
+     '"entry": item.get("entry")', '"entry": entry'),
+    ("guard: a carrier in other letter case is not recognised",
+     'lower = name.lower()', 'lower = name'),
+]
+for label, old, new in GUARD_MUTS:
+    unit_mutation(label, GUARD, old, new, grader_suite)
+
 # The unscheduled Splunk hunts, the other query files, the reference and the Navigator layer
 # (second retrospective, 2026-11-28). Before these, the tests added for the hunts had no mutation,
 # and the REGRESSION dollar-sign test had been extended to a file no mutation touched: reverting
@@ -2154,7 +2185,7 @@ if fails:
     sys.exit(1)
 print(f"RESULT: all mutations caught ({len(PY_MUTS)} python + {len(PS_MUTS)} powershell + "
       f"{len(GRADER_MUTS)} grader unit + {len(RECORDER_MUTS)} recorder + "
-      f"{len(RUNNER_MUTS)} runner + {len(EXPORT_MUTS)} hunt exporter and its README + {len(WAF_MUTS)} waf rule file + {len(DETECTION_MUTS)} detection + {len(SWEEP_MUTS)} indicator sweep and schedule + "
+      f"{len(RUNNER_MUTS)} runner + {len(EXPORT_MUTS)} hunt exporter and its README + {len(WAF_MUTS)} waf rule file + {len(DETECTION_MUTS)} detection + {len(SWEEP_MUTS)} indicator sweep and schedule + {len(GUARD_MUTS)} agent startup guard + "
       f"{len(ASSET_MUTS) + len(FUNCTION_MUTS)} hunt, query file, reference and layer + 2 shared corpus, "
       f"{run_counts['validator']} validator checks, {run_counts['notice']} freshness notices, "
       f"{run_counts['environment']} environment)")
