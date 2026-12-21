@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -312,6 +313,48 @@ class CliTests(unittest.TestCase):
             self.assertEqual(calls, [("agents", f"{n} of {n}")])
         finally:
             rec.write_marker = saved
+
+
+class WorkflowTests(unittest.TestCase):
+    """The workflows read as text: nothing here can run one.
+
+    main requires a pull request and the three CI jobs, so that a commit pushed
+    with a stolen token cannot land there unseen. A workflow that pushed to
+    main itself would either fail on that rule or need an exemption from it,
+    and golden-run.yml did push its marker there until 2026-12-21.
+    """
+
+    WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+    PUSH = re.compile(r"git\s+push\b[^\n]*")
+    TO_DEFAULT = re.compile(r"(?:[\s:/\"']|^)(?:main|master)(?:[\s\"';]|$)|default_branch|BASE_BRANCH")
+
+    def _texts(self):
+        found = {path.name: path.read_text(encoding="utf-8") for path in sorted(self.WORKFLOWS.glob("*.y*ml"))}
+        self.assertIn("golden-run.yml", found)
+        return found
+
+    def test_no_workflow_pushes_to_the_default_branch(self):
+        for (name, text) in self._texts().items():
+            for line in self.PUSH.findall(text):
+                self.assertIsNone(self.TO_DEFAULT.search(line), "%s pushes to the default branch: %s" % (name, line))
+
+    def test_the_push_pattern_sees_the_shapes_it_is_for(self):
+        for line in ("git push origin HEAD:main", "git push origin main", "git push -f origin HEAD:refs/heads/main",
+                     'git push origin "HEAD:$BASE_BRANCH"', "git push origin HEAD:${{ github.event.repository.default_branch }}"):
+            self.assertIsNotNone(self.TO_DEFAULT.search(self.PUSH.search(line).group(0)), line)
+
+        for line in ('git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"', "git push origin HEAD:maintenance"):
+            self.assertIsNone(self.TO_DEFAULT.search(self.PUSH.search(line).group(0)), line)
+
+    def test_the_golden_run_proposes_its_marker_in_a_pull_request(self):
+        text = self._texts()["golden-run.yml"]
+
+        self.assertIn("gh pr create", text)
+        self.assertIn("pull-requests: write", text)
+        self.assertIn("git add examples/golden-run.json", text)
+        # One file is staged by name. `git add -A` or `git commit -a` would carry whatever else the run left
+        # in the checkout into the proposal.
+        self.assertIsNone(re.search(r"git\s+add\s+(?:-A|--all|\.)(?:\s|$)|git\s+commit\s+-\w*a", text))
 
 
 if __name__ == "__main__":

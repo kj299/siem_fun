@@ -63,9 +63,15 @@ call a model. It is chained by `workflow_run` after a scheduled or manually
 dispatched run of the validate workflow on the default branch, and runs only
 when that whole run succeeded; pull requests never trigger or show it. It runs
 every fixture against the `ANTHROPIC_API_KEY` repository secret. A full pass
-pushes the refreshed marker to `main` itself, so a stale NOTICE never has to
-wait on a person running `record_golden_run.py` by hand; a real fixture
-failure opens an issue naming it instead, and touches nothing. A setup or
+opens a pull request holding the refreshed marker, from the workflow's own
+branch `golden-run/marker`, so a stale NOTICE never has to wait on a person
+running `record_golden_run.py` by hand; a real fixture failure opens an issue
+naming it instead, and touches nothing. It never pushes to `main`, which
+requires a pull request and the three CI jobs, and a test fails on any
+workflow that does. Two things about that pull request take a person: the
+repository setting "Allow GitHub Actions to create and approve pull requests"
+must be on for it to open at all, and GitHub holds its checks until someone
+with write access selects "Approve workflows to run". A setup or
 credential problem (the runner's exit 2) fails the job without an issue; until
 the secret is added, that is every week. This is a second, narrower path to
 the same mechanism the weekly Routine in issue #44 already drives with
@@ -363,6 +369,12 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   `golden-run` sat behind the half-hour mutation harness on every pull request.
   Gate it before it is queued instead, in a separate workflow chained by
   `workflow_run`, as `golden-run.yml` now is.
+- A pull request that a workflow opens with `GITHUB_TOKEN` does not get its
+  checks by itself: GitHub holds the `pull_request` runs until someone with
+  write access selects "Approve workflows to run". A manual run of the same
+  workflow on the head branch is no substitute, because a required check is
+  satisfied only by a run that a `pull_request` or `push` event started. Read
+  from GitHub's documentation on 2026-12-21, not yet seen on a run here.
 
 ## Testing policy
 
