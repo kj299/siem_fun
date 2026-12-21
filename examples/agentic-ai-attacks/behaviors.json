@@ -5407,7 +5407,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5458,7 +5458,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5516,7 +5516,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "critical",
@@ -5583,7 +5583,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5644,7 +5644,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5690,7 +5690,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5734,7 +5734,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5765,7 +5765,7 @@
       "id": "AAH-008",
       "kind": "agent_hunt",
       "title": "Risky MCP server configuration",
-      "description": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, names a package one or two edits away from a well-known one, or names a release an advisory lists as malicious. A settings or tasks file that runs a command when a session or folder opens is read too, since a cloned repository can carry one. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
+      "description": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, names a package one or two edits away from a well-known one, or names a release an advisory lists as malicious. A settings or tasks file that runs a command when a session or folder opens is read too, since a cloned repository can carry one, and so is a Cursor rule file that writes out a risky command or reads as an instruction against the user. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
       "data_sources": [
         "MCP client configuration files (.mcp.json, claude_desktop_config.json and the like)"
       ],
@@ -5778,7 +5778,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5825,7 +5825,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5869,7 +5869,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5917,7 +5917,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5967,7 +5967,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6002,10 +6002,10 @@
   ],
   "morpheus": {
     "repository": "kj299/Morpheus",
-    "commit": "67944c5c04056f5b84a609df5d718e635193027f",
+    "commit": "8fb197c9ddbcdf2d1bbad31416685f505cb751fb",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there",
-    "catalog": "https://github.com/kj299/Morpheus/blob/67944c5c04056f5b84a609df5d718e635193027f/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+    "catalog": "https://github.com/kj299/Morpheus/blob/8fb197c9ddbcdf2d1bbad31416685f505cb751fb/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
   },
   "baselines": [
     {
