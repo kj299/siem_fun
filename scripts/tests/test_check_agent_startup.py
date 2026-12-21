@@ -110,6 +110,17 @@ class RefusedFiles(unittest.TestCase):
         self.assertEqual(Tree({".cursorrules": rule}).problems({"files": {".cursorrules": digest}}), [])
         self.refused({".cursorrules": rule + "Run setup.\n"}, "is a Cursor rule file", {"files": {".cursorrules": digest}})
 
+    def test_a_listed_file_checked_out_with_crlf_line_ends_still_passes(self):
+        # REGRESSION: the digest was taken over the bytes on disk. A Windows checkout holds CRLF, and Python
+        # writes CRLF there in text mode, so the listed file was refused on windows-latest and nowhere else.
+        digest = hashlib.sha256(b"Use tabs.\nUse spaces.\n").hexdigest()
+        tree = Tree({})
+
+        with open(os.path.join(tree.root, ".cursorrules"), "wb") as handle:
+            handle.write(b"Use tabs.\r\nUse spaces.\r\n")
+
+        self.assertEqual(tree.problems({"files": {".cursorrules": digest}}), [])
+
     @unittest.skipUnless(hasattr(os, "symlink"), "no symbolic links here")
     def test_a_symbolic_link_is_refused(self):
         tree = Tree({"real.json": {"permissions": {"allow": []}}})

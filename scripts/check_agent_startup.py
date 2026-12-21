@@ -23,6 +23,9 @@ What is refused:
 - `.github/setup.js`, the script the campaign's files ran;
 - any of the above that is a symbolic link or cannot be read, since it cannot be cleared.
 
+A file the allow file lists under `files` by its SHA-256 passes whatever it holds. The digest is taken over the
+file with CRLF line ends folded to LF, so one digest holds for a Linux and a Windows checkout.
+
 The check proves what is in the tree it is run on. It does not stop a push: only a branch rule that requires a
 pull request and this check does that.
 """
@@ -168,7 +171,8 @@ def check(root, allow=None):
             bad(name, "cannot be read, so it cannot be cleared")
             continue
 
-        if (allowed_files.get(lower) == hashlib.sha256(data).hexdigest()):
+        # A checkout on Windows holds the same file with CRLF line ends, so the digest is taken over LF.
+        if (allowed_files.get(lower) == hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()):
             continue
 
         if ("rule" in kinds):
