@@ -35,7 +35,8 @@ class Tree:
             path = os.path.join(self.root, *name.split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
 
-            with open(path, "w", encoding="utf-8") as handle:
+            # newline="" writes the text as given. In text mode Windows turned a test's "\\r\\n" into "\\r\\r\\n".
+            with open(path, "w", encoding="utf-8", newline="") as handle:
                 handle.write(content if isinstance(content, str) else json.dumps(content))
 
     def problems(self, allow=None):
