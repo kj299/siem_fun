@@ -81,7 +81,7 @@ class RefusedFiles(unittest.TestCase):
     def test_settings_may_not_allow_a_push_without_asking(self):
         # The first is the entry 58 old branches of kj299/threat-intel carried (found 2026-12-22).
         for entry in ("PowerShell(git push origin main)", "Bash(git push:*)", "Bash(npm test && git push)",
-                      "Bash(git -C sub push *)", "Bash(git --no-pager push)", "Bash(git:*)", "Bash(git *)", "Bash(git)"):
+                      "Bash(git -C sub push *)", "Bash(git --no-pager push)", "Bash(/usr/bin/git push)", "Bash(git:*)", "Bash(git *)", "Bash(git)"):
             self.refused({".claude/settings.local.json": {"permissions": {"allow": [entry]}}}, "allows a push")
 
         kept = ["Bash(git status *)", "Bash(git ls-tree:*)", "Bash(git stash push)", "Bash(git log --grep push)"]

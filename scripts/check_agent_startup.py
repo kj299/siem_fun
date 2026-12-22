@@ -87,8 +87,28 @@ SERVER_KEYS = ("mcpServers", "servers", "mcp_servers", "context_servers")
 SETTINGS_KEYS = frozenset(["$schema", "permissions"])
 PERMISSION_KEYS = frozenset(["allow", "deny", "ask"])
 ANY_COMMAND = re.compile(r"^(?:\*|(?:bash|powershell|shell|exec|terminal)(?:\(\s*\*?\s*\))?)$", re.I)
-PUSHES = re.compile(r"\bgit(?:\.exe)?(?:\s+-\S+(?:\s+(?!push\b)[^\s-]\S*)?)*\s+push\b|"
-                    r"\(\s*git(?:\.exe)?\s*:?\*?\s*\)", re.I)
+ALL_OF_GIT = re.compile(r"\(git(?:\.exe)?(?::?\*)?\)")
+
+
+def _allows_push(entry):
+    """Whether a permission entry lets an agent run `git push`, by name or by allowing all of git. One pass."""
+    if (ALL_OF_GIT.search("".join(entry.lower().split()))):
+        return True
+
+    after = None
+
+    for word in re.split(r"[\s();&|\"'`]+", entry.lower()):
+        if (re.split(r"[/\\]", word)[-1] in ("git", "git.exe")):
+            after = "git"
+        elif (after and re.match(r"push\b", word)):
+            return True
+        elif (after and word.startswith("-")):
+            after = "option"
+        else:
+            # The word after an option may be its value, as in `git -C sub push`.
+            after = "git" if after == "option" else None
+
+    return False
 
 
 def tracked(root):
@@ -154,7 +174,7 @@ def _settings_problems(document):
     for entry in (allowed if isinstance(allowed, list) else [allowed]):
         if (not isinstance(entry, str) or ANY_COMMAND.match(entry.strip())):
             found.append("allows any command without asking (%s)" % json.dumps(entry))
-        elif (PUSHES.search(entry)):
+        elif (_allows_push(entry)):
             found.append("allows a push without asking (%s)" % json.dumps(entry))
 
     return found

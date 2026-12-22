@@ -933,7 +933,7 @@ GUARD_MUTS = [
     ("guard: a permission entry that allows any command is accepted",
      'if (not isinstance(entry, str) or ANY_COMMAND.match(entry.strip())):', 'if (not isinstance(entry, str)):'),
     ("guard: a permission entry that allows a push is accepted",
-     "elif (PUSHES.search(entry)):", "elif (False):"),
+     "elif (_allows_push(entry)):", "elif (False):"),
     ("guard: a task that runs when the folder opens is accepted",
      '.lower() == "folderopen"', '.lower() == "never"'),
     ("guard: a Cursor rule file is read as any other file",
