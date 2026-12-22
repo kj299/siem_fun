@@ -920,8 +920,8 @@ for label, path, old, new in SWEEP_MUTS:
 # The guard against files that make an agent or editor run something unasked. Each mutation
 # switches one refusal off, or puts back the one defect it shipped with: the digest of a listed
 # file was taken over the bytes on disk, so a CRLF checkout of that file was refused on
-# windows-latest and passed everywhere else. No mutation covers the symbolic-link refusal: its
-# test skips where a link cannot be made, and a mutation that only a skipped test catches would
+# windows-latest and passed everywhere else. No mutation covers the symbolic-link refusals: their
+# tests skip where a link cannot be made, and a mutation that only a skipped test catches would
 # read as MISSED on that machine.
 GUARD = "scripts/check_agent_startup.py"
 
@@ -943,7 +943,28 @@ GUARD_MUTS = [
     ("guard: an MCP server's command is not compared with the listed one",
      '"entry": item.get("entry")', '"entry": entry'),
     ("guard: a carrier in other letter case is not recognised",
-     'lower = name.lower()', 'lower = name'),
+     '        lower = name.lower()\n        kinds', '        lower = name\n        kinds'),
+    ("guard: a skill the allow file does not list is accepted",
+     "             if folder not in listed]", "             if False]"),
+    ("guard: a script in a skill is taken for a document",
+     "if (not document and inside not in (listed[folder] or [])):", "if (False):"),
+    ("guard: a package.json in a skill is taken for a document",
+     'os.path.basename(name).lower() != "package.json"', 'os.path.basename(name).lower() != ""'),
+    ("guard: a skill's other front matter keys are not read",
+     'SKILL_KEYS = frozenset(["name", "description", "license"])',
+     'SKILL_KEYS = frozenset(["name", "description", "license", "action-required", "hooks", "allowed-tools"])'),
+    ("guard: a CRLF skill's front matter is not read",
+     '    text = text.replace("\\r\\n", "\\n")\n', ""),
+    ("guard: a command that runs as a skill loads is accepted",
+     "if (RUNS_ON_LOAD.search(text)):", "if (False):"),
+    ("guard: instructions may run a script or install a skill",
+     "        if (told):", "        if (False):"),
+    ("guard: a committed package folder is accepted",
+     "for (name, match) in modules if match}", "for (name, match) in modules if False}"),
+    ("guard: another agent's rule file is not recognised",
+     "cursor|windsurf|cline)rules|", "cursor)rules|"),
+    ("guard: another agent's instruction file is accepted",
+     'if ("unexpected" in kinds):', 'if ("unexpected" in kinds and False):'),
 ]
 for label, old, new in GUARD_MUTS:
     unit_mutation(label, GUARD, old, new, grader_suite)
