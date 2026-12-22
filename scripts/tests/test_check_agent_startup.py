@@ -78,6 +78,16 @@ class RefusedFiles(unittest.TestCase):
         self.refused({".claude/settings.json": {"permissions": {"allow": ["Bash"]}}}, "allows any command")
         self.refused({".claude/settings.json": [1]}, "is not a JSON object")
 
+    def test_settings_may_not_allow_a_push_without_asking(self):
+        # The first is the entry 58 old branches of kj299/threat-intel carried (found 2026-12-22).
+        for entry in ("PowerShell(git push origin main)", "Bash(git push:*)", "Bash(npm test && git push)",
+                      "Bash(git -C sub push *)", "Bash(git --no-pager push)", "Bash(git:*)", "Bash(git *)", "Bash(git)"):
+            self.refused({".claude/settings.local.json": {"permissions": {"allow": [entry]}}}, "allows a push")
+
+        kept = ["Bash(git status *)", "Bash(git ls-tree:*)", "Bash(git stash push)", "Bash(git log --grep push)"]
+        files = {".claude/settings.json": {"permissions": {"allow": kept, "deny": ["Bash(git push:*)"]}}}
+        self.assertEqual(Tree(files).problems(), [])
+
     def test_a_file_that_cannot_be_parsed_is_refused_rather_than_passed(self):
         self.refused({".claude/settings.json": "{ // a comment\n \"hooks\": {} }"}, "is not plain JSON")
         self.refused({".vscode/tasks.json": "{ // a comment\n}"}, "is not plain JSON")

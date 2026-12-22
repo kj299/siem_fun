@@ -84,7 +84,8 @@ subagents, not a replacement for it.
   always-on Cursor rule to victims' repositories, each running one script.
   [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every
   tracked file and fails on those carriers: agent settings holding anything
-  but a permission list, a `tasks.json` task that runs when the folder opens,
+  but a permission list, or allowing any command or a `git push` without
+  asking, a `tasks.json` task that runs when the folder opens,
   a rule or instruction file for another agent (`.cursorrules`,
   `.windsurfrules`, `AGENTS.md`), an MCP server or plugin hook, and
   `.github/setup.js`. It also fails on the shape of the skills.sh campaign

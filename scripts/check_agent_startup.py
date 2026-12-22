@@ -87,6 +87,8 @@ SERVER_KEYS = ("mcpServers", "servers", "mcp_servers", "context_servers")
 SETTINGS_KEYS = frozenset(["$schema", "permissions"])
 PERMISSION_KEYS = frozenset(["allow", "deny", "ask"])
 ANY_COMMAND = re.compile(r"^(?:\*|(?:bash|powershell|shell|exec|terminal)(?:\(\s*\*?\s*\))?)$", re.I)
+PUSHES = re.compile(r"\bgit(?:\.exe)?(?:\s+-\S+(?:\s+(?!push\b)[^\s-]\S*)?)*\s+push\b|"
+                    r"\(\s*git(?:\.exe)?\s*:?\*?\s*\)", re.I)
 
 
 def tracked(root):
@@ -152,6 +154,8 @@ def _settings_problems(document):
     for entry in (allowed if isinstance(allowed, list) else [allowed]):
         if (not isinstance(entry, str) or ANY_COMMAND.match(entry.strip())):
             found.append("allows any command without asking (%s)" % json.dumps(entry))
+        elif (PUSHES.search(entry)):
+            found.append("allows a push without asking (%s)" % json.dumps(entry))
 
     return found
 
