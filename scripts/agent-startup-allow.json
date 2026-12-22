@@ -1,4 +1,12 @@
 {
   "files": {},
-  "mcp_servers": []
+  "mcp_servers": [],
+  "skills": {
+    "splunk-data-dictionary-builder": [
+      "scripts/build_splunk_dictionary.py",
+      "tests/test_build_splunk_dictionary.py"
+    ],
+    "splunk-enrichment-query-builder": [],
+    "splunk-sentinel-query-builder": []
+  }
 }

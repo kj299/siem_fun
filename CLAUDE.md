@@ -84,8 +84,18 @@ subagents, not a replacement for it.
   always-on Cursor rule to victims' repositories, each running one script.
   [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every
   tracked file and fails on those carriers: agent settings holding anything
-  but a permission list, a `tasks.json` task that runs when the folder opens,
-  a Cursor rule file, an MCP server or plugin hook, and `.github/setup.js`.
+  but a permission list, or allowing any command or a `git push` without
+  asking, a `tasks.json` task that runs when the folder opens,
+  a rule or instruction file for another agent (`.cursorrules`,
+  `.windsurfrules`, `AGENTS.md`), an MCP server or plugin hook, and
+  `.github/setup.js`. It also fails on the shape of the skills.sh campaign
+  (SafeDep and JFrog, 2026-12-21), whose skills told the agent to run a script
+  they shipped: a skill the allow file does not list, a file in a listed skill
+  that is not a document and is not listed for it, `SKILL.md` front matter
+  beyond a name, a description and a license, a `SKILL.md` or `CLAUDE.md` that
+  has the agent run a script from an agent's folder, run a JavaScript file or
+  install a skill, and a committed `node_modules`. It looks for shapes, not
+  names or hosts: the reports differ on both from one copy to the next.
   Its test runs with the rest of `scripts/tests`, so CI fails on one. If such
   a file is ever meant, list it in
   [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) in the
@@ -536,6 +546,9 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
    `$requiredFiles`, and against the directories on disk that hold a SKILL.md,
    in both directions -- so a skill registered nowhere is reported rather than
    silently receiving zero checks.
-5. Update the layout trees and file lists in [README.md](README.md) and
+5. List the skill under `skills` in
+   [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json), with
+   every file in it that is not a document (its scripts and tests).
+6. Update the layout trees and file lists in [README.md](README.md) and
    [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md).
-6. Add fixtures to [examples/golden-prompts.md](examples/golden-prompts.md).
+7. Add fixtures to [examples/golden-prompts.md](examples/golden-prompts.md).
