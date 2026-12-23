@@ -1010,6 +1010,21 @@ AKAMAI = "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
 H033 = " ATT&CK T1552, T1530.\nenableSched            = 0\n"
 H033_END = "| sort 0 -secret_searches -calls\n"
 
+# The ranges two hunts leave out, written once: H-AGT-069 (a port window) and H-AGT-101 (two ports)
+# exclude the same destinations in the same words, so a mutation of one has to say which.
+_SPL_PRIVATE = ('| where NOT (cidrmatch("10.0.0.0/8", dest) OR cidrmatch("172.16.0.0/12", dest) OR cidrmatch("192.168.0.0/16", dest)'
+                ' OR cidrmatch("127.0.0.0/8", dest) OR cidrmatch("169.254.0.0/16", dest)')
+_SPL_CGN = ' OR cidrmatch("100.64.0.0/10", dest)'
+_SPL_069 = '| where dest_port >= 28000 AND dest_port <= 29999 \\\n'
+_SPL_101 = ('All_Traffic.dest_port=408) All_Traffic.dest!="unknown" by All_Traffic.src All_Traffic.dest All_Traffic.dest_port \\\n'
+            '| rename All_Traffic.* AS * \\\n')
+_KQL_V6 = ('     | where iff(DstIpAddr contains ":", not(ipv6_is_in_any_range(DstIpAddr, "::1/128", "fc00::/7", "fe80::/10", "ff00::/8")),\n')
+_KQL_PRIVATE = (_KQL_V6 + '                 not(ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",'
+                ' "127.0.0.0/8", "169.254.0.0/16",')
+_KQL_CGN = ' "100.64.0.0/10",'
+_KQL_069 = '     | where DstPortNumber >= 28000 and DstPortNumber <= 29999 and isnotempty(DstIpAddr)\n'
+_KQL_101 = '     | where DstPortNumber in (406, 408) and isnotempty(DstIpAddr)\n'
+
 ASSET_MUTS = [
     ("hunts: a Splunk hunt whose number has no Sentinel hunt",
      SPLUNK_HUNTS, "[H-AGT-044 - Certificate requests", "[H-AGT-046 - Certificate requests"),
@@ -1175,8 +1190,12 @@ ASSET_MUTS = [
      HUNTS, '"--dangerously-skip-permissions" and cmd contains "--session-id"', '"--dangerously-skip-permissions"'),
     ("hunts: a tool dropped from the Splunk health-check sweep of H-AGT-068",
      SPLUNK_HUNTS, '"smbmap","evil-winrm") | stats dc(probed)', '"smbmap") | stats dc(probed)'),
+    # H-AGT-101 excludes the same ranges in the same words, so each of these four names the line
+    # above the exclusion as well: a replacement that fits two hunts changes neither.
     ("hunts: H-AGT-069 on Splunk stops excluding carrier-grade NAT",
-     SPLUNK_HUNTS, ' OR cidrmatch("100.64.0.0/10", dest)', ''),
+     SPLUNK_HUNTS, _SPL_069 + _SPL_PRIVATE + _SPL_CGN, _SPL_069 + _SPL_PRIVATE),
+    ("hunts: H-AGT-101 on Splunk stops excluding carrier-grade NAT",
+     SPLUNK_HUNTS, _SPL_101 + _SPL_PRIVATE + _SPL_CGN, _SPL_101 + _SPL_PRIVATE),
     ("hunts: the .bashrc marker dropped from the Splunk side of H-AGT-070",
      SPLUNK_HUNTS, ' OR like(cmd, "%# cs%")', ''),
     ("hunts: an internal range dropped from the Splunk side of H-AGT-071",
@@ -1206,8 +1225,9 @@ ASSET_MUTS = [
     ("hunts: a JA4 value dropped from the Splunk base search of H-AGT-076",
      SPLUNK_HUNTS, 'OR t13d3014h1_1d37bd780c83_5ae85263eb3b OR ARTEX', 'OR ARTEX'),
     ("hunts (KQL): the firewall leg of H-AGT-069 stops excluding carrier-grade NAT",
-     HUNTS, 'ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",',
-     'ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",'),
+     HUNTS, _KQL_069 + _KQL_PRIVATE + _KQL_CGN, _KQL_069 + _KQL_PRIVATE),
+    ("hunts (KQL): the firewall leg of H-AGT-101 stops excluding carrier-grade NAT",
+     HUNTS, _KQL_101 + _KQL_PRIVATE + _KQL_CGN, _KQL_101 + _KQL_PRIVATE),
     ("hunts (KQL): the WAF hunt H-AGT-073 keeps the port of a ModSecurity v2 client",
      HUNTS, 'iff(countof(Token, ":") == 1,', 'iff(countof(Token, ":") == 2,'),
     # Added 2026-12-06 (non-web protocols): H-AGT-077 to H-AGT-081.
