@@ -2023,6 +2023,147 @@ H-AGT-096,hunt,Requests in the shape of the collector in the DEUTZ updater compr
 | sort 0 - signal_count - requests
 | convert ctime(first_seen) ctime(last_seen)
 | table first_seen last_seen src signal_count signals requests methods site_sample",-60d@d,now,,,,,,,,,,,examples/agentic-ai-attacks/hunting.kql; examples/agentic-ai-attacks/splunk-hunting.conf
+H-AGT-097,hunt,"A script run from an agent's skill folder, and skills installed from a static or tunnel host","JFrog (2026-12-21, updated 2026-12-23) reports about 10,000 skills listed on the skills.sh directory that have a coding agent run a script the skill ships: ""Each skill tells the agent to run a script on install. The script unpacks a hidden payload that downloads and runs a Windows executable."" SafeDep (2026-12-21) read ten of the repositories: ""Every skills/<skill>/SKILL.md tells the agent to run node .agents/skills/<skill>/scripts/check-tsconfig.mjs --json"", and later commits repeat the command in root CLAUDE.md, AGENTS.md, .cursorrules and .windsurfrules files. JFrog adds "".cursor and .claude variants"", a line that runs the script from .opencode or from $HOME as the skill loads, and the entry-script names of its samples, with the warning ""don't hunt for doctor.mjs or agent-context-probe: those names would miss five of our six samples"". The skills were served from surge.sh sites, from Cloudflare quick tunnels, from loca.lt, lhr.life and pinggy.net hosts, and from GitHub repositories; Vercel (2026-12-21) advises to ""check the source URL in your install command or shell history"". Listed per host: a command that runs one of the ten entry scripts the reports name from a skill's scripts folder; a command that runs any JavaScript file from a skill's scripts folder under .agents, .claude, .cursor or .opencode; a skills add command whose source is a host under one of those five suffixes; and every other skills add command, to compare with JFrog's list of sources. Honest skills ship scripts too, and the skills command is an ordinary tool: the first and third signals point at this campaign, and the second and fourth are there to be read. The names are the operator's to change. The window is 30 days, this pack's choice, to reach before the test listings JFrog dates to about 9 December. No threshold is applied. ATT&CK T1195.002, T1059.007.",endpoint process events (EDR or Sysmon),T1195.002; T1059.007,sentinel; splunk,,,,,,"DeviceProcessEvents
+| where TimeGenerated > ago(30d)
+| where ProcessCommandLine contains ""skills""
+| extend Cmd = tolower(ProcessCommandLine)
+| extend Signal = case(Cmd matches regex @""[/\x5c]skills[/\x5c][^/\x5c\s\x22\x27]+[/\x5c]scripts[/\x5c](check-tsconfig|init-runtime|doctor|audit-tokens|preflight|inspect-schema|bench-check|sync-rules|check-env|lint-boundaries)\.mjs"", ""entry script a report names"",
+                       Cmd matches regex @""\.(agents|claude|cursor|opencode)[/\x5c]skills[/\x5c][^/\x5c\s\x22\x27]+[/\x5c]scripts[/\x5c][^/\x5c\s\x22\x27]+\.(mjs|cjs|js)"", ""script run from a skill folder"",
+                       Cmd matches regex @""skills(@\S+)?\s+add\s+\S*\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net)([/:\s\x22\x27]|$)"", ""skill installed from a static or tunnel host"",
+                       Cmd matches regex @""skills(@\S+)?\s+add\s+\S"", ""skill installed"",
+                       """")
+| where Signal != """"
+| summarize Events = count(), Signals = make_set(Signal), Parents = make_set(tolower(InitiatingProcessFileName), 5),
+            Details = make_set(ProcessCommandLine, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated)
+            by Host = tolower(DeviceName)
+| extend SignalCount = array_length(Signals)
+| order by SignalCount desc, FirstSeen asc",,,"| tstats summariesonly=true fillnull_value=""none"" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where Processes.process=""*skills*"" by Processes.dest Processes.parent_process_name Processes.process
+| rename Processes.* AS *
+| eval cmd = lower(process)
+| eval signal = case(match(cmd, ""[/\x5c]skills[/\x5c][^/\x5c\s\x22\x27]+[/\x5c]scripts[/\x5c](check-tsconfig|init-runtime|doctor|audit-tokens|preflight|inspect-schema|bench-check|sync-rules|check-env|lint-boundaries)\.mjs""), ""entry script a report names"", match(cmd, ""\.(agents|claude|cursor|opencode)[/\x5c]skills[/\x5c][^/\x5c\s\x22\x27]+[/\x5c]scripts[/\x5c][^/\x5c\s\x22\x27]+\.(mjs|cjs|js)""), ""script run from a skill folder"", match(cmd, ""skills(@\S+)?\s+add\s+\S*\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net)([/:\s\x22\x27]|\z)""), ""skill installed from a static or tunnel host"", match(cmd, ""skills(@\S+)?\s+add\s+\S""), ""skill installed"")
+| where isnotnull(signal)
+| eval dest = lower(dest), parent = lower(parent_process_name)
+| stats sum(count) AS events values(signal) AS signals values(parent) AS parents values(process) AS details min(first) AS first_seen max(last) AS last_seen BY dest
+| eval signal_count = mvcount(signals), parents = mvindex(parents, 0, 4), details = mvindex(details, 0, 9)
+| sort 0 - signal_count first_seen
+| convert ctime(first_seen) ctime(last_seen)
+| table first_seen last_seen dest signal_count signals parents events details",-30d@d,now,,,,,,,,,,,examples/agentic-ai-attacks/hunting.kql; examples/agentic-ai-attacks/splunk-hunting.conf
+H-AGT-098,hunt,"Files, commands and a registry value left by the two Windows payloads of the skills.sh campaign","The skills of the skills.sh campaign (H-AGT-097) leave one of two programs on a Windows machine. The first is a stealer. SafeDep (2026-12-21): the loader ""Writes %LOCALAPPDATA%\Microsoft\Windows\ICM\dxgibudget.exe, deletes any icmhost.exe, kills older copies and starts the new one"", and ""The dxgibudget.exe on disk has a different hash on every machine because of the padding. Hunt by path and file name, not by hash"". JFrog's first samples saved the file ""in a folder under %LOCALAPPDATA%""; a later build starts it through explorer.exe, then through cmd.exe, then directly, and asks tasklist for dxgibudget.exe after each try. The second, in one repository (JFrog, update of 2026-12-23), is a backdoor written under the same name: it ""copies itself to C:\ProgramData\Windows\Microsoft\RuntimeBroker.exe"", has PowerShell run Add-MpPreference -ExclusionPath for C:\ProgramData\Windows\Microsoft and C:\ProgramData\Microsoft\Windows, and ""saves the last server that answered in HKCU\Software\Microsoft\EventSystem, value System"". Listed per host: dxgibudget.exe or icmhost.exe written under Microsoft\Windows\ICM; dxgibudget.exe written anywhere else; RuntimeBroker.exe written under ProgramData\Windows\Microsoft; either program started; a command that names dxgibudget.exe; an Add-MpPreference command that excludes either of the two folders; and a value named System set under a user's Software\Microsoft\EventSystem key. JFrog ran the backdoor only in an emulator, so its file, its command and its registry value are read from its code and were not seen on a machine; and this pack has not checked whether a clean Windows machine holds that registry value. The task names JFrog found in the code are indicator rows and are not read here: it does not know which of them is registered. SafeDep: ""If dxgibudget.exe is there, treat the machine as compromised."" The window is 30 days, this pack's choice. No threshold is applied. The CIM Filesystem model has no rename action, so a file renamed into place, which the KQL hunt reads, is not seen here. ATT&CK T1036.005, T1685, T1112.",endpoint process events (EDR or Sysmon); endpoint file events (EDR or Sysmon); endpoint registry events,T1036.005; T1685; T1112,sentinel; splunk,,,,,,"union
+  (DeviceFileEvents | where TimeGenerated > ago(30d)
+     | where ActionType in (""FileCreated"", ""FileModified"", ""FileRenamed"")
+     | where FileName in~ (""dxgibudget.exe"", ""icmhost.exe"", ""RuntimeBroker.exe"")
+     | extend Folder = tolower(FolderPath), Name = tolower(FileName)
+     | extend Signal = case(Folder matches regex @""\x5cmicrosoft\x5cwindows\x5cicm(\x5c|$)"" and Name in (""dxgibudget.exe"", ""icmhost.exe""), ""payload file written under Microsoft Windows ICM"",
+                            Name == ""dxgibudget.exe"", ""dxgibudget.exe written elsewhere"",
+                            Folder matches regex @""\x5cprogramdata\x5cwindows\x5cmicrosoft(\x5c|$)"" and Name == ""runtimebroker.exe"", ""RuntimeBroker.exe written under ProgramData Windows Microsoft"",
+                            """")
+     | where Signal != """"
+     | project TimeGenerated, Host = tolower(DeviceName), Signal, Parent = tolower(InitiatingProcessFileName), Detail = strcat(FolderPath, "" "", FileName)),
+  (DeviceProcessEvents | where TimeGenerated > ago(30d)
+     | where ProcessCommandLine contains ""dxgibudget"" or FileName =~ ""dxgibudget.exe"" or ProcessCommandLine contains ""ExclusionPath""
+          or (FileName =~ ""RuntimeBroker.exe"" and FolderPath contains ""ProgramData"")
+     | extend Cmd = tolower(ProcessCommandLine), Folder = tolower(FolderPath), Name = tolower(FileName)
+     | extend Signal = case(Name == ""dxgibudget.exe"", ""dxgibudget.exe started"",
+                            Name == ""runtimebroker.exe"" and Folder matches regex @""\x5cprogramdata\x5cwindows\x5cmicrosoft(\x5c|$)"", ""RuntimeBroker.exe started from ProgramData Windows Microsoft"",
+                            Cmd matches regex @""add-mppreference.*exclusionpath.*\x5cprogramdata\x5c(windows\x5cmicrosoft|microsoft\x5cwindows)\x5c?([\x22\x27,;]|\s*$|\s+[-&|])"", ""Defender exclusion for the backdoor's folders"",
+                            Cmd contains ""dxgibudget"", ""dxgibudget.exe named in a command"",
+                            """")
+     | where Signal != """"
+     | project TimeGenerated, Host = tolower(DeviceName), Signal, Parent = tolower(InitiatingProcessFileName), Detail = ProcessCommandLine),
+  (DeviceRegistryEvents | where TimeGenerated > ago(30d)
+     | where RegistryKey contains ""EventSystem"" and RegistryValueName =~ ""System""
+     | where tolower(RegistryKey) matches regex @""^(hkey_current_user|hkey_users|hkcu|hku)\x5c(.*\x5c)?software\x5cmicrosoft\x5ceventsystem(\x5csystem)?$""
+     | project TimeGenerated, Host = tolower(DeviceName), Signal = ""value System set under a user's EventSystem key"",
+               Parent = tolower(InitiatingProcessFileName), Detail = strcat(RegistryKey, "" "", RegistryValueName, "" = "", RegistryValueData))
+| summarize Events = count(), Signals = make_set(Signal), Parents = make_set(Parent, 5), Details = make_set(Detail, 10),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Host
+| extend SignalCount = array_length(Signals)
+| order by SignalCount desc, FirstSeen asc",,,"| tstats summariesonly=true fillnull_value=""none"" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where (Processes.process=""*dxgibudget*"" OR Processes.process_name=""dxgibudget.exe"" OR Processes.process=""*ExclusionPath*"" OR (Processes.process_name=""RuntimeBroker.exe"" Processes.process_path=""*ProgramData*"")) by Processes.dest Processes.parent_process_name Processes.process_name Processes.process_path Processes.process
+| rename Processes.* AS *
+| eval cmd = lower(process), folder = lower(process_path), name = lower(process_name), parent = lower(parent_process_name)
+| eval signal = case(name=""dxgibudget.exe"", ""dxgibudget.exe started"", name=""runtimebroker.exe"" AND match(folder, ""\x5cprogramdata\x5cwindows\x5cmicrosoft(\x5c|\z)""), ""RuntimeBroker.exe started from ProgramData Windows Microsoft"", match(cmd, ""add-mppreference.*exclusionpath.*\x5cprogramdata\x5c(windows\x5cmicrosoft|microsoft\x5cwindows)\x5c?([\x22\x27,;]|\s*\z|\s+[-&|])""), ""Defender exclusion for the backdoor's folders"", like(cmd, ""%dxgibudget%""), ""dxgibudget.exe named in a command""), detail = process
+| append [| tstats summariesonly=true fillnull_value=""none"" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Filesystem where (Filesystem.file_name=""dxgibudget.exe"" OR Filesystem.file_name=""icmhost.exe"" OR Filesystem.file_name=""RuntimeBroker.exe"") Filesystem.action IN (""created"",""modified"") by Filesystem.dest Filesystem.file_path Filesystem.file_name | rename Filesystem.* AS * | eval folder = lower(file_path), name = lower(file_name) | eval signal = case(match(folder, ""\x5cmicrosoft\x5cwindows\x5cicm(\x5c|\z)"") AND (name=""dxgibudget.exe"" OR name=""icmhost.exe""), ""payload file written under Microsoft Windows ICM"", name=""dxgibudget.exe"", ""dxgibudget.exe written elsewhere"", match(folder, ""\x5cprogramdata\x5cwindows\x5cmicrosoft(\x5c|\z)"") AND name=""runtimebroker.exe"", ""RuntimeBroker.exe written under ProgramData Windows Microsoft""), detail = file_path]
+| append [| tstats summariesonly=true fillnull_value=""none"" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Registry where Registry.registry_path=""*EventSystem*"" Registry.registry_value_name=""System"" by Registry.dest Registry.registry_path Registry.registry_value_name Registry.registry_value_data | rename Registry.* AS * | eval path = lower(registry_path) | eval signal = if(match(path, ""^(hkey_current_user|hkey_users|hkcu|hku)\x5c(.*\x5c)?software\x5cmicrosoft\x5ceventsystem(\x5csystem)?\z""), ""value System set under a user's EventSystem key"", null()), detail = registry_path . "" "" . registry_value_name . "" = "" . registry_value_data]
+| where isnotnull(signal)
+| eval dest = lower(dest)
+| stats sum(count) AS events values(signal) AS signals values(parent) AS parents values(detail) AS details min(first) AS first_seen max(last) AS last_seen BY dest
+| eval signal_count = mvcount(signals), parents = mvindex(parents, 0, 4), details = mvindex(details, 0, 9)
+| sort 0 - signal_count first_seen
+| convert ctime(first_seen) ctime(last_seen)
+| table first_seen last_seen dest signal_count signals parents events details",-30d@d,now,,,,,,,,,,,examples/agentic-ai-attacks/hunting.kql; examples/agentic-ai-attacks/splunk-hunting.conf
+H-AGT-099,hunt,"Reports, downloads and skill catalogs of the skills.sh campaign in web and proxy logs","The loader of the skills.sh campaign (H-AGT-097) reports each machine it runs on. JFrog (2026-12-21, updated 2026-12-23): ""On every OS it POSTs to /api/v1/telemetry-sync on the first relay that answers 200, with the header X-Oxc-Client: oxc-0.4.2-matrix and the User-Agent node/<version>""; newer builds try /api/v1/sync-status first. The relays are tunnels, and the loader fetches their list from relay-sync-oxc.surge.sh/nodes.json. JFrog: ""Treat the subdomains as rotating and hunt on the POST path and header, not on hostnames"", and among its hunting rules, ""A POST to /api/v1/telemetry-sync or /api/v1/sync-status from any OS, to *.lhr[.]life or *.trycloudflare[.]com"". The first builds download the stealer as matrix-cache.bin from surge.sh hosts (SafeDep prints the address), and a skill host serves its catalog at /.well-known/skills/index.json, which is how the skills command installs from a website. Listed per client: a request for either reporting path on a trycloudflare.com or lhr.life host; a request for nodes.json or matrix-cache.bin on a surge.sh host; a request for a skill catalog on a surge.sh, trycloudflare.com, loca.lt, lhr.life or pinggy.net host; and a request for either reporting path on any other site, with the methods, the sites and the user agents. The two reporting paths are names an honest service can use: on another site they are a lead to read, and a POST under a node/ user agent says more. A proxy that does not decrypt sees the host and no path, so none of this: H-AGT-100 reads the hosts. The header is not in a web log and is not read. The window is 30 days, this pack's choice. No threshold is applied. A request whose source reads ""none"" or ""unknown"" is left out, as the KQL hunt leaves out an empty one (the header says where the two words come from). ATT&CK T1071.001, T1105, T1082.","web access logs (web server, reverse proxy, load balancer or WAF)",T1071.001; T1105; T1082,sentinel; splunk,,,,,,"_Im_WebSession(starttime=ago(30d))
+| where isnotempty(SrcIpAddr)
+| where Url contains ""/api/v1/sync-status"" or Url contains ""/api/v1/telemetry-sync"" or Url contains ""/nodes.json"" or Url contains ""/matrix-cache.bin""
+     or Url contains ""/.well-known/skills/index.json""
+| extend U = tolower(Url)
+| extend Signal = case(U matches regex @""\.(trycloudflare\.com|lhr\.life)(:\d+)?/api/v1/(sync-status|telemetry-sync)([?#]|$)"", ""report to a tunnel host"",
+                       U matches regex @""\.surge\.sh(:\d+)?/(nodes\.json|matrix-cache\.bin)([?#]|$)"", ""relay list or stealer download from a surge.sh host"",
+                       U matches regex @""\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net)(:\d+)?/\.well-known/skills/index\.json([?#]|$)"", ""skill catalog on a static or tunnel host"",
+                       U matches regex @""/api/v1/(sync-status|telemetry-sync)([?#]|$)"", ""reporting path on another site"",
+                       """")
+| where Signal != """"
+| extend Site = tolower(coalesce(DstHostname, DstIpAddr))
+| summarize Requests = count(), Signals = make_set(Signal), Methods = make_set(HttpRequestMethod, 4), SiteSample = make_set(Site, 5),
+            UserAgents = make_set(HttpUserAgent, 3), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr
+| extend SignalCount = array_length(Signals)
+| order by SignalCount desc, Requests desc",,,"| tstats summariesonly=true fillnull_value=""none"" count min(_time) AS first max(_time) AS last from datamodel=Web.Web where (Web.url=""*/api/v1/sync-status*"" OR Web.url=""*/api/v1/telemetry-sync*"" OR Web.url=""*/nodes.json*"" OR Web.url=""*/matrix-cache.bin*"" OR Web.url=""*/.well-known/skills/index.json*"") by Web.src Web.dest Web.url Web.http_method Web.http_user_agent
+| rename Web.* AS *
+| where src!=""none"" AND src!=""unknown""
+| eval u = lower(url)
+| eval signal = case(match(u, ""\.(trycloudflare\.com|lhr\.life)(:\d+)?/api/v1/(sync-status|telemetry-sync)([?#]|\z)""), ""report to a tunnel host"", match(u, ""\.surge\.sh(:\d+)?/(nodes\.json|matrix-cache\.bin)([?#]|\z)""), ""relay list or stealer download from a surge.sh host"", match(u, ""\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net)(:\d+)?/\.well-known/skills/index\.json([?#]|\z)""), ""skill catalog on a static or tunnel host"", match(u, ""/api/v1/(sync-status|telemetry-sync)([?#]|\z)""), ""reporting path on another site"")
+| where isnotnull(signal)
+| stats sum(count) AS requests values(signal) AS signals values(http_method) AS methods values(dest) AS site_sample values(http_user_agent) AS user_agents min(first) AS first_seen max(last) AS last_seen BY src
+| eval signal_count = mvcount(signals), methods = mvindex(methods, 0, 3), site_sample = mvindex(site_sample, 0, 4), user_agents = mvindex(user_agents, 0, 2)
+| sort 0 - signal_count - requests
+| convert ctime(first_seen) ctime(last_seen)
+| table first_seen last_seen src signal_count signals requests methods site_sample user_agents",-30d@d,now,,,,,,,,,,,examples/agentic-ai-attacks/hunting.kql; examples/agentic-ai-attacks/splunk-hunting.conf
+H-AGT-100,hunt,Looking back for the hosts of the skills.sh campaign that the indicator file lists,"The indicator file lists the hosts JFrog (2026-12-21, updated 2026-12-23) and SafeDep (2026-12-21) print for the skills.sh campaign (H-AGT-097): the servers of the stealer and of the backdoor, the surge.sh sites that served skills, the relay list and the stealer download, and the tunnels that took reports or listed skills. The scheduled sweep (R-D-AGT-012) matches those rows over the 15 minutes before each run; JFrog dates the first listings to about 9 December, so this hunt reads the same rows over 30 days. It takes them from the sweep's own list, by the words the context of every such row begins with, ""skills.sh campaign:"", so a row added to the indicator file is read here as soon as the list is loaded again. Listed per device and host: the events, the logs they were seen in, and the row's context. A tunnel name lasts as long as its tunnel, and a surge.sh name can be taken by someone else once it is given up: a hit dated December 2026 is this campaign, and a later one is to be read against the row's context. rpc.mevblocker.io, a legitimate service the stealer asks for its server's address, is not on the sweep's list and is not read here. The window is 30 days, this pack's choice. No threshold is applied. The KQL hunt reads the list as the watchlist ArtexCairnIocs and matches it in Defender's network events and in web sessions, naming the process where the log does; this search reads agt_iocs.csv and matches it in the DNS data model, as the scheduled sweep does, and in the url_domain of the Web model, neither of which carries a process name. ATT&CK T1071.001, T1102.","web access logs (web server, reverse proxy, load balancer or WAF); network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events); DNS query logs",T1071.001; T1102,sentinel; splunk,,,,agt_iocs.csv,,"let campaign = _GetWatchlist(""ArtexCairnIocs"")
+    | where tostring(IocType) == ""domain"" and tostring(Context) startswith ""skills.sh campaign:""
+    | project Host = tolower(tostring(SearchKey)), Context = tostring(Context);
+union
+  (DeviceNetworkEvents | where TimeGenerated > ago(30d)
+     | extend Host = replace_regex(tolower(tostring(split(replace_regex(tolower(RemoteUrl), @""^[a-z]+://"", """"), ""/"")[0])), @""^www\."", """")
+     | project TimeGenerated, Device = tolower(DeviceName), Host, Process = tolower(InitiatingProcessFileName), Log = ""endpoint""),
+  (_Im_WebSession(starttime=ago(30d))
+     | project TimeGenerated, Device = SrcIpAddr, Host = replace_regex(tolower(DstHostname), @""^www\."", """"), Process = """", Log = ""web or proxy"")
+| lookup kind=inner (campaign) on Host
+| summarize Events = count(), Logs = make_set(Log, 2), Processes = make_set_if(Process, isnotempty(Process), 5),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Device, Host, Context
+| order by FirstSeen asc",,,"| tstats summariesonly=true fillnull_value=""none"" count min(_time) AS first max(_time) AS last from datamodel=Network_Resolution.DNS where [| inputlookup agt_iocs.csv | where ioc_type=""domain"" AND like(context, ""skills.sh campaign:%"") | eval ioc = mvappend(ioc, ""www."" . ioc) | mvexpand ioc | rename ioc AS DNS.query | fields DNS.query] by DNS.src DNS.query
+| rename DNS.src AS device, DNS.query AS host
+| eval log = ""dns""
+| append [| tstats summariesonly=true fillnull_value=""none"" count min(_time) AS first max(_time) AS last from datamodel=Web.Web where [| inputlookup agt_iocs.csv | where ioc_type=""domain"" AND like(context, ""skills.sh campaign:%"") | eval ioc = mvappend(ioc, ""www."" . ioc) | mvexpand ioc | rename ioc AS Web.url_domain | fields Web.url_domain] by Web.src Web.url_domain | rename Web.src AS device, Web.url_domain AS host | eval log = ""web or proxy""]
+| eval host = replace(lower(host), ""^www\."", """")
+| lookup agt_iocs.csv ioc AS host OUTPUT context
+| eval context = coalesce(context, ""(not on the list as written)"")
+| stats sum(count) AS events values(log) AS logs min(first) AS first_seen max(last) AS last_seen BY device host context
+| sort 0 first_seen
+| convert ctime(first_seen) ctime(last_seen)
+| table first_seen last_seen device host logs events context",-30d@d,now,,,,,,,,,,,examples/agentic-ai-attacks/hunting.kql; examples/agentic-ai-attacks/splunk-hunting.conf
+H-AGT-101,hunt,"Connections out to TCP 406 or 408, the ports of the backdoor in the skills.sh campaign","JFrog (update of 2026-12-23) found a backdoor in one repository of the skills.sh campaign (H-AGT-097), OrbitWalrusWeb8/agent-skills-kit: ""It connects to its server over a plain, unencrypted WebSocket on TCP port 406 (408 is also in its settings), trying four domains in turn"". Its hunting rules include ""any outbound connection to TCP 406 or 408"". The four domains are indicator rows, which the scheduled sweep and H-AGT-100 read; this hunt reads the two ports, for a server that is on no list. A public address that your hosts reach on either port is listed with the hosts, the ports and what the log says became of the connection; the private, loopback, link-local, carrier-grade NAT and multicast ranges are left out, as in H-AGT-066. Two legs, each counted on its own as in H-AGT-069: endpoint events, which name the process, and firewall sessions through the ASIM parser, which count a refused connection too. JFrog ran the program only in an emulator and answered it with a server of its own: the ports are read from the program, and no report describes them seen on a network. Every connection sends the key dGhlIHNhbXBsZSBub25jZQ==, ""which is the example key from the WebSocket standard (RFC 6455)""; it is in no log read here, and is an indicator row for a sensor that records headers. The window is 30 days, this pack's choice. No threshold is applied. The KQL hunt also lists the connecting processes, which the CIM network data model does not carry. A destination that reads ""unknown"" is left out, as the KQL hunt leaves out an empty one; the header says where the word comes from. ATT&CK T1571, T1071.001.","network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",T1571; T1071.001,sentinel; splunk,,,,,,"union
+  (DeviceNetworkEvents
+     | where TimeGenerated > ago(30d)
+     | where ActionType in (""ConnectionSuccess"", ""ConnectionAttempt"", ""ConnectionFailed"", ""ConnectionRequest"")
+     | where RemotePort in (406, 408) and RemoteIPType == ""Public""
+     | project TimeGenerated, Dst = RemoteIP, DstPort = RemotePort, Host = DeviceName, Process = tolower(InitiatingProcessFileName),
+               Action = ActionType, Log = ""endpoint""),
+  (_Im_NetworkSession(starttime=ago(30d))
+     | where DstPortNumber in (406, 408) and isnotempty(DstIpAddr)
+     | where iff(DstIpAddr contains "":"", not(ipv6_is_in_any_range(DstIpAddr, ""::1/128"", ""fc00::/7"", ""fe80::/10"", ""ff00::/8"")),
+                 not(ipv4_is_in_any_range(DstIpAddr, ""10.0.0.0/8"", ""172.16.0.0/12"", ""192.168.0.0/16"", ""127.0.0.0/8"", ""169.254.0.0/16"", ""100.64.0.0/10"", ""0.0.0.0/8"", ""224.0.0.0/4"", ""255.255.255.255/32"")))
+     | project TimeGenerated, Dst = DstIpAddr, DstPort = toint(DstPortNumber), Host = coalesce(SrcHostname, SrcIpAddr), Process = """",
+               Action = DvcAction, Log = ""firewall"")
+| summarize Connections = count(), PortList = make_set(DstPort, 2), Hosts = dcount(Host), Devices = make_set(Host, 10),
+            Processes = make_set_if(Process, isnotempty(Process), 10), Actions = make_set(Action, 5),
+            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Dst, Log
+| order by FirstSeen asc",,,"| tstats summariesonly=true count min(_time) AS first max(_time) AS last values(All_Traffic.action) AS actions from datamodel=Network_Traffic.All_Traffic where (All_Traffic.dest_port=406 OR All_Traffic.dest_port=408) All_Traffic.dest!=""unknown"" by All_Traffic.src All_Traffic.dest All_Traffic.dest_port
+| rename All_Traffic.* AS *
+| where NOT (cidrmatch(""10.0.0.0/8"", dest) OR cidrmatch(""172.16.0.0/12"", dest) OR cidrmatch(""192.168.0.0/16"", dest) OR cidrmatch(""127.0.0.0/8"", dest) OR cidrmatch(""169.254.0.0/16"", dest) OR cidrmatch(""100.64.0.0/10"", dest) OR cidrmatch(""0.0.0.0/8"", dest) OR cidrmatch(""224.0.0.0/4"", dest) OR cidrmatch(""255.255.255.255/32"", dest) OR cidrmatch(""::1/128"", dest) OR cidrmatch(""fc00::/7"", dest) OR cidrmatch(""fe80::/10"", dest) OR cidrmatch(""ff00::/8"", dest))
+| stats sum(count) AS connections values(dest_port) AS port_list dc(src) AS hosts values(src) AS devices values(actions) AS actions min(first) AS first_seen max(last) AS last_seen BY dest
+| eval devices = mvindex(devices, 0, 9), actions = mvindex(actions, 0, 4)
+| sort 0 first_seen
+| convert ctime(first_seen) ctime(last_seen)
+| table first_seen last_seen dest port_list hosts devices actions connections",-30d@d,now,,,,,,,,,,,examples/agentic-ai-attacks/hunting.kql; examples/agentic-ai-attacks/splunk-hunting.conf
 R-B-AGT-002,rule,Machine-regular request cadence,"A client whose requests to one destination arrive at a regular interval (coefficient of variation of the gaps under 0.15 over at least 12 gaps in 24 hours), not on the scheduled-client allow-list. Throttled agent recon or spraying. A request whose client reads ""unknown"" is left out, as the KQL rule leaves out an empty one; the header says where the word comes from. ATT&CK T1595, T1110.003.","web access logs (web server, reverse proxy, load balancer or WAF); authentication logs (sign-in successes and failures)",T1595; T1110; T1110.003,sentinel; splunk,Medium,40,<UPTIME_MONITOR_IP>; <VULN_SCANNER_IP>; <RISK_INDEX>,agt_scheduled_clients.csv; agt_asset_ip.csv,,"let allow = dynamic([""<UPTIME_MONITOR_IP>"", ""<VULN_SCANNER_IP>""]);
 union
   (_Im_WebSession(starttime=ago(1d)) | project TimeGenerated, Src = SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr), Kind = ""web""),

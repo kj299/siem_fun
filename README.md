@@ -269,10 +269,10 @@ how to load it beside these.
 Every behavior this pack looks for, and every agent hunt of kj299/Morpheus,
 is in one file, so an
 institution on any SIEM, EDR or WAF can take the patterns and rebuild them
-in its own tools. A behavior is one thing to look for, under one id: 88
+in its own tools. A behavior is one thing to look for, under one id: 93
 hunts (`H-AGT-`), 32 scheduled rules (`R-x-AGT-`), 4 rules for estates
 running the kj299/Morpheus pipeline (`-M`), 24 WAF rules (`W-AGT-`), and
-12 agent hunts from kj299/Morpheus (`AAH-`), 160 in all. The first four
+12 agent hunts from kj299/Morpheus (`AAH-`), 165 in all. The first four
 kinds read your logs for an attacker's agent working against you; the
 agent hunts read your own agents' telemetry for an agent that has been
 turned (prompt injection it acted on, poisoned MCP tools, a credential
@@ -588,15 +588,17 @@ A bare query string does not carry the following, and the record does:
   the hunt rests on, what it reads and what it cannot see. Give them to the
   agent with the query, so a result is reported with its limits.
 
-Three hunts read a list that is not in the query, so the list has to be
+Four hunts read a list that is not in the query, so the list has to be
 in place before the agent runs them. On Splunk, H-AGT-055 reads
 `agt_asset_ip.csv`, a lookup of address to host name that you fill
 ([lookups/README.md](examples/agentic-ai-attacks/lookups/README.md) says
-with what), and H-AGT-063 reads a lookup you build from Cisco Talos's address
-list and name in the placeholder `<TALOS_ARTEX_LOOKUP>`. On Sentinel,
+with what), H-AGT-063 reads a lookup you build from Cisco Talos's address
+list and name in the placeholder `<TALOS_ARTEX_LOOKUP>`, and H-AGT-100 reads
+`agt_iocs.csv`, the shipped list the scheduled sweep reads. On Sentinel,
 H-AGT-045 and H-AGT-063 fetch their lists from GitHub with `externaldata`
 each time they run, so they depend on those two files staying where they
-are. No other hunt reads a lookup.
+are, and H-AGT-100 reads the watchlist `ArtexCairnIocs`, which you upload
+from `lookups/sentinel_watchlist.csv`. No other hunt reads a lookup.
 
 This repository ships no client that runs a hunt: the agent runs the query
 with whatever search tool you have given it, and the dictionary builder is

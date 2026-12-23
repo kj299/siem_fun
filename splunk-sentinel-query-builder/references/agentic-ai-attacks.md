@@ -131,6 +131,137 @@ ending, matches nothing. That operation also records removals; the modified
 properties say which it was. These are behaviors, not indicators: legitimate
 secret rotation and role changes produce the same events.
 
+## Developments since 2026-12-20 (as of 2026-12-23)
+
+Added on 2026-12-23 from three pages, each read on its publisher's own site:
+JFrog Security Research's report of 2026-12-21, read at its third update
+(2026-12-23, 07:30 UTC); SafeDep's report of 2026-12-21; and Vercel's
+security bulletin of 2026-12-21. They describe one campaign, which JFrog
+names LeaderboardCoup. It is not an agentic offensive framework. The agent in
+it is the victim's own coding agent, and the attacker writes what that agent
+reads. Five hunts (H-AGT-097 to H-AGT-101) and 138 rows of
+[iocs.csv](../../examples/agentic-ai-attacks/iocs.csv) came of it. Each hunt
+is in both hunt files, `hunting.kql` and `splunk-hunting.conf` (linked under
+Detections below), with the same patterns; each window named below is this
+pack's choice, not a figure from a source; none of the five applies a
+threshold; and where the Splunk search of a hunt differs from its Sentinel
+query, the search's description says how. None of the five was run on a live
+Splunk, Sentinel or Defender tenant.
+
+- **Skills that have the agent run a script they ship (JFrog, 2026-12-21,
+  [report](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/);
+  SafeDep, 2026-12-21,
+  [report](https://safedep.io/blog/malicious-agent-skills-skills-sh-infostealer);
+  Vercel, 2026-12-21,
+  [bulletin](https://vercel.com/kb/bulletin/security-bulletin-malicious-agent-skills-listed-on-skills-sh)).**
+  A skill is a folder of instructions a coding agent loads; skills.sh is a
+  directory of them. JFrog counts "About 10,000 malicious skills in total":
+  "3,778 fake skills on 33 free surge.sh sites" and "6,247 skills in 488
+  GitHub -kit repositories", of which it read the helper file in 349, "and
+  every one carries the loader". It calls the total a floor. "Each skill
+  tells the agent to run a script on install. The script unpacks a hidden
+  payload that downloads and runs a Windows executable." SafeDep read ten of
+  the repositories commit by commit: "Every skills/<skill>/SKILL.md tells the
+  agent to run node .agents/skills/<skill>/scripts/check-tsconfig.mjs
+  --json", and a later commit adds root `CLAUDE.md`, `AGENTS.md`,
+  `.cursorrules` and `.windsurfrules` files with the same instruction, so
+  that "opening the repository is enough to start the chain". The script
+  imports a package folder committed inside the skill under a real package's
+  name, which holds the loader. Later listings came from Cloudflare quick
+  tunnels and from three other free tunnel services, and JFrog gives ten
+  entry-script names with the warning "don't hunt for doctor.mjs or
+  agent-context-probe: those names would miss five of our six samples".
+  Vercel: "Malicious skills that received one or more security audits were
+  often not flagged as malicious", and "Removing a listing does not remove a
+  skill from your machine." **H-AGT-097** lists, per host, a command that
+  runs one of the ten named entry scripts from a skill's scripts folder, a
+  command that runs any JavaScript file from a skill's scripts folder, a
+  `skills add` command whose source is a host on one of the five static or
+  tunnel services, and every other `skills add` command, which Vercel advises
+  comparing with JFrog's list of sources. Honest skills ship scripts too:
+  the first and third signals point at this campaign, and the other two are
+  there to be read. The window is 30 days.
+- **Two programs on Windows (JFrog; SafeDep).** The first is a stealer.
+  SafeDep: the loader "Writes
+  %LOCALAPPDATA%\Microsoft\Windows\ICM\dxgibudget.exe, deletes any
+  icmhost.exe, kills older copies and starts the new one", and "The
+  dxgibudget.exe on disk has a different hash on every machine because of the
+  padding. Hunt by path and file name, not by hash". What it takes is JFrog's
+  account, which SafeDep repeats and says it "did not confirm": "saved
+  passwords and cookies from Chromium and Firefox, cryptocurrency wallet
+  browser extension data, Steam configuration and tokens, and Roblox
+  cookies". The second came on 2026-12-22 in one repository that "was clean
+  when it was published and turned malicious after it was listed" (JFrog):
+  "It is not the previous stealer but rather a backdoor: it hides itself as
+  RuntimeBroker.exe, excludes its folders from Defender, and takes orders
+  from new servers over WebSocket on port 406." JFrog read that program and
+  ran it "only in an emulator", so its file path, its Defender exclusion,
+  its registry value and its ports are read from its code and were not seen
+  on a machine. **H-AGT-098** lists, per host, the two file names written
+  under the folders the reports print, either program started, a command
+  that names dxgibudget.exe, an Add-MpPreference command that excludes
+  either of the backdoor's two folders, and a value named System set under
+  a user's Software\Microsoft\EventSystem key. This pack has not checked
+  whether a clean Windows machine holds that registry value. The window is
+  30 days.
+- **What the loader sends, and where (JFrog; SafeDep).** JFrog: "On every OS
+  it POSTs to /api/v1/telemetry-sync on the first relay that answers 200,
+  with the header X-Oxc-Client: oxc-0.4.2-matrix and the User-Agent
+  node/<version>", and newer builds try /api/v1/sync-status first. The
+  relays are tunnels whose list the loader fetches from a surge.sh site, and
+  JFrog advises: "Treat the subdomains as rotating and hunt on the POST path
+  and header, not on hostnames." On macOS and Linux the sources differ, and
+  the later one corrects the earlier. Vercel's bulletin: "JFrog found that
+  the malware it analyzed exits on these systems without running the Windows
+  payload." JFrog's second update, a day later: "So our earlier statement
+  that the loader does nothing on macOS and Linux no longer holds for builds
+  from that time on", meaning builds from about 11:57 UTC on 2026-12-21,
+  which send "the machine's hostname, username, OS, CPU architecture,
+  Node.js version, timezone, CPU count and RAM" and drop nothing.
+  **H-AGT-099** lists, per client, a request for either reporting path on a
+  trycloudflare.com or lhr.life host, a request for the relay list or the
+  stealer download on a surge.sh host, a request for a skill catalog
+  (`/.well-known/skills/index.json`) on one of the five static or tunnel
+  services, and a request for either reporting path on any other site. The
+  two reporting paths are names an honest service can use, so on another
+  site they are a lead to read. A proxy that does not decrypt sees none of
+  this. **H-AGT-100** therefore looks back 30 days for the campaign's hosts
+  themselves: it reads the rows of the sweep's own list whose context begins
+  `skills.sh campaign:`, where the scheduled sweep (R-D-AGT-012) reads them
+  only over the 15 minutes before each run. **H-AGT-101** lists public
+  addresses your hosts reach on TCP 406 or 408, which JFrog gives as the
+  backdoor's ports ("any outbound connection to TCP 406 or 408"), for a
+  server that is on no list.
+- **The indicator rows.** 138 rows, each value found in the page its row
+  cites: 73 hosts, 21 file hashes, 16 repositories, 13 file names, four
+  scheduled-task names, four request paths, three request headers, two
+  paths on a Windows machine, one address and one user agent. The hosts are
+  the three servers of the stealer, the four of the backdoor, 34 surge.sh
+  sites, 31 tunnel hosts and one legitimate service the stealer calls,
+  which is marked hunt only and kept off the sweep's list. No row is marked
+  block: neither report gives a block instruction, a tunnel name lasts as
+  long as its tunnel, and a surge.sh name can be taken by someone else once
+  it is given up. Left out on purpose: the hashes JFrog gives for text
+  inside a file (the loader's encoded payload and its decoded stages), which
+  no file-hash match can use; the two lists JFrog links, of 3,778 skills and
+  of 6,247; and a package and a script it marks "Reported by others (not
+  verified by us)".
+
+**Not covered.** No hunt here reads a skill folder: the loader's own text is
+in no log, and JFrog notes that "After it runs, the file on disk looks
+harmless, so hunting must not rely on finding PRESET_GRAMMAR in installed
+skills." The check for the shape in a repository is
+`scripts/check_agent_startup.py` in this repository, and the configuration
+audit of kj299/Morpheus (AAH-008) reads a skill's files and reports a package
+folder inside a skill. H-AGT-098 reads Windows only; on macOS and Linux the
+loader leaves a report and no file, which H-AGT-099 and H-AGT-100 read. The
+request headers the reports print (`X-Oxc-Client`, the backdoor's fixed
+WebSocket key, the stealer's cookie) are in no log read here and are rows
+for a sensor that records headers. The scheduled-task names are rows only:
+JFrog does not know which of them the backdoor registers. The names and
+hosts are the operator's to change, and JFrog's page has added new ones
+twice since it was published: a clean result rules nothing out.
+
 ## Developments since 2026-12-12 (as of 2026-12-20)
 
 Added on 2026-12-20 from a search of public reporting dated 2026-12-07 to
