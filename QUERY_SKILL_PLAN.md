@@ -158,6 +158,9 @@ siem_fun/
 |   `-- settings.json
 |-- .env.example
 |-- .github/
+|   |-- dependabot.yml
+|   |-- golden-run/
+|   |   `-- requirements.txt
 |   `-- workflows/
 |       |-- golden-run.yml
 |       `-- validate.yml

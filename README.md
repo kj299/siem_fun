@@ -62,6 +62,9 @@ Supporting all three:
 ```text
 siem_fun/
 |-- .github/
+|   |-- dependabot.yml
+|   |-- golden-run/
+|   |   `-- requirements.txt
 |   `-- workflows/
 |       |-- golden-run.yml
 |       `-- validate.yml
@@ -710,7 +713,7 @@ Validation parses the helper YAML with the `powershell-yaml` module, so install 
 once first:
 
 ```powershell
-Install-Module powershell-yaml -Scope CurrentUser -Force
+Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force
 ```
 
 Then run validation locally with:
@@ -770,7 +773,7 @@ waiting for Monday. The SDK reads the key from the environment; the script
 never takes it as an argument.
 
 ```bash
-pip install anthropic
+pip install --require-hashes -r .github/golden-run/requirements.txt   # the versions the weekly job runs
 export ANTHROPIC_API_KEY=...            # or `ant auth login`; never paste it into chat
 python3 scripts/run_golden_prompts.py   # answers land in out/golden/NN.md, gitignored
 python3 scripts/grade_golden_output.py --all out/golden

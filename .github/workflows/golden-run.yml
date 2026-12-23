@@ -69,8 +69,11 @@ jobs:
         with:
           python-version: "3.11"
 
+      # One version of each package, each file checked against its digest:
+      # this job holds the API key, so it must not run whatever was released
+      # last. Dependabot proposes updates (.github/dependabot.yml).
       - name: Install anthropic SDK
-        run: pip install anthropic
+        run: pip install --disable-pip-version-check --require-hashes -r .github/golden-run/requirements.txt
 
       # Captured rather than let fail outright: a graded fixture failure
       # (exit 1) is expected data this job reports on below, not an

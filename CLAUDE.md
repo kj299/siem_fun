@@ -7,7 +7,7 @@ correctness of the *content* matters as much as the code.
 ## Commands
 
 ```bash
-# Validator (needs the module once: Install-Module powershell-yaml -Scope CurrentUser -Force)
+# Validator (needs the module once: Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force)
 pwsh -NoProfile -File ./scripts/validate-skill-pack.ps1
 
 # Validator's own unit tests
@@ -37,7 +37,8 @@ python3 scripts/tests/mutation-check.py
 
 # Behavioral half of the golden prompts: drives a model through every fixture
 # and grades the answers. Needs a credential in the environment, never on the
-# command line (pip install anthropic; export ANTHROPIC_API_KEY=...).
+# command line (pip install --require-hashes -r .github/golden-run/requirements.txt;
+# export ANTHROPIC_API_KEY=...).
 python3 scripts/run_golden_prompts.py
 python3 scripts/grade_golden_output.py --all out/golden
 
@@ -112,6 +113,18 @@ subagents, not a replacement for it.
   form. To update one, read the commit of the new release's tag at its source
   (`git ls-remote https://github.com/actions/checkout refs/tags/v4.4.0`) and
   change the commit and the comment together.
+- **A workflow installs nothing at "the newest release".** The golden run,
+  the job that holds the API key, installs
+  [.github/golden-run/requirements.txt](.github/golden-run/requirements.txt):
+  one version of each package with the digests of its files, which pip is told
+  to require. The `python` job installs the same file into a scratch
+  environment, so an update that cannot be installed fails on its pull request
+  and not on a Monday. `powershell-yaml` is installed at one named version, and
+  a test holds every place that names it to the same number.
+  [.github/dependabot.yml](.github/dependabot.yml) proposes updates to the
+  actions and the packages once a release is seven days old; the PowerShell
+  module moves by hand. The `apt-get` packages of the `waf-engines` job are the
+  runner image's distribution packages and are not pinned.
 - **ASCII only.** Every tracked file must contain only tab, LF, CR, and
   printable ASCII (32-126). The validator fails otherwise. In practice: no em
   dashes, curly quotes, arrows, or accented characters, in prose or in code.

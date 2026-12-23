@@ -717,6 +717,26 @@ unit_mutation("workflows: an action is named by its tag again",
               ".github/workflows/golden-run.yml",
               "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", "actions/checkout@v4", grader_suite)
 
+# What a workflow installs is pinned too (2026-12-23): the golden run's packages by version and
+# digest, the PowerShell module by version, with Dependabot proposing updates to the first.
+LOCK = ".github/golden-run/requirements.txt"
+unit_mutation("workflows: the golden run installs the newest release again",
+              ".github/workflows/golden-run.yml",
+              "pip install --disable-pip-version-check --require-hashes -r " + LOCK, "pip install anthropic", grader_suite)
+unit_mutation("workflows: the PowerShell module is installed at whatever is newest again",
+              ".github/workflows/validate.yml",
+              "Install-Module powershell-yaml -RequiredVersion 0.4.12 ", "Install-Module powershell-yaml ", grader_suite)
+unit_mutation("workflows: the validator's install hint names another version than the workflow",
+              "scripts/validate-skill-pack.ps1",
+              "powershell-yaml -RequiredVersion 0.4.12 ", "powershell-yaml -RequiredVersion 0.4.11 ", grader_suite)
+unit_mutation("lock: a package is given as a range", LOCK, "anthropic==2.21.0 \\", "anthropic>=2.21.0 \\", grader_suite)
+unit_mutation("lock: a package is listed with no digest", LOCK,
+              "sniffio==1.3.1 \\\n", "sniffio==1.3.1 \\\nidna==3.22 \\\n", grader_suite)
+unit_mutation("dependabot: the locked packages are no longer watched",
+              ".github/dependabot.yml", "directory: /.github/golden-run", "directory: /scripts", grader_suite)
+unit_mutation("dependabot: a release is proposed the day it is published",
+              ".github/dependabot.yml", "      default-days: 7\n\n  - package", "      default-days: 0\n\n  - package", grader_suite)
+
 # The runner's exit code is the golden-run job's only signal: 1 opens an issue
 # naming a fixture failure, 2 fails the job as a setup problem. An uncaught
 # exception that reaches Python's own exit 1 turns a missing credential into a

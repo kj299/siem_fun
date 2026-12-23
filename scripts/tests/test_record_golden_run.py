@@ -368,6 +368,97 @@ class WorkflowTests(unittest.TestCase):
         for line in ("uses: a/b@" + commit + " # v4.4.0", "- uses: a/b/sub@" + commit + " # v4", "uses: ./.github/x"):
             self.assertIsNotNone(self.PINNED.fullmatch(self.USES.search(line).group(1)), line)
 
+    ROOT = WORKFLOWS.parents[1]
+    LOCK = ROOT / ".github" / "golden-run" / "requirements.txt"
+    INSTALLS = re.compile(r"\bpip3?[\"']?[ \t]+install\b[^\n]*")
+    MODULE = re.compile(r"^[ \t]*Install-(?:Module|PSResource)\b[^\n]*", re.M)
+    VERSION = re.compile(r"-RequiredVersion[ \t]+(\d+\.\d+\.\d+)(?![\w.*-])")
+    REQUIREMENT = re.compile(r"[a-z0-9][a-z0-9._-]*==\d[\w.!+]*(?: ; [^\\\n]+)? \\")
+    DIGEST = re.compile(r"    --hash=sha256:[0-9a-f]{64}(?: \\)?")
+
+    def _code(self, text):
+        return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+
+    def test_a_workflow_installs_only_what_is_pinned(self):
+        # The golden run holds the API key, and "the newest release" is whatever was published last.
+        (pip, modules) = ([], [])
+
+        for (name, text) in self._texts().items():
+            for line in self.INSTALLS.findall(self._code(text)):
+                pip.append(line)
+                self.assertIn("--require-hashes -r .github/golden-run/requirements.txt", line, name)
+
+            for line in self.MODULE.findall(self._code(text)):
+                modules.append(line)
+                self.assertIsNotNone(self.VERSION.search(line), "%s installs a module at no named version: %s" % (name, line))
+
+        self.assertEqual((len(pip), len(modules)), (2, 1), (pip, modules))
+
+    def test_the_install_patterns_see_the_shapes_they_are_for(self):
+        for line in ("run: pip install anthropic", '"$ENV/bin/pip" install x', "python -m pip3 install -U x"):
+            self.assertIsNotNone(self.INSTALLS.search(line), line)
+
+        for line in ("Install-Module x -Force", "Install-Module x -RequiredVersion 1.2", "Install-Module x -RequiredVersion 1.*.0",
+                     "Install-Module x -MinimumVersion 1.2.3", "Install-PSResource x -RequiredVersion 1.2.3-rc1"):
+            self.assertIsNotNone(self.MODULE.search(line), line)
+            self.assertIsNone(self.VERSION.search(line), line)
+
+        self.assertIsNone(self.MODULE.search('throw "Install-Module returned"'))
+        self.assertEqual(self.VERSION.search("Install-Module x -RequiredVersion 0.4.12 -Force").group(1), "0.4.12")
+
+    def test_every_locked_package_has_one_version_and_a_digest(self):
+        lines = [line for line in self.LOCK.read_text(encoding="utf-8").split("\n") if line and not line.startswith("#")]
+        names = []
+
+        for (number, line) in enumerate(lines):
+            if (self.REQUIREMENT.fullmatch(line)):
+                names.append(line.split("==")[0])
+                # A requirement with no digest under it is one pip would be told to take on trust.
+                self.assertIsNotNone(self.DIGEST.fullmatch(lines[number + 1]), line)
+            else:
+                self.assertIsNotNone(self.DIGEST.fullmatch(line), "neither a pinned requirement nor a digest: %r" % line)
+
+        self.assertIn("anthropic", names)
+        self.assertEqual(len(names), len(set(names)), names)
+        self.assertGreaterEqual(len(names), 10, names)
+
+    def test_one_version_of_the_powershell_module_is_named_everywhere(self):
+        # The workflow installs it, and README.md, CLAUDE.md and the validator tell a person how to.
+        command = "Install-Module " + "powershell-yaml"
+        found = {}
+
+        for path in sorted(self.ROOT.rglob("*")):
+            parts = path.relative_to(self.ROOT).parts
+            hidden = any(part.startswith(".") and part != ".github" for part in parts)
+
+            if (path.suffix not in (".md", ".ps1", ".yml", ".yaml", ".py") or hidden or "tests" in parts or parts[0] == "out"
+                    or not path.is_file()):
+                continue
+
+            for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):
+                if (command in line):
+                    version = self.VERSION.search(line)
+                    found.setdefault(version.group(1) if version else None, []).append("/".join(parts))
+
+        self.assertEqual(len(found), 1, found)
+        self.assertNotIn(None, found)
+        self.assertGreaterEqual(len(next(iter(found.values()))), 4, found)
+
+    def test_dependabot_watches_the_actions_and_the_locked_packages(self):
+        text = self._code((self.ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+        blocks = {}
+
+        for block in re.split(r"(?m)^  - (?=package-ecosystem:)", text)[1:]:
+            blocks[re.match(r"package-ecosystem:[ \t]*([\w-]+)", block).group(1)] = block
+
+        self.assertEqual(sorted(blocks), ["github-actions", "pip"])
+        self.assertRegex(blocks["github-actions"], r"(?m)^    directory:[ \t]*/(?:[ \t]|$)")
+        self.assertRegex(blocks["pip"], r"(?m)^    directory:[ \t]*/\.github/golden-run(?:[ \t]|$)")
+
+        for block in blocks.values():
+            # Seven days: a hijacked release is usually withdrawn before then.
+            self.assertRegex(block, r"(?m)^    cooldown:[ \t]*\n      default-days:[ \t]*(?:[7-9]|\d\d+)[ \t]*$")
+
     def test_the_golden_run_proposes_its_marker_in_a_pull_request(self):
         text = self._texts()["golden-run.yml"]
 

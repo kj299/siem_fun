@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the golden-prompt fixtures against a Claude model and grade the answers.
 
-    pip install anthropic                     # once
+    pip install --require-hashes -r .github/golden-run/requirements.txt   # once
     export ANTHROPIC_API_KEY=...              # never paste it into chat
     python3 scripts/run_golden_prompts.py                 # all fixtures
     python3 scripts/run_golden_prompts.py --fixture 3 6   # some
@@ -162,7 +162,8 @@ def _run(argv: list[str] | None) -> int:
     try:
         import anthropic
     except ImportError:
-        print("the anthropic package is not installed: pip install anthropic", file=sys.stderr)
+        print("the anthropic package is not installed: "
+              "pip install --require-hashes -r .github/golden-run/requirements.txt", file=sys.stderr)
         return 2
 
     client = anthropic.Anthropic()
