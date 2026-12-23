@@ -106,6 +106,12 @@ subagents, not a replacement for it.
   standard library and this repository's own modules only. A guard against
   planted code must not itself pull code in, and every dependency is a path
   for someone else's release to run here.
+- **Every GitHub Action is pinned to a full commit**, with its release in a
+  comment (`uses: actions/checkout@<40 hex> # v4.4.0`). A tag can be moved to
+  other code; a commit cannot. A test in `scripts/tests` fails on any other
+  form. To update one, read the commit of the new release's tag at its source
+  (`git ls-remote https://github.com/actions/checkout refs/tags/v4.4.0`) and
+  change the commit and the comment together.
 - **ASCII only.** Every tracked file must contain only tab, LF, CR, and
   printable ASCII (32-126). The validator fails otherwise. In practice: no em
   dashes, curly quotes, arrows, or accented characters, in prose or in code.

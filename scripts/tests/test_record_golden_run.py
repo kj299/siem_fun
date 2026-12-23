@@ -346,6 +346,28 @@ class WorkflowTests(unittest.TestCase):
         for line in ('git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"', "git push origin HEAD:maintenance"):
             self.assertIsNone(self.TO_DEFAULT.search(self.PUSH.search(line).group(0)), line)
 
+    USES = re.compile(r"^[ \t]*(?:-[ \t]+)?[\"']?uses[\"']?[ \t]*:[ \t]*(.*?)[ \t]*$", re.M)
+    PINNED = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d[\w.]*|\./[\w./-]+")
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        # A tag can be moved to other code by whoever takes over the action's repository; a commit cannot. The
+        # comment names the release, for a reader and for a tool that proposes the next one.
+        found = [(name, used) for (name, text) in self._texts().items() for used in self.USES.findall(text)]
+        self.assertGreaterEqual(len(found), 7, found)
+
+        for (name, used) in found:
+            self.assertIsNotNone(self.PINNED.fullmatch(used), "%s does not pin %s" % (name, used))
+
+    def test_the_pin_pattern_refuses_what_can_move(self):
+        commit = "0123456789abcdef0123456789abcdef01234567"
+
+        for line in ("uses: a/b@v4", "- uses: a/b@main", "uses: a/b@" + commit[:7] + " # v4", "uses: a/b",
+                     "uses: a/b@" + commit, "uses: docker://alpine:3", "'uses': a/b@v4 # " + commit):
+            self.assertIsNone(self.PINNED.fullmatch(self.USES.search(line).group(1)), line)
+
+        for line in ("uses: a/b@" + commit + " # v4.4.0", "- uses: a/b/sub@" + commit + " # v4", "uses: ./.github/x"):
+            self.assertIsNotNone(self.PINNED.fullmatch(self.USES.search(line).group(1)), line)
+
     def test_the_golden_run_proposes_its_marker_in_a_pull_request(self):
         text = self._texts()["golden-run.yml"]
 

@@ -712,6 +712,11 @@ unit_mutation("golden-run: the workflow pushes its marker to main again",
               ".github/workflows/golden-run.yml",
               'git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"', 'git push origin HEAD:main', grader_suite)
 
+# A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
+unit_mutation("workflows: an action is named by its tag again",
+              ".github/workflows/golden-run.yml",
+              "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", "actions/checkout@v4", grader_suite)
+
 # The runner's exit code is the golden-run job's only signal: 1 opens an issue
 # naming a fixture failure, 2 fails the job as a setup problem. An uncaught
 # exception that reaches Python's own exit 1 turns a missing credential into a
