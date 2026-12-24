@@ -158,6 +158,9 @@ siem_fun/
 |   `-- settings.json
 |-- .env.example
 |-- .github/
+|   |-- dependabot.yml
+|   |-- golden-run/
+|   |   `-- requirements.txt
 |   `-- workflows/
 |       |-- golden-run.yml
 |       `-- validate.yml
@@ -1542,7 +1545,20 @@ one answer of two had described the fields without naming them. Three
 samples show the line is followed, not that it always will be. Fixtures 8 to
 10 load the other two skills and were not re-run.
 
-Thirteen fixture defects and three skill-content gaps across thirty-two runs,
+Thirty-third run, 2026-12-23, by subagents, after agentic-ai-attacks.md gained
+a section for the campaign of malicious skills on the skills.sh directory
+(JFrog 2026-12-21, read at its update of 2026-12-23; SafeDep and Vercel
+2026-12-21). The section names hunts H-AGT-097 to H-AGT-101 and 138 new
+indicator rows, and records where Vercel's bulletin and JFrog's later update
+differ on what the loader does on macOS and Linux. The nineteen fixtures that
+load the query builder were answered from rebuilt inputs by five fresh
+subagents, three or four fixtures each and each fixture in its own file: 19
+of 19 on the first grading. Fixtures 8 to 10 load the other two skills, which
+did not change, and were not re-run. No fixture asks for one of the five new
+hunts and no answer named one, so this run shows the section did not disturb
+the answers the fixtures do ask for, and nothing about the hunts.
+
+Thirteen fixture defects and three skill-content gaps across thirty-three runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one twice: on the noun "type" in the twenty-fourth run and on
 "share" in the sense of having in common in the twenty-sixth (the first four

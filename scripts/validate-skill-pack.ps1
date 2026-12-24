@@ -20,7 +20,7 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 # skipping the parity checks would let real drift pass unnoticed.
 if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
     Write-Host "The powershell-yaml module is required. Install it with:" -ForegroundColor Red
-    Write-Host "  Install-Module powershell-yaml -Scope CurrentUser -Force" -ForegroundColor Red
+    Write-Host "  Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force" -ForegroundColor Red
     exit 1
 }
 Import-Module powershell-yaml -ErrorAction Stop

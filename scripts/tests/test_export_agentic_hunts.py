@@ -693,14 +693,16 @@ class ReadmeTests(unittest.TestCase):
         hunts = ex.build()["hunts"]
         on_splunk = {h["id"] for h in hunts if "splunk" in h and re.search(r"\|\s*(?:input)?lookup\b", h["splunk"]["search"])}
         on_sentinel = {h["id"] for h in hunts if re.search(r"\bexternaldata\b|_GetWatchlist", h["sentinel"]["query"])}
-        paragraph = re.search(r"(?s)\nThree hunts read a list.*?\n\n", self.section).group(0)
+        paragraph = re.search(r"(?s)\nFour hunts read a list.*?\n\n", self.section).group(0)
         splunk_text, sentinel_text = paragraph.split("On Sentinel")
         self.assertEqual(set(re.findall(r"H-AGT-\d{3}", splunk_text)), on_splunk)
         self.assertEqual(set(re.findall(r"H-AGT-\d{3}", sentinel_text)), on_sentinel)
-        self.assertEqual(len(on_splunk | on_sentinel), 3)
-        # The lookup file named is one the pack's lookups README describes.
-        (named,) = re.findall(r"`(agt_[a-z_]+\.csv)`", splunk_text)
-        self.assertIn("| %s |" % named, (ROOT / "examples/agentic-ai-attacks/lookups/README.md").read_text(encoding="ascii"))
+        self.assertEqual(len(on_splunk | on_sentinel), 4)
+        # Each lookup file named is one the pack's lookups README describes.
+        lookups = re.findall(r"`(agt_[a-z_]+\.csv)`", splunk_text)
+        self.assertEqual(lookups, ["agt_asset_ip.csv", "agt_iocs.csv"])
+        for named in lookups:
+            self.assertIn("| %s |" % named, (ROOT / "examples/agentic-ai-attacks/lookups/README.md").read_text(encoding="ascii"))
 
     def test_the_rules_say_of_status_and_thresholds_what_the_export_says(self):
         # The README said "every threshold is a starting value" while both hunt files open

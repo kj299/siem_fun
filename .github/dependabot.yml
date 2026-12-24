@@ -1,0 +1,45 @@
+# Every action in the workflows is pinned to a commit, and the golden run's
+# packages to versions and digests, so nothing here moves by itself. Dependabot
+# is the other half: an update arrives as a pull request that runs the three CI
+# jobs and that a person reads, not as a new release picked up unseen.
+#
+# A release is proposed only once it is 7 days old. A hijacked release is
+# usually found and withdrawn within hours or days. GitHub documents that this
+# wait applies to version updates only, so a security update still arrives at
+# once.
+#
+# Not covered: the powershell-yaml module the validate job installs, which is
+# pinned by version in validate.yml. Dependabot does not read the PowerShell
+# Gallery, so that one moves by hand.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: / # .github/workflows/*
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "07:41"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: pip
+    directory: /.github/golden-run # requirements.txt
+    schedule:
+      interval: weekly
+      day: tuesday
+      time: "07:41"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    cooldown:
+      default-days: 7
+    groups:
+      # One pull request for the whole set: these are one install, and a
+      # version of one moved without the others may not install at all.
+      golden-run:
+        patterns:
+          - "*"

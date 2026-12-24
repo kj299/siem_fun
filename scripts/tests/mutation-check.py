@@ -712,6 +712,31 @@ unit_mutation("golden-run: the workflow pushes its marker to main again",
               ".github/workflows/golden-run.yml",
               'git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"', 'git push origin HEAD:main', grader_suite)
 
+# A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
+unit_mutation("workflows: an action is named by its tag again",
+              ".github/workflows/golden-run.yml",
+              "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", "actions/checkout@v4", grader_suite)
+
+# What a workflow installs is pinned too (2026-12-23): the golden run's packages by version and
+# digest, the PowerShell module by version, with Dependabot proposing updates to the first.
+LOCK = ".github/golden-run/requirements.txt"
+unit_mutation("workflows: the golden run installs the newest release again",
+              ".github/workflows/golden-run.yml",
+              "pip install --disable-pip-version-check --require-hashes -r " + LOCK, "pip install anthropic", grader_suite)
+unit_mutation("workflows: the PowerShell module is installed at whatever is newest again",
+              ".github/workflows/validate.yml",
+              "Install-Module powershell-yaml -RequiredVersion 0.4.12 ", "Install-Module powershell-yaml ", grader_suite)
+unit_mutation("workflows: the validator's install hint names another version than the workflow",
+              "scripts/validate-skill-pack.ps1",
+              "powershell-yaml -RequiredVersion 0.4.12 ", "powershell-yaml -RequiredVersion 0.4.11 ", grader_suite)
+unit_mutation("lock: a package is given as a range", LOCK, "anthropic==2.21.0 \\", "anthropic>=2.21.0 \\", grader_suite)
+unit_mutation("lock: a package is listed with no digest", LOCK,
+              "sniffio==1.3.1 \\\n", "sniffio==1.3.1 \\\nidna==3.22 \\\n", grader_suite)
+unit_mutation("dependabot: the locked packages are no longer watched",
+              ".github/dependabot.yml", "directory: /.github/golden-run", "directory: /scripts", grader_suite)
+unit_mutation("dependabot: a release is proposed the day it is published",
+              ".github/dependabot.yml", "      default-days: 7\n\n  - package", "      default-days: 0\n\n  - package", grader_suite)
+
 # The runner's exit code is the golden-run job's only signal: 1 opens an issue
 # naming a fixture failure, 2 fails the job as a setup problem. An uncaught
 # exception that reaches Python's own exit 1 turns a missing credential into a
@@ -985,6 +1010,21 @@ AKAMAI = "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
 H033 = " ATT&CK T1552, T1530.\nenableSched            = 0\n"
 H033_END = "| sort 0 -secret_searches -calls\n"
 
+# The ranges two hunts leave out, written once: H-AGT-069 (a port window) and H-AGT-101 (two ports)
+# exclude the same destinations in the same words, so a mutation of one has to say which.
+_SPL_PRIVATE = ('| where NOT (cidrmatch("10.0.0.0/8", dest) OR cidrmatch("172.16.0.0/12", dest) OR cidrmatch("192.168.0.0/16", dest)'
+                ' OR cidrmatch("127.0.0.0/8", dest) OR cidrmatch("169.254.0.0/16", dest)')
+_SPL_CGN = ' OR cidrmatch("100.64.0.0/10", dest)'
+_SPL_069 = '| where dest_port >= 28000 AND dest_port <= 29999 \\\n'
+_SPL_101 = ('All_Traffic.dest_port=408) All_Traffic.dest!="unknown" by All_Traffic.src All_Traffic.dest All_Traffic.dest_port \\\n'
+            '| rename All_Traffic.* AS * \\\n')
+_KQL_V6 = ('     | where iff(DstIpAddr contains ":", not(ipv6_is_in_any_range(DstIpAddr, "::1/128", "fc00::/7", "fe80::/10", "ff00::/8")),\n')
+_KQL_PRIVATE = (_KQL_V6 + '                 not(ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",'
+                ' "127.0.0.0/8", "169.254.0.0/16",')
+_KQL_CGN = ' "100.64.0.0/10",'
+_KQL_069 = '     | where DstPortNumber >= 28000 and DstPortNumber <= 29999 and isnotempty(DstIpAddr)\n'
+_KQL_101 = '     | where DstPortNumber in (406, 408) and isnotempty(DstIpAddr)\n'
+
 ASSET_MUTS = [
     ("hunts: a Splunk hunt whose number has no Sentinel hunt",
      SPLUNK_HUNTS, "[H-AGT-044 - Certificate requests", "[H-AGT-046 - Certificate requests"),
@@ -1150,8 +1190,12 @@ ASSET_MUTS = [
      HUNTS, '"--dangerously-skip-permissions" and cmd contains "--session-id"', '"--dangerously-skip-permissions"'),
     ("hunts: a tool dropped from the Splunk health-check sweep of H-AGT-068",
      SPLUNK_HUNTS, '"smbmap","evil-winrm") | stats dc(probed)', '"smbmap") | stats dc(probed)'),
+    # H-AGT-101 excludes the same ranges in the same words, so each of these four names the line
+    # above the exclusion as well: a replacement that fits two hunts changes neither.
     ("hunts: H-AGT-069 on Splunk stops excluding carrier-grade NAT",
-     SPLUNK_HUNTS, ' OR cidrmatch("100.64.0.0/10", dest)', ''),
+     SPLUNK_HUNTS, _SPL_069 + _SPL_PRIVATE + _SPL_CGN, _SPL_069 + _SPL_PRIVATE),
+    ("hunts: H-AGT-101 on Splunk stops excluding carrier-grade NAT",
+     SPLUNK_HUNTS, _SPL_101 + _SPL_PRIVATE + _SPL_CGN, _SPL_101 + _SPL_PRIVATE),
     ("hunts: the .bashrc marker dropped from the Splunk side of H-AGT-070",
      SPLUNK_HUNTS, ' OR like(cmd, "%# cs%")', ''),
     ("hunts: an internal range dropped from the Splunk side of H-AGT-071",
@@ -1181,8 +1225,9 @@ ASSET_MUTS = [
     ("hunts: a JA4 value dropped from the Splunk base search of H-AGT-076",
      SPLUNK_HUNTS, 'OR t13d3014h1_1d37bd780c83_5ae85263eb3b OR ARTEX', 'OR ARTEX'),
     ("hunts (KQL): the firewall leg of H-AGT-069 stops excluding carrier-grade NAT",
-     HUNTS, 'ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",',
-     'ipv4_is_in_any_range(DstIpAddr, "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",'),
+     HUNTS, _KQL_069 + _KQL_PRIVATE + _KQL_CGN, _KQL_069 + _KQL_PRIVATE),
+    ("hunts (KQL): the firewall leg of H-AGT-101 stops excluding carrier-grade NAT",
+     HUNTS, _KQL_101 + _KQL_PRIVATE + _KQL_CGN, _KQL_101 + _KQL_PRIVATE),
     ("hunts (KQL): the WAF hunt H-AGT-073 keeps the port of a ModSecurity v2 client",
      HUNTS, 'iff(countof(Token, ":") == 1,', 'iff(countof(Token, ":") == 2,'),
     # Added 2026-12-06 (non-web protocols): H-AGT-077 to H-AGT-081.
@@ -1332,6 +1377,40 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, r'&cb=[a-z0-9]{4}\z")', r'&cb=[a-z0-9]{4}")'),
     ("hunts: H-AGT-096 on Splunk reads a zz folder without the b",
      SPLUNK_HUNTS, r'match(u, "/zz\d{3,}b/[a-z]', r'match(u, "/zz\d{3,}/[a-z]'),
+    # Added 2026-12-23: H-AGT-097 to H-AGT-101, the campaign of malicious skills on skills.sh.
+    ("hunts (KQL): H-AGT-097 loses an entry-script name the Splunk side keeps",
+     HUNTS, r'|check-env|lint-boundaries)\.mjs", "entry script a report names"', r'|check-env)\.mjs", "entry script a report names"'),
+    ("guard: the check of a tree reads an agent folder H-AGT-097 does not",
+     "scripts/check_agent_startup.py", 'AGENT_FOLDER = r"\\.(?:agents|claude|codex|cursor|gemini|opencode|windsurf)/"',
+     'AGENT_FOLDER = r"\\.(?:agents|claude|codex|cursor|gemini|kiro|opencode|windsurf)/"'),
+    ("hunts: H-AGT-097 on Splunk no longer reads an install from a pinggy.net host",
+     SPLUNK_HUNTS, r'add\s+\S*\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net)',
+     r'add\s+\S*\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life)'),
+    ("hunts (KQL): H-AGT-098 no longer reads icmhost.exe",
+     HUNTS, 'FileName in~ ("dxgibudget.exe", "icmhost.exe", "RuntimeBroker.exe")', 'FileName in~ ("dxgibudget.exe", "RuntimeBroker.exe")'),
+    ("hunts: H-AGT-098 on Splunk takes an exclusion for any folder that begins like the two",
+     SPLUNK_HUNTS, r'microsoft\x5cwindows)\x5c?([\x22\x27,;]|\s*\z|\s+[-&|])"), "Defender exclusion',
+     r'microsoft\x5cwindows)"), "Defender exclusion'),
+    ("hunts: H-AGT-098 on Splunk no longer says its backdoor signals were not seen on a machine",
+     SPLUNK_HUNTS, 'are read from its code and were not seen on a machine; and this pack', 'are read from its code; and this pack'),
+    ("hunts (KQL): H-AGT-099 reads the relay list and the download on any site",
+     HUNTS, r'U matches regex @"\.surge\.sh(:\d+)?/(nodes\.json|matrix-cache\.bin)([?#]|$)"',
+     r'U matches regex @"/(nodes\.json|matrix-cache\.bin)([?#]|$)"'),
+    ("hunts: the skill catalog dropped from the Splunk base search of H-AGT-099",
+     SPLUNK_HUNTS, ' OR Web.url="*/.well-known/skills/index.json*")', ')'),
+    ("hunts: H-AGT-100 on Splunk reads every domain on the sweep's list in its web leg",
+     SPLUNK_HUNTS, 'ioc_type="domain" AND like(context, "skills.sh campaign:%") | eval ioc = mvappend(ioc, "www." . ioc) | mvexpand ioc | rename ioc AS Web.url_domain',
+     'ioc_type="domain" | eval ioc = mvappend(ioc, "www." . ioc) | mvexpand ioc | rename ioc AS Web.url_domain'),
+    ("hunts (KQL): H-AGT-100 selects its rows on other words than the indicator file writes",
+     HUNTS, 'tostring(Context) startswith "skills.sh campaign:"', 'tostring(Context) startswith "skills.sh:"'),
+    ("indicators: a row of the campaign no longer begins with the words H-AGT-100 selects on",
+     IOCS_CSV, 'domain,fruit9.wiki,unattributed,"skills.sh campaign: stealer', 'domain,fruit9.wiki,unattributed,"stealer'),
+    ("indicators: the legitimate service the stealer calls is given an action the sweep acts on",
+     IOCS_CSV, 'hunt only: a legitimate service to leave reachable; a request from a process', 'alert + retro-hunt: a request from a process'),
+    ("hunts (KQL): H-AGT-101 reads one of the two ports on its firewall leg",
+     HUNTS, 'DstPortNumber in (406, 408)', 'DstPortNumber in (406)'),
+    ("hunts: H-AGT-101 on Splunk reads one of the two ports",
+     SPLUNK_HUNTS, '(All_Traffic.dest_port=406 OR All_Traffic.dest_port=408)', '(All_Traffic.dest_port=406)'),
     ("rules: oast.online on the Sentinel side of R-D-AGT-016 only",
      SAVED_SEARCHES, ' OR DNS.query="*.oast.online"', ''),
     ("indicators: a service the indicator file sends to R-D-AGT-016 that the rule does not watch",
@@ -1360,10 +1439,10 @@ ASSET_MUTS = [
      SAVED_SEARCHES, 'where Authentication.action="failure" by Authentication.src Authentication.user',
      'where Authentication.action="failure" Authentication.src!="unknown" by Authentication.src Authentication.user'),
     ("hunts: the header no longer names a hunt that leaves the word out",
-     SPLUNK_HUNTS, '# H-AGT-080, H-AGT-087, H-AGT-090, H-AGT-094, H-AGT-095 and H-AGT-096; H-AGT-065 takes',
-     '# H-AGT-080, H-AGT-087, H-AGT-090, H-AGT-094 and H-AGT-095; H-AGT-065 takes'),
+     SPLUNK_HUNTS, '# H-AGT-080, H-AGT-087, H-AGT-090, H-AGT-094, H-AGT-095, H-AGT-096, H-AGT-099 and H-AGT-101; H-AGT-065 takes',
+     '# H-AGT-080, H-AGT-087, H-AGT-090, H-AGT-094, H-AGT-095, H-AGT-096 and H-AGT-099; H-AGT-065 takes'),
     ("hunts: the header's list of data-model hunts loses the newest one",
-     SPLUNK_HUNTS, '# H-AGT-094 to H-AGT-096\n', '# H-AGT-094 and H-AGT-095\n'),
+     SPLUNK_HUNTS, '# H-AGT-094 to H-AGT-096 and H-AGT-099 to H-AGT-101\n', '# H-AGT-094 to H-AGT-096 and H-AGT-099 to H-AGT-100\n'),
     ("hunts: a Splunk description no longer says the data model reads no rename",
      SPLUNK_HUNTS, 'so read the writer before the file. The CIM Filesystem model has no rename action, so a file renamed into place, which the KQL hunt reads, is not seen here.',
      'so read the writer before the file.'),

@@ -60,17 +60,20 @@ jobs:
     steps:
       # The commit the validate run checked, not whatever main is by now.
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.11"
 
+      # One version of each package, each file checked against its digest:
+      # this job holds the API key, so it must not run whatever was released
+      # last. Dependabot proposes updates (.github/dependabot.yml).
       - name: Install anthropic SDK
-        run: pip install anthropic
+        run: pip install --disable-pip-version-check --require-hashes -r .github/golden-run/requirements.txt
 
       # Captured rather than let fail outright: a graded fixture failure
       # (exit 1) is expected data this job reports on below, not an

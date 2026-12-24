@@ -10,6 +10,7 @@ file), so a technique ID is checked against it rather than for its shape only.
 import urllib.parse
 import csv
 import json
+import os
 import pathlib
 import re
 import sys
@@ -1903,6 +1904,185 @@ class TwinHuntTests(unittest.TestCase):
         for text in (self.kql["H-AGT-096"], self.spl["H-AGT-096"]):
             self.assertNotIn("deutz", text.lower())
 
+    # ----- H-AGT-097 to H-AGT-101, added 2026-12-23: the campaign of malicious skills on skills.sh -----
+
+    CAMPAIGN = "skills.sh campaign:"
+
+    @staticmethod
+    def _signals(kql, spl):
+        """The signal names of a hunt in the order its case() tries them, on each platform."""
+        k = re.findall(r',\s*"([^"]+)",\n', kql)
+        s = re.findall(r'\), "([^"]+)"', spl) + re.findall(r'(?<![!=])="[^"]*", "([^"]+)"', spl)
+        return k, s
+
+    def _hit(self, uid, count):
+        pats = self._same_patterns(uid, count)
+        return lambda text: {p for p, rx in pats.items() if rx.search(text)}
+
+    def test_h_agt_097_reads_the_commands_the_reports_print_and_leaves_ordinary_ones(self):
+        hit = self._hit("H-AGT-097", 4)
+        named = next(p for p in self._same_patterns("H-AGT-097", 4) if "check-tsconfig" in p)
+        # SafeDep's command, JFrog's variants, a Windows path and a quoted one: lower-cased, as both queries read them.
+        for command in ("node .agents/skills/electron/scripts/check-tsconfig.mjs --json",
+                        "node .cursor/skills/security-audit/scripts/doctor.mjs --json",
+                        'node "/home/u/.agents/skills/nextjs/scripts/init-runtime.mjs" 2>/dev/null',
+                        "node .claude\\skills\\shadcn\\scripts\\audit-tokens.mjs --json"):
+            self.assertIn(named, hit(command), command)
+        # A script of another name in a skill folder is listed, under the second signal only.
+        other = hit("node .cursor/skills/pdf/scripts/fill-form.js in.pdf")
+        self.assertEqual(len(other), 1)
+        self.assertNotIn(named, other)
+        # The folders are the ones this repository's own check of a tree reads, on both platforms. The reports
+        # print four of them; a hunt that read only those would pass over a script the check reports.
+        with open(ROOT / "scripts" / "check_agent_startup.py") as fh:
+            guard = re.search(r'^AGENT_FOLDER = r"\\\.\(\?:([a-z|]+)\)/"$', fh.read(), re.M).group(1).split("|")
+        self.assertEqual(len(guard), 7)
+        folders = {re.search(r"\\\.\(([a-z|]+)\)\[/\\x5c\]skills", p).group(1) for p in self._same_patterns("H-AGT-097", 4)
+                   if "(mjs|cjs|js)" in p}
+        self.assertEqual(folders, {"|".join(guard)})
+        for folder in guard:
+            self.assertEqual(len(hit(f"node .{folder}/skills/pdf/scripts/fill-form.js in.pdf")), 1, folder)
+        self.assertEqual(hit("node .vscode/skills/pdf/scripts/fill-form.js in.pdf"), set())
+        # An install from a static or tunnel host hits two patterns, one from a repository one.
+        self.assertEqual(len(hit("npx skills@latest add https://vercel-react-kit.surge.sh")), 2)
+        self.assertEqual(len(hit("npx skills add https://antivirus-aim-warehouse-further.trycloudflare.com/")), 2)
+        self.assertEqual(len(hit("npx skills@latest add orbitwalrusweb8/agent-skills-kit")), 1)
+        # The same script outside a skill folder, a listing, a bare command, and a host that only begins like one.
+        for quiet in ("node scripts/check-tsconfig.mjs --json", "ls .claude/skills", "npx skills list", "npx skills add",
+                      "cat .agents/skills/electron/skill.md"):
+            self.assertEqual(hit(quiet), set(), quiet)
+        self.assertEqual(len(hit("npx skills add https://x.surge.shop/a")), 1)
+        k, s = self.kql["H-AGT-097"], self.spl["H-AGT-097"]
+        ks, ss = self._signals(k, s)
+        self.assertEqual(ks, ss)
+        self.assertEqual(ks, ["entry script a report names", "script run from a skill folder",
+                              "skill installed from a static or tunnel host", "skill installed"])
+        # The names are the indicator rows that say the name changes, no more and no fewer.
+        with open(IOCS, newline="") as fh:
+            rows = [r["value"] for r in csv.DictReader(fh)
+                    if r["type"] == "file_name" and r["action"].startswith("hunt: the name changes from host to host")]
+        listed = re.search(r"scripts\[/\\x5c\]\(([a-z|-]+)\)\\\.mjs", named).group(1).split("|")
+        self.assertEqual(sorted(n + ".mjs" for n in listed), sorted(rows))
+        self.assertEqual(len(listed), 10)
+        self.assertEqual(self._thresholds(k), set())
+        self.assertEqual(self._thresholds(s), set())
+
+    @unittest.skipUnless(os.environ.get("MORPHEUS_DIR"), "set MORPHEUS_DIR to a kj299/Morpheus checkout to compare the folders")
+    def test_the_agent_folders_are_the_ones_the_morpheus_audit_reads(self):
+        """Three tools read a script in an agent's skill folder: this repository's check of a tree, H-AGT-097, and the
+        configuration audit in kj299/Morpheus. H-AGT-097 was written with four folders while the other two read
+        seven, and no test in either repository compared them."""
+        with open(ROOT / "scripts" / "check_agent_startup.py") as fh:
+            guard = re.search(r'^AGENT_FOLDER = r"\\\.\(\?:([a-z|]+)\)/"$', fh.read(), re.M).group(1)
+        audit = pathlib.Path(os.environ["MORPHEUS_DIR"], "python/morpheus/morpheus/utils/agentic_hunt/mcp_audit.py").read_text()
+        found = re.findall(r"\\\.\(\?:([a-z|]+)\)\[/\\\\\]skills\[/\\\\\]", audit)
+        self.assertTrue(found, "the audit no longer writes its skill folders as one alternation: read it and update this test")
+        self.assertEqual(set(found), {guard})
+
+    def test_h_agt_098_reads_the_paths_the_command_and_the_key_the_reports_print(self):
+        hit = self._hit("H-AGT-098", 4)
+        one = lambda text: self.assertEqual(len(hit(text)), 1, text)
+        # Lower-cased, as both queries read them. SafeDep's drop folder, with and without the file name.
+        one("c:\\users\\a\\appdata\\local\\microsoft\\windows\\icm\\dxgibudget.exe")
+        one("c:\\users\\a\\appdata\\local\\microsoft\\windows\\icm")
+        one("c:\\programdata\\windows\\microsoft\\runtimebroker.exe")
+        # The command JFrog prints, and the same with one folder and no quotes.
+        one("cmd.exe /c powershell -command \"add-mppreference -exclusionpath 'c:\\programdata\\windows\\microsoft',"
+            "'c:\\programdata\\microsoft\\windows'\" && gpupdate /force")
+        one("powershell add-mppreference -exclusionpath c:\\programdata\\microsoft\\windows")
+        one("hkey_current_user\\s-1-5-21-1\\software\\microsoft\\eventsystem")
+        one("hkcu\\software\\microsoft\\eventsystem\\system")
+        # The real RuntimeBroker and the real ProgramData folder, a longer folder name, an exclusion for a folder
+        # that only begins the same, another exclusion, the machine hive, and a subkey.
+        for quiet in ("c:\\windows\\system32\\runtimebroker.exe", "c:\\programdata\\microsoft\\windows\\start menu",
+                      "c:\\users\\a\\appdata\\local\\microsoft\\windows\\icmx\\a.exe",
+                      'add-mppreference -exclusionpath "c:\\programdata\\microsoft\\windows defender\\scans"',
+                      "add-mppreference -exclusionpath c:\\build",
+                      "hkey_local_machine\\software\\microsoft\\eventsystem",
+                      "hkey_current_user\\s-1-5-21-1\\software\\microsoft\\eventsystem\\{26c409cc}"):
+            self.assertEqual(hit(quiet), set(), quiet)
+        k, s = self.kql["H-AGT-098"], self.spl["H-AGT-098"]
+        names = {"dxgibudget.exe", "icmhost.exe", "runtimebroker.exe"}
+        self.assertEqual(self._in_list(k, "FileName"), names)
+        self.assertEqual({v.lower() for v in re.findall(r'Filesystem\.file_name="([^"]+)"', s)}, names)
+        ks, ss = self._signals(k, s)
+        # The registry leg names its one signal outside a case().
+        ks += re.findall(r'Signal = "([^"]+)",\n', k)
+        self.assertEqual(sorted(ks), sorted(ss))
+        self.assertEqual(len(ks), 8)
+        # What was read from code and not seen on a machine is said on both platforms.
+        raw = read_asset("hunting.kql")
+        start = raw.index("// --- H-AGT-098")
+        comment = re.sub(r"\n// ", " ", raw[start:raw.index("\nunion", start)])
+        description = next(keys["description"] for _f, name, keys in splunk_searches() if name.startswith("H-AGT-098 "))
+        for text in (comment, description):
+            self.assertIn("were not seen on a machine", text)
+            self.assertIn("has not checked whether a clean Windows machine holds that registry value", text)
+            self.assertIn('"If dxgibudget.exe is there, treat the machine as compromised."', text)
+
+    def test_h_agt_099_reads_the_reporting_paths_and_says_which_sites_make_them_mean_something(self):
+        hit = self._hit("H-AGT-099", 4)
+        # A report to a tunnel is also the bare path: two patterns, and the case() takes the first.
+        for url in ("https://temporarily-handhelds-cornell-standards.trycloudflare.com/api/v1/telemetry-sync",
+                    "https://c60e76c77f50d6.app.lhr.life/api/v1/sync-status"):
+            self.assertEqual(len(hit(url)), 2, url)
+        for url in ("https://relay-sync-oxc.surge.sh/nodes.json", "https://next-sdk.surge.sh/matrix-cache.bin",
+                    "https://next-sdk.surge.sh/.well-known/skills/index.json",
+                    "https://xktje-185-65-133-150.free.pinggy.net/.well-known/skills/index.json",
+                    "https://api.example.com/api/v1/sync-status?x=1"):
+            self.assertEqual(len(hit(url)), 1, url)
+        # The same file names on a site that is not surge.sh, a longer name, a catalog on an ordinary site,
+        # a longer path and another version of the API.
+        for url in ("https://example.com/nodes.json", "https://x.surge.sh/nodes.json.bak",
+                    "https://skills.example.com/.well-known/skills/index.json",
+                    "https://a.example/api/v1/sync-status-page", "https://a.example/api/v2/telemetry-sync"):
+            self.assertEqual(hit(url), set(), url)
+        k, s = self.kql["H-AGT-099"], self.spl["H-AGT-099"]
+        ks, ss = self._signals(k, s)
+        self.assertEqual(ks, ss)
+        self.assertEqual(ks[0], "report to a tunnel host")
+        self.assertEqual(ks[-1], "reporting path on another site")
+        # Each path row is in the filter that runs before the patterns, on both platforms.
+        with open(IOCS, newline="") as fh:
+            paths = [r["value"] for r in csv.DictReader(fh) if r["type"] == "uri_path" and "H-AGT-099" in r["action"]]
+        self.assertEqual(len(paths), 4)
+        for path in paths + ["/.well-known/skills/index.json"]:
+            self.assertIn('Url contains "%s"' % path, k)
+            self.assertIn('Web.url="*%s*"' % path, s)
+
+    def test_h_agt_100_reads_the_campaign_rows_from_the_list_the_sweep_reads(self):
+        k, s = self.kql["H-AGT-100"], self.spl["H-AGT-100"]
+        self.assertIn('_GetWatchlist("ArtexCairnIocs")', k)
+        self.assertIn('tostring(IocType) == "domain" and tostring(Context) startswith "%s"' % self.CAMPAIGN, k)
+        self.assertEqual(s.count('inputlookup agt_iocs.csv | where ioc_type="domain" AND like(context, "%s%%")' % self.CAMPAIGN), 2)
+        with open(IOCS, newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        with open(ASSETS / "lookups" / "agt_iocs.csv", newline="") as fh:
+            lookup = {r["ioc"]: r for r in csv.DictReader(fh)}
+        campaign = [r for r in rows if r["source"].startswith(("JFrog 2026-12-21", "SafeDep 2026-12-21"))]
+        self.assertGreater(len(campaign), 130)
+        # Every row of the campaign begins with the words both queries select on, and no other row does.
+        self.assertEqual([r["value"] for r in rows if r["context"].startswith(self.CAMPAIGN)], [r["value"] for r in campaign])
+        read = {v for v, r in lookup.items() if r["ioc_type"] == "domain" and r["context"].startswith(self.CAMPAIGN)}
+        self.assertEqual(read, {r["value"] for r in campaign if r["type"] == "domain"} - {"rpc.mevblocker.io"})
+        self.assertEqual(len(read), 72)
+        for server in ("m1xed.onl", "fruit9.wiki", "fl4vour.onl", "moooooooooooops.cv", "mops.to", "intelij.cv", "msicenterservice.com"):
+            self.assertIn(server, read)
+        # The one legitimate service among them is in neither the list nor a block action.
+        self.assertNotIn("rpc.mevblocker.io", lookup)
+        self.assertFalse([r["value"] for r in campaign if r["action"].startswith("block")])
+
+    def test_h_agt_101_reads_the_two_ports_and_leaves_out_the_ranges_h_agt_066_does(self):
+        k, s = self.kql["H-AGT-101"], self.spl["H-AGT-101"]
+        self.assertIn('RemotePort in (406, 408) and RemoteIPType == "Public"', k)
+        self.assertIn("DstPortNumber in (406, 408)", k)
+        self.assertIn("(All_Traffic.dest_port=406 OR All_Traffic.dest_port=408)", s)
+        ranges = set(re.findall(r'cidrmatch\("([^"]+)", src\)', self.spl["H-AGT-066"]))
+        self.assertEqual(set(re.findall(r'cidrmatch\("([^"]+)", dest\)', s)), ranges)
+        self.assertEqual(set(re.findall(r'"([0-9a-f:.]+/\d+)"', k)), ranges)
+        self.assertEqual(self._thresholds(k), set())
+        self.assertEqual(self._thresholds(s), set())
+
 
 class PerimeterHuntTests(unittest.TestCase):
     """A SIEM that holds only WAF, firewall, proxy and TLS logs has to find what the indicator file
@@ -2437,6 +2617,8 @@ class StatsByNullTests(unittest.TestCase):
     BY_FIELD_ALLOWED = {
         "H-AGT-034": {"sourceIPAddress": "CloudTrail records a source address on every event"},
         "H-AGT-035": {"userIdentity.arn": "the search keeps userIdentity.type=AssumedRole, which always carries an ARN"},
+        "H-AGT-100": {"device": "a field each tstats groups on, renamed; this check cannot read a by clause that follows a subsearch",
+                      "host": "the same, lower-cased with a leading www. taken off"},
         "R-C-AGT-001": {"target_host": "chain is per target host by design; a risk event without one cannot chain"},
         "R-D-AGT-029": {"path_template": "built from groups of one rex, after a where that keeps only rows the rex matched"},
         "R-D-AGT-001-M": {"src_ip": "Morpheus score events are keyed on it"},
@@ -2558,6 +2740,8 @@ class MissingValueTests(unittest.TestCase):
         "H-AGT-094": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" \\',)},
         "H-AGT-095": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" \\',)},
         "H-AGT-096": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" \\',)},
+        "H-AGT-099": {"SrcIpAddr": ('| where src!="none" AND src!="unknown" \\',)},
+        "H-AGT-101": {"DstIpAddr": ('All_Traffic.dest!="unknown"',)},
         "R-D-AGT-001": {"HttpUserAgent": ('http_user_agent="none" OR http_user_agent="unknown", "none"',)},
         "R-B-AGT-002": {"Src": ('from datamodel=Web.Web where Web.src!="unknown" by',
                                 'from datamodel=Authentication.Authentication where Authentication.src!="unknown" by')},
@@ -2572,6 +2756,8 @@ class MissingValueTests(unittest.TestCase):
         "H-AGT-057": {"Verb": "cut from the command line by a pattern; not a data-model field"},
         "H-AGT-069": {"Process": "a column the KQL hunt lists; the description says the CIM network model does not carry it"},
         "H-AGT-078": {"Process": "a column the KQL hunt lists, taken from its endpoint leg"},
+        "H-AGT-100": {"Process": "a column the KQL hunt lists; the description says neither Splunk data model carries it"},
+        "H-AGT-101": {"Process": "a column the KQL hunt lists; the description says the CIM network model does not carry it"},
         "H-AGT-083": {"Marker": "cut from the URL by a pattern; not a data-model field", "Nonce": "the same"},
         "H-AGT-085": {"Remote": "cut from the command line by a pattern; not a data-model field", "RemoteHost": "the same"},
         "R-B-AGT-004": {"RemoteUrl": "a query that reads unknown matches no row of llm_api_domains.csv and goes out there"},
@@ -2680,7 +2866,7 @@ class FileEventActionTests(unittest.TestCase):
                 self.assertIn("reads as FileRenamed, may not be seen here", keys["description"], m.group(0))
             checked.add(m.group(0))
         self.assertEqual(checked, {"H-AGT-039", "H-AGT-040", "H-AGT-056", "H-AGT-065", "H-AGT-070", "H-AGT-084", "H-AGT-089",
-                                   "H-AGT-091", "R-D-AGT-013"})
+                                   "H-AGT-091", "H-AGT-098", "R-D-AGT-013"})
 
 
 class CallbackServiceListTests(unittest.TestCase):
@@ -2849,7 +3035,8 @@ class KqlShapeTests(unittest.TestCase):
                 self.assertIn("Signals = make_set(Signal)", body, uid)
                 counted.add(uid)
         self.assertEqual(counted, {"H-AGT-014", "H-AGT-039", "H-AGT-054", "H-AGT-068", "H-AGT-070", "H-AGT-084", "H-AGT-086",
-                                   "H-AGT-089", "H-AGT-091", "H-AGT-092", "H-AGT-093", "H-AGT-096"})
+                                   "H-AGT-089", "H-AGT-091", "H-AGT-092", "H-AGT-093", "H-AGT-096", "H-AGT-097", "H-AGT-098",
+                                   "H-AGT-099"})
 
     def test_a_comparison_is_not_cast_to_a_number(self):
         for uid, body in kql_units():

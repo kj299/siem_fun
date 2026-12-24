@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The validator parses helper YAML with a real parser instead of regexes.
       #
@@ -32,13 +32,17 @@ jobs:
       # PSGallery. Three attempts, short backoff. A genuine failure still fails
       # the job with the last error, and "installed but not importable" is
       # treated as a failure rather than trusting Install-Module's return.
+      #
+      # One version, named here: the newest release is not installed unseen.
+      # Dependabot does not read the PowerShell Gallery, so to move it, change
+      # the number here and wherever a test says it must match.
       - name: Install powershell-yaml
         shell: pwsh
         run: |
           $attempts = 3
           for ($i = 1; $i -le $attempts; $i++) {
             try {
-              Install-Module powershell-yaml -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
+              Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
               if (Get-Module -ListAvailable -Name powershell-yaml) {
                 Write-Host "powershell-yaml installed on attempt $i"
                 exit 0
@@ -74,10 +78,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.11"
 
@@ -98,6 +102,18 @@ jobs:
       - name: Run golden-prompt grader tests
         if: ${{ !cancelled() }}
         run: python -m unittest discover -s scripts/tests -p "test_*.py" -v
+
+      # The weekly golden-run job installs this locked set, and nothing else
+      # would say that a proposed update to it cannot be installed, or has lost
+      # what the runner calls, until that job failed on a Monday. Installed
+      # into a scratch environment after the tests, which must go on running
+      # with the standard library alone.
+      - name: Install the golden run's locked packages
+        if: ${{ !cancelled() }}
+        run: |
+          python -m venv "$RUNNER_TEMP/golden-run-env"
+          "$RUNNER_TEMP/golden-run-env/bin/pip" install --disable-pip-version-check --require-hashes -r .github/golden-run/requirements.txt
+          "$RUNNER_TEMP/golden-run-env/bin/python" -c "import anthropic; print('anthropic', anthropic.__version__); anthropic.Anthropic(api_key='none').beta.messages.stream"
 
   # The only job that RUNS the WAF rule pack under examples/agentic-ai-attacks/waf.
   # Every other check on it compares documents with each other, and the pack
@@ -121,10 +137,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.11"
 
