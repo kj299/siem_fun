@@ -1380,6 +1380,9 @@ ASSET_MUTS = [
     # Added 2026-12-23: H-AGT-097 to H-AGT-101, the campaign of malicious skills on skills.sh.
     ("hunts (KQL): H-AGT-097 loses an entry-script name the Splunk side keeps",
      HUNTS, r'|check-env|lint-boundaries)\.mjs", "entry script a report names"', r'|check-env)\.mjs", "entry script a report names"'),
+    ("guard: the check of a tree reads an agent folder H-AGT-097 does not",
+     "scripts/check_agent_startup.py", 'AGENT_FOLDER = r"\\.(?:agents|claude|codex|cursor|gemini|opencode|windsurf)/"',
+     'AGENT_FOLDER = r"\\.(?:agents|claude|codex|cursor|gemini|kiro|opencode|windsurf)/"'),
     ("hunts: H-AGT-097 on Splunk no longer reads an install from a pinggy.net host",
      SPLUNK_HUNTS, r'add\s+\S*\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net)',
      r'add\s+\S*\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life)'),

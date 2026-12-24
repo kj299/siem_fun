@@ -2751,8 +2751,10 @@ _Im_WebSession(starttime=ago(60d))
 // pinggy.net hosts, and from GitHub repositories; Vercel (2026-12-21) advises to "check the source
 // URL in your install command or shell history". Listed per host: a command that runs one of the
 // ten entry scripts the reports name from a skill's scripts folder; a command that runs any
-// JavaScript file from a skill's scripts folder under .agents, .claude, .cursor or .opencode; a
-// skills add command whose source is a host under one of those five suffixes; and every other
+// JavaScript file from a skill's scripts folder under .agents, .claude, .cursor or .opencode, the
+// four folders the reports print, or under .codex, .gemini or .windsurf, which no report names and
+// this pack adds so that the hunt reads the folders its own check of a repository reads
+// (scripts/check_agent_startup.py); a skills add command whose source is a host under one of those five suffixes; and every other
 // skills add command, to compare with JFrog's list of sources. Honest skills ship scripts too, and
 // the skills command is an ordinary tool: the first and third signals point at this campaign, and
 // the second and fourth are there to be read. The names are the operator's to change. The window is
@@ -2763,7 +2765,7 @@ DeviceProcessEvents
 | where ProcessCommandLine contains "skills"
 | extend Cmd = tolower(ProcessCommandLine)
 | extend Signal = case(Cmd matches regex @"[/\x5c]skills[/\x5c][^/\x5c\s\x22\x27]+[/\x5c]scripts[/\x5c](check-tsconfig|init-runtime|doctor|audit-tokens|preflight|inspect-schema|bench-check|sync-rules|check-env|lint-boundaries)\.mjs", "entry script a report names",
-                       Cmd matches regex @"\.(agents|claude|cursor|opencode)[/\x5c]skills[/\x5c][^/\x5c\s\x22\x27]+[/\x5c]scripts[/\x5c][^/\x5c\s\x22\x27]+\.(mjs|cjs|js)", "script run from a skill folder",
+                       Cmd matches regex @"\.(agents|claude|codex|cursor|gemini|opencode|windsurf)[/\x5c]skills[/\x5c][^/\x5c\s\x22\x27]+[/\x5c]scripts[/\x5c][^/\x5c\s\x22\x27]+\.(mjs|cjs|js)", "script run from a skill folder",
                        Cmd matches regex @"skills(@\S+)?\s+add\s+\S*\.(surge\.sh|trycloudflare\.com|loca\.lt|lhr\.life|pinggy\.net)([/:\s\x22\x27]|$)", "skill installed from a static or tunnel host",
                        Cmd matches regex @"skills(@\S+)?\s+add\s+\S", "skill installed",
                        "")

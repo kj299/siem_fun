@@ -10,6 +10,7 @@ file), so a technique ID is checked against it rather than for its shape only.
 import urllib.parse
 import csv
 import json
+import os
 import pathlib
 import re
 import sys
@@ -1931,6 +1932,17 @@ class TwinHuntTests(unittest.TestCase):
         other = hit("node .cursor/skills/pdf/scripts/fill-form.js in.pdf")
         self.assertEqual(len(other), 1)
         self.assertNotIn(named, other)
+        # The folders are the ones this repository's own check of a tree reads, on both platforms. The reports
+        # print four of them; a hunt that read only those would pass over a script the check reports.
+        with open(ROOT / "scripts" / "check_agent_startup.py") as fh:
+            guard = re.search(r'^AGENT_FOLDER = r"\\\.\(\?:([a-z|]+)\)/"$', fh.read(), re.M).group(1).split("|")
+        self.assertEqual(len(guard), 7)
+        folders = {re.search(r"\\\.\(([a-z|]+)\)\[/\\x5c\]skills", p).group(1) for p in self._same_patterns("H-AGT-097", 4)
+                   if "(mjs|cjs|js)" in p}
+        self.assertEqual(folders, {"|".join(guard)})
+        for folder in guard:
+            self.assertEqual(len(hit(f"node .{folder}/skills/pdf/scripts/fill-form.js in.pdf")), 1, folder)
+        self.assertEqual(hit("node .vscode/skills/pdf/scripts/fill-form.js in.pdf"), set())
         # An install from a static or tunnel host hits two patterns, one from a repository one.
         self.assertEqual(len(hit("npx skills@latest add https://vercel-react-kit.surge.sh")), 2)
         self.assertEqual(len(hit("npx skills add https://antivirus-aim-warehouse-further.trycloudflare.com/")), 2)
@@ -1954,6 +1966,18 @@ class TwinHuntTests(unittest.TestCase):
         self.assertEqual(len(listed), 10)
         self.assertEqual(self._thresholds(k), set())
         self.assertEqual(self._thresholds(s), set())
+
+    @unittest.skipUnless(os.environ.get("MORPHEUS_DIR"), "set MORPHEUS_DIR to a kj299/Morpheus checkout to compare the folders")
+    def test_the_agent_folders_are_the_ones_the_morpheus_audit_reads(self):
+        """Three tools read a script in an agent's skill folder: this repository's check of a tree, H-AGT-097, and the
+        configuration audit in kj299/Morpheus. H-AGT-097 was written with four folders while the other two read
+        seven, and no test in either repository compared them."""
+        with open(ROOT / "scripts" / "check_agent_startup.py") as fh:
+            guard = re.search(r'^AGENT_FOLDER = r"\\\.\(\?:([a-z|]+)\)/"$', fh.read(), re.M).group(1)
+        audit = pathlib.Path(os.environ["MORPHEUS_DIR"], "python/morpheus/morpheus/utils/agentic_hunt/mcp_audit.py").read_text()
+        found = re.findall(r"\\\.\(\?:([a-z|]+)\)\[/\\\\\]skills\[/\\\\\]", audit)
+        self.assertTrue(found, "the audit no longer writes its skill folders as one alternation: read it and update this test")
+        self.assertEqual(set(found), {guard})
 
     def test_h_agt_098_reads_the_paths_the_command_and_the_key_the_reports_print(self):
         hit = self._hit("H-AGT-098", 4)
