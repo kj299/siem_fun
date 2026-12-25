@@ -4,10 +4,12 @@
 # refuses a file whose digest is not here.
 #
 # Dependabot proposes updates (.github/dependabot.yml) once a release is a week
-# old. It changes versions and digests but adds no line, so when a new release
-# needs a package this file lacks, the `python` job fails on the pull request.
-# Then, and to move by hand, write the wanted `anthropic==X.Y.Z` line in a file
-# and rebuild from it, with the date a week back:
+# old. It adds no line, so when a new release needs a package this file lacks,
+# the `python` job fails on the pull request. It can also get a line wrong: its
+# first pull request here (#104, 2026-12-24) gave anthropic a new version and
+# left the old version's digests under it, and the `python` job refused the
+# file. Either way, and to move by hand, write the wanted `anthropic==X.Y.Z`
+# line in a file and rebuild from it, with the date a week back:
 #
 #   uv pip compile in.txt --universal --python-version 3.11 --generate-hashes \
 #       --exclude-newer YYYY-MM-DD --no-header --no-annotate

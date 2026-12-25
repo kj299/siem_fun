@@ -20,8 +20,9 @@ python -m unittest discover -s splunk-data-dictionary-builder/tests
 # the golden-run marker recorder, the agentic-AI asset consistency suite, the
 # hunt exporter's tests (scripts/export_agentic_hunts.py hands the hunts to an
 # agent as JSON), the behavior list's tests (scripts/export_behaviors.py writes
-# behaviors.csv and behaviors.json), and the WAF engine tests (which skip unless the engines are
-# installed; see below).
+# behaviors.csv and behaviors.json), the mutation list's own test (every text
+# mutation still finds its text exactly once), and the WAF engine tests (which
+# skip unless the engines are installed; see below).
 # The grader's tests also read scripts/tests/shared-rule-cases.json, the cases
 # the validator's suite checks against too, so a rule that drifts between the
 # two tools fails here.
@@ -404,6 +405,21 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   workflow on the head branch is no substitute, because a required check is
   satisfied only by a run that a `pull_request` or `push` event started. Read
   from GitHub's documentation on 2026-12-21, not yet seen on a run here.
+- Dependabot's first pull request for the hash-locked package file (#104,
+  2026-12-24) moved two packages. For one it wrote the new version and the new
+  digests; for the other it wrote the new version and left the old version's
+  digests. pip refused the file in the `python` job, which is what the digests
+  are for, and the package index showed the new files unchanged: the pull
+  request was wrong, not the package. When one of its pull requests fails that
+  job, read which digests moved before reading anything else, and rebuild the
+  file by hand as its header says.
+- A mutation that names a line Dependabot moves fails the pull request that
+  moves it. Three in `mutation-check.py` named an action's commit or a
+  package's version, so the first update of either (#103, #104) went red in
+  `validate` on a setup failure, with nothing wrong in the update. Write such a
+  mutation with `pattern_mutation`, which finds its line by shape.
+  `test_mutation_setups.py` counts every text mutation's text in the `python`
+  job, so a text that is gone or doubled shows in seconds, not half an hour in.
 
 ## Testing policy
 
