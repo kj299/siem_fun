@@ -121,6 +121,7 @@ siem_fun/
 |   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
+|   |   |-- test_mutation_setups.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
 |   |   |-- waf/
@@ -1045,6 +1046,7 @@ To get the best results with either model:
 - [scripts/validate-skill-pack.ps1](scripts/validate-skill-pack.ps1): local validation for metadata, links, helpers, and encoding
 - [scripts/tests/validate-skill-pack.tests.ps1](scripts/tests/validate-skill-pack.tests.ps1): unit tests for the validator's helper functions, including regression coverage for past defects
 - [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires
+- [scripts/tests/test_mutation_setups.py](scripts/tests/test_mutation_setups.py): reads the mutation list without running it and fails when a mutation's text is gone from its file or stands there twice, which the harness itself reports only when that mutation's turn comes
 - [scripts/required-checks.txt](scripts/required-checks.txt): the inventory of checks the validator must perform, cross-checked against it in both directions
 - [scripts/tests/shared-rule-cases.json](scripts/tests/shared-rule-cases.json): the cases for the rules the validator and the grader both implement, read by both suites so a rule that drifts between the two tools fails one of them
 - [splunk-data-dictionary-builder/scripts/build_splunk_dictionary.py](splunk-data-dictionary-builder/scripts/build_splunk_dictionary.py): the helper script the Local Setup section runs

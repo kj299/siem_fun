@@ -214,6 +214,7 @@ siem_fun/
 |   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
+|   |   |-- test_mutation_setups.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
 |   |   |-- waf/

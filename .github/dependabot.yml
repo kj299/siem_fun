@@ -8,6 +8,11 @@
 # wait applies to version updates only, so a security update still arrives at
 # once.
 #
+# A pull request of its is not right because Dependabot wrote it. The first one
+# for the packages (#104, 2026-12-24) moved one package's version and left the
+# old version's digests; the `python` job refused it. Read what a failing check
+# says before merging or closing one.
+#
 # Not covered: the powershell-yaml module the validate job installs, which is
 # pinned by version in validate.yml. Dependabot does not read the PowerShell
 # Gallery, so that one moves by hand.

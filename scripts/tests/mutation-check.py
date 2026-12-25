@@ -225,6 +225,34 @@ def reset() -> None:
         fresh()
 
 
+def edit_pattern(path: str, pattern: str, new: str) -> bool:
+    p = os.path.join(WORK, path)
+    t = open(p).read()
+    if len(re.findall(pattern, t, re.M)) != 1:
+        return False
+    open(p, "w").write(re.sub(pattern, new, t, count=1, flags=re.M))
+    return True
+
+
+def pattern_mutation(label: str, path: str, pattern: str, new: str, suite) -> None:
+    """unit_mutation for a line whose text somebody else moves: an action's commit and release, a
+    package's version. Dependabot changes those, and a mutation that names today's value stops
+    finding its text in the pull request that changes it, so the harness fails an update that broke
+    nothing. Both of Dependabot's first pull requests here that touched such a line went red that way
+    (#103 and #104, 2026-12-24). `pattern` is a regular expression, read a line at a time, that must
+    match exactly once; `new` may name its groups."""
+    reset()
+    if not edit_pattern(path, pattern, new):
+        print(f"  SETUP-FAIL     {label}")
+        fails.append(f"setup: {label}")
+        return
+    res = suite(path)
+    caught = res in ("FAILED",) or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
+    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
+    if not caught:
+        fails.append(label)
+
+
 def unit_mutation(label: str, path: str, old: str, new: str, suite) -> None:
     reset()
     if not edit(path, old, new):
@@ -712,10 +740,18 @@ unit_mutation("golden-run: the workflow pushes its marker to main again",
               ".github/workflows/golden-run.yml",
               'git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"', 'git push origin HEAD:main', grader_suite)
 
+# The harness's own list. A mutation whose text its file no longer holds is refused when its turn
+# comes, half an hour in; test_mutation_setups.py makes the same count in the `python` job. Here
+# the text of the mutation above is changed in the scratch copy of this file, which nothing runs.
+# The text is written in two pieces so that it stands once in this file and not twice.
+unit_mutation("harness: a mutation names text that its file no longer holds",
+              "scripts/tests/mutation-check.py",
+              'origin "HEAD:refs/heads/$MARKER_' + 'BRANCH"', 'origin "HEAD:refs/heads/$OTHER_BRANCH"', grader_suite)
+
 # A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
-unit_mutation("workflows: an action is named by its tag again",
-              ".github/workflows/golden-run.yml",
-              "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", "actions/checkout@v4", grader_suite)
+pattern_mutation("workflows: an action is named by its tag again",
+                 ".github/workflows/golden-run.yml",
+                 r"actions/checkout@[0-9a-f]{40} # v[0-9.]+$", "actions/checkout@v4", grader_suite)
 
 # What a workflow installs is pinned too (2026-12-23): the golden run's packages by version and
 # digest, the PowerShell module by version, with Dependabot proposing updates to the first.
@@ -729,9 +765,9 @@ unit_mutation("workflows: the PowerShell module is installed at whatever is newe
 unit_mutation("workflows: the validator's install hint names another version than the workflow",
               "scripts/validate-skill-pack.ps1",
               "powershell-yaml -RequiredVersion 0.4.12 ", "powershell-yaml -RequiredVersion 0.4.11 ", grader_suite)
-unit_mutation("lock: a package is given as a range", LOCK, "anthropic==2.21.0 \\", "anthropic>=2.21.0 \\", grader_suite)
-unit_mutation("lock: a package is listed with no digest", LOCK,
-              "sniffio==1.3.1 \\\n", "sniffio==1.3.1 \\\nidna==3.22 \\\n", grader_suite)
+pattern_mutation("lock: a package is given as a range", LOCK, r"^anthropic==(\S+) \\$", r"anthropic>=\1 \\", grader_suite)
+pattern_mutation("lock: a package is listed with no digest", LOCK,
+                 r"^(sniffio==\S+ \\\n)", r"\1idna==3.22 \\\n", grader_suite)
 unit_mutation("dependabot: the locked packages are no longer watched",
               ".github/dependabot.yml", "directory: /.github/golden-run", "directory: /scripts", grader_suite)
 unit_mutation("dependabot: a release is proposed the day it is published",
