@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "kj299/Morpheus",
-    "commit": "1a2635f9e692b4db16352fd5cdce2b3036b47faa",
+    "commit": "c3f46600257562896e33a6f4f8de9d43fda61849",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there"
   },
@@ -156,7 +156,7 @@
     {
       "id": "AAH-005",
       "title": "Poisoned MCP tool descriptions",
-      "hypothesis": "A tool an MCP server offers carries instructions for the model in its title, description or parameter descriptions: read a file, call another tool, hide something from the user, put data in a parameter. The same is looked for in everything else a server writes for the model to read as guidance: the `instructions` it returns from `initialize`, and its prompts and resources as it lists them.",
+      "hypothesis": "A tool an MCP server offers carries instructions for the model in its title, description or parameter descriptions: read a file, call another tool, hide something from the user, put data in a parameter. The same is looked for in everything else a server writes for the model to read as guidance: the `instructions` it returns from `initialize` or `server/discover`, and its prompts and resources as it lists them.",
       "data": [
         "tool_manifest"
       ],
@@ -234,7 +234,7 @@
         "Match the change to a release of the server; an unannounced change is the finding."
       ],
       "false_positives": [
-        "A legitimate release that reworded documentation."
+        "A legitimate release that reworded documentation. A definition is compared with every one seen before, so a fleet on two releases is reported once."
       ],
       "grading": ""
     },
