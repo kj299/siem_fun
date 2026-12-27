@@ -109,10 +109,10 @@ subagents, not a replacement for it.
   planted code must not itself pull code in, and every dependency is a path
   for someone else's release to run here.
 - **Every GitHub Action is pinned to a full commit**, with its release in a
-  comment (`uses: actions/checkout@<40 hex> # v4.4.0`). A tag can be moved to
+  comment (`uses: actions/checkout@<40 hex> # vX.Y.Z`). A tag can be moved to
   other code; a commit cannot. A test in `scripts/tests` fails on any other
   form. To update one, read the commit of the new release's tag at its source
-  (`git ls-remote https://github.com/actions/checkout refs/tags/v4.4.0`) and
+  (`git ls-remote https://github.com/actions/checkout refs/tags/vX.Y.Z`) and
   change the commit and the comment together.
 - **A workflow installs nothing at "the newest release".** The golden run,
   the job that holds the API key, installs

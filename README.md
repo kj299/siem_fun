@@ -305,7 +305,7 @@ platforms this pack ships.
 | `description` | The pattern in prose: what is counted, over what window, against what threshold, and for most hunts and rules the source that reported it; for an agent hunt, its hypothesis. This is what you rebuild from on a platform the pack does not ship. |
 | `data_sources` | The log sources the behavior needs, named so any SOC can tell whether it collects them: `web access logs`, `authentication logs`, `endpoint process events`, `AWS CloudTrail`, and so on. Worked out from what each query reads (data models, sourcetypes, Sentinel tables), not typed by hand. |
 | `attack_techniques` | MITRE ATT&CK technique IDs, for mapping against the coverage you already have. Empty for a WAF rule, for a rule on the Morpheus pipeline, for some hunts and for one scheduled rule, so select by `data_sources` as well. |
-| `platforms` | The platforms with a ready query or rule: `sentinel`, `splunk`, the WAF engines `modsecurity`, `f5`, `akamai`, or `morpheus` for an agent hunt, which Morpheus's `hunt.py` runs over agent telemetry as JSON lines. |
+| `platforms` | The platforms with a ready query or rule: `sentinel`, `splunk`, the WAF engines `modsecurity`, `f5`, `akamai`, or `morpheus` for an agent hunt, which Morpheus's `hunt.py` runs over agent telemetry: JSON lines, the session logs Claude Code and Codex CLI keep, and process, network and file events exported from Microsoft Defender XDR or in the Elastic Common Schema. |
 | `sentinel_query`, `splunk_search`, `splunk_earliest`, `splunk_latest` | The query as written in the pack. A Splunk search runs over its `splunk_earliest` to `splunk_latest` window; a Sentinel query holds its own time bound. |
 | `placeholders` | Names such as `<AWS_INDEX>` that only your deployment knows. Replace each one; a query with one left in does not run. |
 | `lookups`, `baselines` | The lookup files a Splunk rule reads, and the baseline search that writes each one. Run the baselines first. |
@@ -360,8 +360,10 @@ platforms this pack ships.
    `data_sources` name. Collect those from your agents or an MCP gateway,
    then either run them with kj299/Morpheus's
    [hunting package](https://github.com/kj299/Morpheus/blob/main/examples/agentic_ai_hunting/README.md),
-   which reads them as JSON lines, or rebuild each from its `description`,
-   `grading` and `triage` in your own tools. Their `process`, `file` and
+   which reads them as JSON lines, from the session logs Claude Code and
+   Codex CLI keep, or from a Microsoft Defender XDR or Elastic Common Schema
+   export, or rebuild each from its `description`, `grading` and `triage` in
+   your own tools. Their `process`, `file` and
    `network` needs are the same endpoint and network logs the other kinds
    read.
 
