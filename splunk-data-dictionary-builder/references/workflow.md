@@ -13,10 +13,11 @@ Start cheap and broad, then sample narrowly:
 1. List accessible indexes through Splunk REST.
 2. Use `tstats` to enumerate sourcetypes per index.
 3. List installed data models and their acceleration status through Splunk REST.
-4. Sample a small number of events per index/sourcetype.
-5. Collect field names, observed types, and sample values.
-6. Tag recognized vendor sourcetypes with likely CIM data models.
-7. Record permission warnings and incomplete coverage.
+4. Query each installed model's root datasets for the sourcetypes that feed them (`cim_coverage`, below).
+5. Sample a small number of events per index/sourcetype.
+6. Collect field names, observed types, and sample values.
+7. Tag recognized vendor sourcetypes with likely CIM data models.
+8. Record permission warnings and incomplete coverage.
 
 ## CIM Mapping
 

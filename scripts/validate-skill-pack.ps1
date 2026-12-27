@@ -262,7 +262,7 @@ $script:secretPatterns = @(
     @{ Name = "a Splunk session key or bearer token"; Pattern = '(?i)\b(Splunk|Bearer)[ \t]+[A-Za-z0-9+/]{40,}={0,2}\b' }
 )
 
-# Colon-delimited lowercase tokens: the shape of a Splunk sourcetype. (?-i) is
+# Colon-delimited tokens: the shape of most Splunk sourcetypes.
 # Segments accept either case. An earlier version required a lowercase first
 # letter on the assumption that sourcetypes are lowercase; the repo's own
 # catalogue disproves it (OktaIM2:log), and the effect was that the whole
@@ -285,7 +285,7 @@ $script:sourcetypeRegistryFiles = @(
 
 # The token check above reads sourcetypes by SHAPE, and only the colon-delimited
 # shape, so the catalogue's colon-free names -- WinEventLog, XmlWinEventLog,
-# fgt_traffic, the zscaler* family, 14 of 53 in all -- could never be checked and
+# fgt_traffic, the zscaler* family -- could never be checked and
 # an invented name in that shape passed. This reads them by POSITION instead:
 # every value written after 'sourcetype=' or inside 'sourcetype IN (...)' must
 # be catalogued, whatever its shape, which is how the Sentinel table check
@@ -299,7 +299,7 @@ $script:sourcetypeInRegex    = '(?i)\bsourcetype[ \t]+IN[ \t]*\(([^)]*)\)'
 #
 # Read by COLUMN NAME rather than from the first cell of the row, because the
 # catalogue's tables are not uniform and never were. Most lead with the
-# sourcetype, two lead with the add-on name written as plain prose
+# sourcetype, three lead with the add-on name written as plain prose
 # ("Splunk Add-on for CrowdStrike FDR (app 5579)"), and the index-naming table
 # leads with index globs. Taking the first cell therefore registered 11 index
 # globs as sourcetypes and missed 9 real ones -- the CrowdStrike and Carbon
@@ -1104,6 +1104,12 @@ $requiredFiles = @(
     "splunk-data-dictionary-builder/tests/test_build_splunk_dictionary.py",
     "scripts/tests/validate-skill-pack.tests.ps1",
     "scripts/tests/mutation-check.py",
+    "scripts/tests/test_mutation_setups.py",
+    # The two exporters that hand the detections to other tools, and their tests.
+    "scripts/export_agentic_hunts.py",
+    "scripts/export_behaviors.py",
+    "scripts/tests/test_export_agentic_hunts.py",
+    "scripts/tests/test_export_behaviors.py",
     "scripts/tests/test_grade_golden_output.py",
     # The cases both this validator and the grader are checked against. Losing
     # it would leave two implementations of one rule set with nothing comparing

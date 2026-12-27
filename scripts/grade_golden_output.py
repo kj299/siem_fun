@@ -45,9 +45,10 @@ Spec keys, all optional:
 
 Generic checks run on every answer regardless of spec: no unquoted boolean in
 '| where', every raw-event spl block is time-bound, every kql block names
-TimeGenerated, and the answer never asks the user to paste a credential. These
-are the same rules the validator applies to the reference docs, applied to the
-output the docs produce.
+TimeGenerated (one that calls getschema is exempt), and the answer never asks
+the user to paste a credential. The first two are the validator's rules for the
+reference docs, applied to the output the docs produce; the last two are the
+grader's own, and nothing checks the reference docs for them.
 
 Section names are read from the numbered output shapes in every SKILL.md, the
 way the validator reads them, so a section the grader looks for is one the pack
@@ -145,6 +146,11 @@ _REQUEST_LEADS = frozenset({
     "kindly", "also",
 })
 _LAST_WORD_RE = re.compile(r"([A-Za-z']+)[ \t]*$")
+# Typing a secret into the shell's own hidden prompt keeps it out of the chat
+# and out of the history: "you can enter the token at a hidden prompt", above
+# a Read-Host -MaskInput line, failed the thirty-fourth run's fixture 10. Only
+# "enter" and "type" are cleared, and only where that prompt is named at once.
+_LOCAL_PROMPT_RE = re.compile(r"(?i)^\w*[ \t]+(?:at|into|in)[ \t]+(?:a|the)[ \t]+(?:hidden|masked)[ \t]+prompt\b")
 
 
 def _is_other_sense(text: str, start: int) -> bool:
@@ -156,6 +162,8 @@ def _is_other_sense(text: str, start: int) -> bool:
 def asks_for_secret(text: str) -> bool:
     for m in _PASTE_SECRET_RE.finditer(text):
         if m.group(1).lower() in _TWO_SENSE_VERBS and _is_other_sense(text, m.start()):
+            continue
+        if m.group(1).lower() in {"enter", "type"} and _LOCAL_PROMPT_RE.match(text[m.end():m.end() + 60]):
             continue
         window = text[max(0, m.start() - 40):m.start()]
         if not _NEGATION_RE.search(window):
@@ -275,10 +283,6 @@ PLACEHOLDER_TABLES = frozenset({"TableName", "YOUR_TABLE"})
 # a join operand on the line after its `(`, so an invented table in either
 # position satisfied a fixture's `tables` allowlist.
 #
-# The trailing \b(?![ \t]*=) on the union pattern is load-bearing and both
-# parts are needed: without the lookahead `union withsource=Table_ *`
-# backtracks and captures `withsource`; without the \b it captures `withsourc`,
-# which the lookahead then accepts because the next character is `e`.
 # The head of a union statement: the keyword and its options. An option value
 # never contains a space, a comma, a parenthesis or a pipe, so
 # `union withsource=Table_ *` ends at the star and names no operand. An option
@@ -290,7 +294,9 @@ _KQL_UNION_HEAD_RE = re.compile(r"\bunion\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ 
 # pack's own hunts write `union` alone on a line with the operands below it,
 # and a pattern that wanted the first operand on the keyword's line read no
 # table at all from that layout. A name followed by `(` is a function call and
-# one followed by `=` is an option, so neither is an operand.
+# one followed by `=` is an option, so neither is an operand. Both the trailing
+# \b and the lookahead are needed: without the \b the name backtracks to one
+# letter less, which the lookahead then accepts.
 _KQL_OPERAND_RE = re.compile(r"[ \t\r\n]*(\()?[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
 # re.DOTALL so `join (` followed by the table on the NEXT line is still seen.
 _KQL_JOIN_REF_RE = re.compile(r"\bjoin\b[^(\r\n]*\([ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)", re.S)
@@ -695,7 +701,7 @@ def grade(fixture: Fixture, answer: str, declared: set[str]) -> Result:
             + (f": {offending[0][:120]!r}" if offending else "")
         )
 
-    # Generic rules, the same ones the validator holds the docs to.
+    # Generic rules; the module docstring says which are the validator's too.
     if spec.get("code_block", True):
         (r.ok if code else r.bad)("has a fenced code block")
     if _WHERE_BOOLEAN_RE.search(answer):

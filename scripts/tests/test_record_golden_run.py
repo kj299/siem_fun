@@ -11,6 +11,10 @@ files changed since the last run. These tests pin the two halves that make
 that trustworthy: the hash ignores line endings (CI checks out CRLF), and the
 watched set is a rule, so a new reference file is watched without anyone
 editing a list.
+
+WorkflowTests reads the workflows as text: every action pinned to a commit, the
+locked packages, the one PowerShell module version, Dependabot's waiting period
+and no push to `main`.
 """
 from __future__ import annotations
 
@@ -313,6 +317,19 @@ class CliTests(unittest.TestCase):
             self.assertEqual(calls, [("agents", f"{n} of {n}")])
         finally:
             rec.write_marker = saved
+
+
+class DocumentedCommandTests(unittest.TestCase):
+    def test_every_documented_result_is_one_the_recorder_accepts(self):
+        """REGRESSION: the script's own docstring and help showed --result "10 of 10" for four
+        months after the recorder began to refuse any count but that of the fixtures."""
+        root = Path(__file__).resolve().parents[2]
+        shown = []
+        for name in ("scripts/record_golden_run.py", "CLAUDE.md", "README.md"):
+            shown += re.findall(r'--result "(\d+ of \d+)"', (root / name).read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(shown), 2)
+        for result in shown:
+            self.assertTrue(rec.full_pass(result), result)
 
 
 class WorkflowTests(unittest.TestCase):

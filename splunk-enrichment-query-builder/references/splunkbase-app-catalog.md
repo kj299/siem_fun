@@ -8,8 +8,9 @@
 
 This file is the provenance registry for Splunk sourcetypes. The validator
 reads every backticked name in the column headed `Sourcetype` and checks every
-sourcetype the documents write in query position against that set, so a name
-absent from these tables is reported as invented.
+sourcetype the documents write in query position against that set and the names
+that open the vendor bullets in the query builder's cim-vendor-alignment.md, so a
+name absent from both is reported as invented.
 
 ## Adding a sourcetype
 
@@ -147,9 +148,10 @@ detections.
 | `pan:system` | -- | eventid, object, result | [Palo Alto Networks add-on source types](https://splunk.github.io/splunk-add-on-for-palo-alto-networks/Cimmapping/) |
 | `pan:hipmatch` | -- | host_id, match_name, user | [Palo Alto Networks add-on source types](https://splunk.github.io/splunk-add-on-for-palo-alto-networks/Cimmapping/) |
 
-`pan:globalprotect` exists only in the newer PaloAltoNetworks Splunk-Apps TA
-(v7+); the older Splunk_TA_paloalto routes GlobalProtect events without a
-dedicated sourcetype.
+The page cited is for the Splunk-built add-on (Splunkbase app 7523), which lists
+`pan:globalprotect`. The add-on Palo Alto Networks built (app 2757) is archived,
+and no page read here lists its sourcetypes: on a deployment that still runs it,
+confirm `pan:globalprotect` with a discovery query.
 
 ### Cisco ASA (`Splunk_TA_cisco_asa`)
 

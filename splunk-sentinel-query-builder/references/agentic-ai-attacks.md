@@ -1552,7 +1552,7 @@ the ATT&CK 20.1 catalogue.
   in production, no rate limiting, and a five-day telemetry gap. It published the
   agent's indicators -- four IPv4, two IPv6, three JA4 TLS fingerprints and five
   user-agents including `Mozilla/5.0 (compatible; ArtEx/1.0)`, `infra-hunt/1.0` and
-  `verify-911-probe/1.0`. Those are carried as alert-only (a researcher's instance,
+  `verify-911-probe/1.0`. The addresses are carried as alert-only and the JA4 values as hunt-only (a researcher's instance,
   per WorkOS; Datadog lists one of the addresses with no such caveat, see the
   caveats below) and the user-agents are in R-D-AGT-011. This is the clearest public
   example yet of the governance failure CERT-In CIAD-2026-0049 warned about: an agent
@@ -1764,8 +1764,9 @@ the ATT&CK 20.1 catalogue.
   spray rule R-D-AGT-003 is built not to match). Splunk only as rules, with
   Sentinel hunts beside them: R-D-AGT-025 and H-AGT-030 (Chisel, SoftEther,
   AdaptixC2, vshell and self-hosted LLM gateway software on a server),
-  R-D-AGT-026 and H-AGT-031 (a database or Python application server starting a
-  shell or a download tool; a `sitecustomize.py` written outside the
+  R-D-AGT-026 and H-AGT-031 (a database server other than PostgreSQL starting a
+  shell or a download tool; PostgreSQL or a Python application server
+  starting a download tool; a `sitecustomize.py` written outside the
   interpreter's own directories), R-D-AGT-029 and H-AGT-029 (fifty or more
   record identifiers under one path, packed into a range no more than twice as
   wide; the rule looks at fifteen minutes and the hunt at a day) and R-B-AGT-030 and H-AGT-028
@@ -1822,7 +1823,7 @@ the ATT&CK 20.1 catalogue.
 
   A fourth set, added 2026-11-28, is hunts only, in `hunting.kql` and under
   the same numbers in `splunk-hunting.conf`, from the section dated
-  2026-11-28 below and from reports read before. On AWS CloudTrail:
+  2026-11-28 above and from reports read before. On AWS CloudTrail:
   H-AGT-046 (S3 probing: a refused request for a placeholder-shaped key
   among twenty or more keys, an anonymous sweep with refusals, an object
   written and deleted within two seconds; Datadog and Unit 42; S3 data
@@ -1908,7 +1909,8 @@ the ATT&CK 20.1 catalogue.
   listeners), the LLM-gateway exploit chains Amazon lists
   (only the gateway software on a host is hunted), spend anomalies on AI
   services (H-AGT-042 counts invocations, not cost), tunnelling and
-  file-transfer egress by destination, the Kubernetes audit log of
+  file-transfer egress by destination (R-D-AGT-016 reads nine named tunnel
+  hosts, from servers only), the Kubernetes audit log of
   clusters outside AKS on Sentinel (no table for EKS or GKE audit events is
   catalogued here; the Splunk hunt H-AGT-052 reads any Kubernetes audit
   sourcetype you name), model calls on an Azure account whose diagnostic
@@ -1937,7 +1939,7 @@ the ATT&CK 20.1 catalogue.
   controls), also `needs_validation`. It denies an address only where the IOC
   file marks it block. Its user-agent and probe-string rules deny on
   fingerprints above that the IOC file does not mark block (most it marks
-  alert, some hunt) and never on a low-confidence one, on this pack's
+  alert, some hunt; it marks the W-AGT-015 and W-AGT-016 markers block at the WAF) and never on a low-confidence one, on this pack's
   judgement that no legitimate visitor sends them; its README names the
   hunt-marked values, says which rules ship as alert and what a WAF cannot
   see. The ModSecurity file was run in two engines and the

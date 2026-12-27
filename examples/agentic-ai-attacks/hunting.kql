@@ -148,8 +148,8 @@ MicrosoftGraphActivityLogs
 
 // --- H-AGT-017  Spec-driven API targeting (Unit 42 2026-10-30) ---------------------------------
 // A source map / OpenAPI / docs download followed within two minutes by five or more distinct /api/
-// routes from the same source, with no wordlist brute force in between: the agent reads the spec
-// and calls only what it defines. Unit 42 saw the first spec-defined call two seconds after download.
+// routes from the same source: the agent reads the spec and calls only what it defines (Unit 42 saw
+// no wordlist brute force in between, which is not tested here). Unit 42 saw the first spec-defined call two seconds after download.
 let specs = _Im_WebSession(starttime=ago(7d))
     | where Url matches regex @"(?i)\.js\.map(\?|$)|/openapi\.json|/redoc|/docs(/|$)|/swagger"
     | summarize SpecTime = min(TimeGenerated), SpecUrls = make_set(Url, 5) by SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr);
@@ -428,9 +428,9 @@ union
 // One (H-AGT-044) rests on the FBI FLASH and Google's 2026-10-30 report, which it had. Google's
 // 2026-11-16 report was read with these; the reference cites it, and no hunt here rests on it.
 // Each hunt names the source of its hypothesis. Thresholds are the source's where it gives one.
-// Unit 42 (2026-11-24) found no compiled implant in more than ten agent-run campaigns: hashes and
-// malware signatures come back empty, and what is left to hunt is behaviour and the names an
-// agent gives things. None of these has run in a workspace.
+// Unit 42 (2026-11-24) found no compiled implant in more than ten agent-run campaigns: signatures
+// for the agent's own output come back empty (hashes of the public binaries it fetches do not), and
+// what is left to hunt is behaviour and the names an agent gives things. None of these has run in a workspace.
 
 // --- H-AGT-032  Agent self-labels in cloud and directory names (Wiz 2026-11-23, 2026-11-25) -----
 // The model names what it creates after the task identifier in front of it. Wiz found the labels
@@ -1753,7 +1753,7 @@ web
 // string or of a word, and norma/0.4), its AntiFox and ScopeWeaver forks (antifox-enrich/1.0,
 // scopeweaver), CyberStrikeAI and HexStrike. R-D-AGT-011 reads web logs only; this reads the identity
 // and cloud logs, where the ARTEX campaigns did most of their work. The family patterns are Elastic's;
-// R-D-AGT-011's wider match on the name ARTEX anywhere in a word is not used here. Elastic: "These
+// R-D-AGT-011's wider match on the name ARTEX at the start of a word is not used here. Elastic: "These
 // agents self-identify on only a fraction of their traffic, so a hit is a lead to the rest of the
 // activity from the same principal or address, which will use ordinary clients."
 union
@@ -1916,7 +1916,7 @@ union isfuzzy=true
 // --- H-AGT-076  ARTEX and CyberStrikeAI fingerprints in TLS, NDR and proxy logs
 // Indicator rows that say to hunt in TLS fingerprint or proxy logs, or to scan your own estate, and
 // that nothing else read: the three JA4 client fingerprints WorkOS published for the ARTEX agent
-// (2026-11-06); the self-signed certificate on an ARTEX console, subject and issuer C=CN, O=ARTEX
+// (2026-11-05); the self-signed certificate on an ARTEX console, subject and issuer C=CN, O=ARTEX
 // (S-RM 2026-11-04); its basic-auth challenge, WWW-Authenticate: Basic realm="ARTEX" (Unit 42
 // 2026-10-30); and the certificate CyberStrikeAI's web panel makes for itself in its self-signed
 // mode, subject and issuer CN=CyberStrikeAI (internal/app/main_server_tls.go in the framework's
@@ -2188,7 +2188,7 @@ _Im_WebSession(starttime=ago(7d))
 | order by MaxPoolAgents desc, MaxUserAgents desc
 
 // --- H-AGT-083  CyberStrike inject-probe markers in web, proxy and WAF logs
-// CyberStrike (github.com/CyberStrikeus/CyberStrike, the cyberstrike package on npm; a different
+// CyberStrike (github.com/CyberStrikeus/CyberStrike, @cyberstrike-io/cyberstrike on npm; a different
 // code base from CyberStrikeAI, which R-D-AGT-011, H-AGT-014 and H-AGT-074 read) tests a parameter
 // with fixed strings around a random marker, the letter m and ten lower-case hex digits, made new
 // for each test (packages/cyberstrike/src/tool/inject-probe, read 2026-12-10). What a request line

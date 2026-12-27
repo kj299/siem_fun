@@ -36,7 +36,7 @@ __pycache__/
 .venv/
 venv/
 
-# Node (skills may include JS tooling)
+# Node (never committed; scripts/check_agent_startup.py refuses it)
 node_modules/
 
 # Logs / temp

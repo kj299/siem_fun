@@ -100,13 +100,12 @@ jobs:
           echo "golden-run setup or credential problem (exit ${{ steps.golden_run.outputs.status }}); see the run log above" >&2
           exit 1
 
-      # A real fixture failure. record_golden_run.py's own full_pass gate
-      # already refused a marker for this run (see the tail of
-      # scripts/run_golden_prompts.py's main()), so main is untouched; this
-      # issue is the report. Every model run that has failed so far failed on
-      # a fixture that contradicted the skill, never on a skill defect -- read
-      # the relevant SKILL.md and reference file before assuming the answer is
-      # at fault.
+      # A real fixture failure. run_golden_prompts.py records a marker only when
+      # every fixture passed (the tail of its _run()), so none was written and
+      # main is untouched; this issue is the report. Most failed model runs
+      # failed on a fixture that contradicted the skill and a few found a real
+      # gap in the skill's content -- read the relevant SKILL.md and reference
+      # file before deciding which this is.
       - name: Open an issue naming the failure
         if: ${{ !cancelled() && steps.golden_run.outputs.status == '1' }}
         env:
@@ -115,7 +114,7 @@ jobs:
           summary=$(tail -n 1 golden-run-output.log)
           gh issue create \
             --title "Golden-run check (CI): ${summary}" \
-            --body "$(printf 'Scheduled run of scripts/run_golden_prompts.py found a failing fixture.\nRead the relevant SKILL.md and reference file before assuming the answer\nis at fault -- every failing model run so far failed on a fixture that\ncontradicted the skill, never on a skill defect (see QUERY_SKILL_PLAN.md).\nThis job does not fix or propose anything; examples/golden-run.json was left untouched.\n\n%s\n' "$(cat golden-run-output.log)")"
+            --body "$(printf 'Scheduled run of scripts/run_golden_prompts.py found a failing fixture.\nRead the relevant SKILL.md and reference file before deciding what is at\nfault: most failed runs so far failed on a fixture that contradicted the\nskill, and a few found a real gap in the skill (see QUERY_SKILL_PLAN.md).\nThis job does not fix or propose anything; examples/golden-run.json was left untouched.\n\n%s\n' "$(cat golden-run-output.log)")"
 
       - name: Fail the job on a graded fixture failure
         if: ${{ !cancelled() && steps.golden_run.outputs.status == '1' }}

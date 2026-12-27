@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record which skill content the golden prompts were last run against.
 
-    python3 scripts/record_golden_run.py --method agents --result "10 of 10"
+    python3 scripts/record_golden_run.py --method agents --result "22 of 22"
     python3 scripts/record_golden_run.py --check          # what changed since?
 
 The behavioral half of the golden prompts (a model driven through every
@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--method", choices=["agents", "api"],
                     help="how the run was driven: subagents loaded with the skill, or the API runner")
-    ap.add_argument("--result", help='the graded outcome, for example "10 of 10"')
+    ap.add_argument("--result", help='the graded outcome, "N of N" with N the number of fixtures')
     ap.add_argument("--check", action="store_true", help="list watched files changed since the recorded run")
     args = ap.parse_args(argv)
 

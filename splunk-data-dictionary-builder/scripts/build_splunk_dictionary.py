@@ -225,6 +225,7 @@ CIM_SOURCETYPE_HINTS: dict[str, list[str]] = {
     "cloudflare:json": ["Web", "Intrusion_Detection", "Network_Resolution"],
     "proofpoint_tap_siem": ["Email", "Malware"],
     "pps_messagelog": ["Email"],
+    "pps_filter_log": ["Email"],
     "bluecoat:proxysg:access": ["Web"],
     "squid:access": ["Web"],
     "cisco:asa": ["Network_Traffic", "Network_Sessions", "Authentication"],

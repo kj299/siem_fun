@@ -49,7 +49,7 @@ Return one of these:
 - `detection`: query plus threshold and tuning notes
 - `translation`: SPL to KQL or KQL to SPL
 - `optimization`: rewritten query plus what changed and why it is faster
-- `discovery`: checklist plus starter query when schema is missing
+- `discovery`: a discovery query and the next step when schema is missing
 
 Default response shape, used by `query`, `detection`, and `translation`:
 

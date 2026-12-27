@@ -3,23 +3,27 @@
 
     python3 scripts/tests/mutation-check.py
 
-Three sections, all run against a scratch copy so the working tree is never
-touched:
+[A] is the baseline: every suite and the validator pass unmutated. Then four
+sections, all run against a scratch copy so the working tree is never touched:
 
-  [B] UNIT MUTATIONS - for each REGRESSION test, reintroduce the bug its
-      docstring names and assert the suite goes red. A test that stays green
+  [B] UNIT MUTATIONS - for each REGRESSION test, and for the checks of the
+      grader, the exporters, the startup guard and the detection assets,
+      reintroduce the bug and assert the suite goes red. A test that stays green
       when its bug returns proves nothing, and this repo has shipped several
       of those.
 
   [C] VALIDATOR CHECKS - the unit suite dot-sources the validator with
       -FunctionsOnly, which returns before any check executes, so the checks
-      themselves have no unit coverage. Break the repo in the specific way each
-      check exists to catch and assert the validator reports it. Two real holes
+      written in its body have no unit coverage and nothing there proves the
+      others are called. Break the repo in the specific way each check exists to catch and assert the validator reports it. Two real holes
       were found in exactly this untested region.
 
   [D] ENVIRONMENT - conditions CI sees that a Linux dev box does not: a CRLF
       checkout, a UTF-8 BOM, a UTF-16 file, a wildcard filename, a relative
       -Root, and runtime.
+
+  [E] CHECK COVERAGE - every message the validator can report is reached by a
+      mutation above, or is listed with the reason it is not.
 
 Exit 0 means every mutation was caught. Add a case here whenever you add a
 REGRESSION test; see NOT_MUTATABLE for the ones that deliberately have none.
@@ -448,6 +452,8 @@ if _baseline:
 
 print("\n[B] UNIT MUTATIONS - each REGRESSION test vs the bug it names")
 PY_MUTS = [
+    ("a documented vendor sourcetype without a CIM hint",
+     '    "pps_filter_log": ["Email"],\n', ""),
     ("max-sourcetypes sampling slice",
      "    for row in sourcetypes[: args.max_sourcetypes]:",
      "    for row in sourcetypes:"),
@@ -599,6 +605,11 @@ for label, old, new in PS_MUTS:
 # behavioral half while the structural half still reported green. Each entry
 # disables one check; the grader suite must go red.
 GRADER_MUTS = [
+    ("a hidden local prompt is cleared only where it is named at once",
+     '(?:hidden|masked)[ \\t]+prompt', '(?:hidden|masked)?[ \\t]*prompt'),
+    ("a hidden local prompt is not a request for the secret",
+     '        if m.group(1).lower() in {"enter", "type"} and _LOCAL_PROMPT_RE',
+     '        if False and _LOCAL_PROMPT_RE'),
     ("grader: binning re-admitted as a time bound",
      '    r"|(?:>=|<=|<|>)[ \\t]*_time)"',
      '    r"|(?:>=|<=|<|>)[ \\t]*_time|\\bbin[ \\t]*\\([ \\t]*_time)"'),
@@ -1078,6 +1089,10 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, H033 + "dispatch.earliest_time = -14d@d\n", H033),
     ("hunts: a hunt that writes what it finds to an index",
      SPLUNK_HUNTS, H033_END, H033_END.rstrip("\n") + " \\\n| collect index=agt_hunts\n"),
+    ("rules: the Sentinel identity chain without one of the operations its first rule reads",
+     "examples/agentic-ai-attacks/sentinel-rules.yaml",
+     '"Add owner to service principal", "Add app role assignment to service principal", "Add member to role", "Consent to application")\n      // Privileged',
+     '"Add app role assignment to service principal", "Add member to role", "Consent to application")\n      // Privileged'),
     ("hunts: a hunt that writes a CSV",
      SPLUNK_HUNTS, H033_END, H033_END.rstrip("\n") + " \\\n| outputcsv agt_hunt_033\n"),
     ("hunts: a description that names no ATT&CK technique",

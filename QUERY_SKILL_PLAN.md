@@ -4,9 +4,9 @@
 record -- the reasoning behind what was built, in the order it was decided --
 rather than as a roadmap. For what the pack does today, read
 [README.md](README.md); for the rules that keep it correct, read
-[CLAUDE.md](CLAUDE.md). What the model runs found, what checking the
-catalogues against the vendors found, and the one decision still open, are at
-the end.
+[CLAUDE.md](CLAUDE.md). What the model runs found and what checking the
+catalogues against the vendors found follow the plan. No decision is open; the
+scheduled golden run still waits for its `ANTHROPIC_API_KEY` secret.
 
 ## Goal
 
@@ -294,9 +294,9 @@ grading the output: the only way to find guidance that is accurate and
 consistent and still produces a poor query. That now has tooling. Each fixture
 carries a grader spec next to its prose bullets;
 [scripts/grade_golden_output.py](scripts/grade_golden_output.py) grades an
-answer against the spec and against the rules the validator applies to the
-documents; [scripts/run_golden_prompts.py](scripts/run_golden_prompts.py)
-drives a model through all ten with the skill loaded exactly as a client would
+answer against the spec and against general rules, two of them the validator's
+own; [scripts/run_golden_prompts.py](scripts/run_golden_prompts.py)
+drives a model through every fixture with the skill loaded exactly as a client would
 load it. The grader's checks are mutation-tested like the validator's.
 
 First run, 2026-09-02, on Claude Opus (the session's `opus` alias) with each
@@ -388,8 +388,8 @@ skill defect found by a run. The pattern is consistent enough to state plainly:
 these fixtures fail by pinning one string where the skill licenses a family, so
 read the skill before touching the answer. Both corrections are fixture-side;
 neither skill changed, and the marker in
-[examples/golden-run.json](examples/golden-run.json) now records 10 of 10
-against this tree.
+[examples/golden-run.json](examples/golden-run.json) then recorded 10 of 10
+against the tree of that day.
 
 ## What checking the catalogues against the vendors found
 
@@ -536,7 +536,7 @@ under its `references/`, and the fixture file -- written by
 the run (the API runner records automatically after a full passing run). The
 validator compares those hashes to the tree on every run and prints a NOTICE
 naming any file changed since. A notice, not a failure, on purpose: the fix is
-a model run CI cannot perform, and a check that blocks every content edit
+a model run a pull request's CI cannot perform, and a check that blocks every content edit
 until someone finds a credential gets routed around rather than obeyed.
 
 Hashes are of LF-normalised bytes, because the validator runs on a CRLF
@@ -653,7 +653,8 @@ should not, drives the counters from separate source addresses, and runs the
 iRule's logic against its real data groups. A `waf-engines` CI job installs
 the engines and treats a skipped suite as a failure. Limits, stated where the
 rules live: no BIG-IP and no Akamai account were available, so the tmsh file
-is unloaded and the Akamai JSON is checked against its schema only.
+is unloaded and the Akamai JSON was checked against its schema only (since
+2026-12-10 a stand-in also runs some of its conditions).
 
 An independent review of that work then did what the first pass had not:
 it loaded the corrected file after the OWASP Core Rule Set, which is how the
@@ -1559,10 +1560,23 @@ did not change, and were not re-run. No fixture asks for one of the five new
 hunts and no answer named one, so this run shows the section did not disturb
 the answers the fixtures do ask for, and nothing about the hunts.
 
-Thirteen fixture defects and three skill-content gaps across thirty-three runs,
+Thirty-fourth run, 2026-12-27, by subagents, after a line-by-line drift check
+corrected all three skills' files: the discovery and optimization shapes named
+the same way in every file, what a wrong table name does in KQL, where
+`pan:globalprotect` was read, and several statements about the agentic pack.
+All twenty-two fixtures were answered from rebuilt inputs by six fresh
+subagents: 20 of 22 on the first grading, 22 of 22 after two checks were
+widened, with no answer changed. Fixture 10's answer told the user not to
+paste a token and to enter it at PowerShell's own hidden prompt, which the
+grader read as asking for it. Fixture 16's said "None of the public reporting
+... shows ARTEX operators using T1486", which its pattern did not list. The
+nineteen answers of the run before still pass.
+
+Fourteen fixture defects and three skill-content gaps across thirty-four runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
-a correct one twice: on the noun "type" in the twenty-fourth run and on
-"share" in the sense of having in common in the twenty-sixth (the first four
+a correct one three times: on the noun "type" in the twenty-fourth run, on
+"share" in the sense of having in common in the twenty-sixth and on a hidden
+local prompt in the thirty-fourth (the first four
 are listed under the first run). Fixture 11's change before the twenty-sixth
 run is not counted, because a review found it and not a run. The first two gaps
 were a hunt the reference named while leaving its key values in a file the

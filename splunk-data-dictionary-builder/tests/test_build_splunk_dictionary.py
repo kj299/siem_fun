@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -393,6 +394,18 @@ class TestCimHints(unittest.TestCase):
         for key, models in bsd.CIM_SOURCETYPE_HINTS.items():
             with self.subTest(sourcetype=key):
                 self.assertEqual(bsd.cim_hints_for_sourcetype(key), models)
+
+    def test_every_documented_vendor_sourcetype_has_a_hint(self) -> None:
+        """REGRESSION: the validator requires each hint to be documented and nothing required the
+        reverse, so pps_filter_log was documented as an Email sourcetype and had no hint, while
+        workflow.md says the hints are the documented set."""
+        doc = (Path(__file__).resolve().parents[2] / "splunk-sentinel-query-builder/references/cim-vendor-alignment.md")
+        named = re.findall(r"`([^`\s]+)` -> [A-Z]", doc.read_text(encoding="utf-8"))
+        self.assertGreater(len(named), 15, "the vendor bullets changed shape")
+        for sourcetype in named:
+            # A family is written with a trailing wildcard; a hint matches it as a prefix.
+            with self.subTest(sourcetype=sourcetype):
+                self.assertTrue(bsd.cim_hints_for_sourcetype(sourcetype.removesuffix(":*")))
 
 
 class TestDiscoverSourcetypes(unittest.TestCase):

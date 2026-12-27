@@ -466,7 +466,7 @@ class WafRulePackTests(unittest.TestCase):
 
 
 class DetectionAssetTests(unittest.TestCase):
-    """The Splunk rules, Sentinel rules and hunts are three files nothing executes. These tests
+    """The Splunk rules, Sentinel rules and hunts are five files nothing executes. These tests
     cannot run a query; they pin the things that can be pinned without one: identifiers are unique,
     every Sentinel table is one the catalogue vouches for, a rule shipped on both platforms matches
     the same operations on each, and the reference names what ships."""
@@ -628,6 +628,19 @@ class DetectionAssetTests(unittest.TestCase):
             for line in read_asset(name).splitlines():
                 if line.lstrip().startswith(("search =", "|", "[|")):
                     self.assertLess(line.count("$"), 2, f"{name}: {line[:80]}")
+
+    def test_the_identity_chain_reads_the_writes_its_first_rule_reads(self):
+        # REGRESSION: on Splunk the chain reads R-B-AGT-008's own risk events; on Sentinel it lists
+        # the operations again, and that copy lacked "Add owner to service principal", so the
+        # Sentinel chain missed a write the Splunk chain sees.
+        rules = read_asset("sentinel-rules.yaml")
+        lists = []
+        for rule in ("R-B-AGT-008", "R-C-AGT-002"):
+            text = rules[rules.index(f"name: {rule} "):]
+            listed = re.search(r'\(\[?("Add service principal credentials".*?)\]?\)', text, re.S).group(1)
+            lists.append(set(re.findall(r'"([^"]+)"', listed)))
+        self.assertGreaterEqual(len(lists[0]), 7)
+        self.assertEqual(lists[0], lists[1])
 
     def test_conf_stanza_names_are_unique_in_every_file(self):
         for name in CONF_FILES:

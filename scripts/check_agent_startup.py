@@ -17,7 +17,8 @@ It uses the standard library only, on purpose: a guard against planted code must
 What is refused:
 
 - agent settings (`.claude/settings.json`, `.claude/settings.local.json`, `.gemini/settings.json`) holding
-  anything but a permission list, which includes every hook, and a permission entry that allows any shell command;
+  anything but a permission list, which includes every hook, and a permission entry that allows any shell command
+  or a `git push` without asking;
 - a `tasks.json` with a task that runs when the folder opens;
 - a rule file for Cursor, Windsurf or Cline (`.cursorrules`, a `.mdc` file, `.windsurfrules`, `.clinerules`, a file
   under their rules folders), and an instruction file for other agents (`AGENTS.md`, `GEMINI.md`,

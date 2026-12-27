@@ -5,7 +5,9 @@ ModSecurity SecLang, built from the indicators in [../iocs.csv](../iocs.csv)
 and the reporting summarised in
 [agentic-ai-attacks.md](../../../splunk-sentinel-query-builder/references/agentic-ai-attacks.md)
 (intelligence as of 2026-11-24, with additions from reports read on
-2026-11-27, and three rules read from two tools' public source code on
+2026-11-27, three rules read from two tools' public source code on
+2026-12-10, thirteen user agents from Arctic Wolf's report of 2026-12-02,
+one from Unit 42's list of 2026-12-15 and two addresses from eSentire's of
 2026-12-10). They target ARTEX and CAIRN first, and the
 other frameworks that document covers where they leave an edge-visible
 fingerprint.
@@ -67,6 +69,10 @@ the previous files. Running them found two more defects that reading had not:
 - Split in two, the body half was written with `ARGS_POST` and let a marker
   in a JSON body through on ModSecurity v2, which puts the values of a JSON
   body in `ARGS` only. It reads `ARGS`.
+
+The user agents added on 2026-12-12 (Arctic Wolf) and 2026-12-20 (Unit 42)
+are substrings in the same lists, and the two eSentire addresses rows in the
+block list; the engine tests send a request for one of each user-agent group.
 
 Where the Core Rule Set refuses a request for what is in its body, that
 refusal is still its own and W-AGT-016 does not log: of the body cases, the
@@ -174,11 +180,11 @@ every inbound user-agent indicator must be covered, and no legitimate service
 may appear in a rule file. That test compares the files with each other; the
 engine tests above are what run them.
 
-## Tier 1: deterministic fingerprints (deny after a log-only week)
+## Tier 1: deterministic fingerprints (deny after a log-only week, except W-AGT-003, 013 and 017, which only log)
 
 | Rule | Matches | Where | Evidence | False-positive risk |
 | --- | --- | --- | --- | --- |
-| W-AGT-001 | Framework user-agents: `artex-enrich/`, `compatible; ArtEx/`, `infra-hunt/`, `verify-911-probe/`, `spa-api-recon`, `security-testing; authorized`, `recon-audit`, `HexStrike-`, `CyberStrikeAI`, `PentAGI/`, `tcp_beacon`, `antifox-enrich/` (ARTEX's AntiFox fork), `artex-recon` (Unit 42's list of 2026-12-15; the name rule refuses it too), `Compatible Exploit` (written by HexStrike's exploit generator into the scripts it builds). Also the name `artex`, in any case, as a word (not after a letter; followed by the end, a non-letter, or `probe` or `bot`): the agent makes up a user-agent per task and 44 of the 46 that F5 Labs lists carry the name | User-Agent header | Framework source code; WorkOS 2026-11-05; Unit 42 2026-10-30; Wiz 2026-10-22; F5 Labs 2026-11-23 (appendix); Elastic detection rule 2026-11-26 (`antifox-enrich/`); Unit 42 2026-12-15 (`artex-recon`) | Low. An authorized tester running a default build will be blocked too; that is a finding, not a false positive. The name rule is the exception: medium. It does not match SmartExchange or ArtExpo, but any product whose name is exactly that word would be refused, and six refusals box the address. Akamai's wildcard version cannot say what may follow the name, so it ships as a separate alert rule (W-AGT-001b). F5's caveat: the agent changes the header when blocked. |
+| W-AGT-001 | Framework user-agents: `artex-enrich/`, `artex-selfupdate`, `compatible; ArtEx/`, `infra-hunt/`, `verify-911-probe/`, `spa-api-recon`, `security-testing; authorized`, `recon-audit`, `HexStrike-`, `CyberStrikeAI`, `PentAGI/`, `tcp_beacon`, `antifox-enrich/` (ARTEX's AntiFox fork), `artex-recon` (Unit 42's list of 2026-12-15; the name rule refuses it too), `Compatible Exploit` (written by HexStrike's exploit generator into the scripts it builds). Also the name `artex`, in any case, as a word (not after a letter; followed by the end, a non-letter, or `probe` or `bot`): the agent makes up a user-agent per task and 44 of the 46 that F5 Labs lists carry the name | User-Agent header | Framework source code; WorkOS 2026-11-05; Unit 42 2026-10-30; Wiz 2026-10-22; F5 Labs 2026-11-23 (appendix); Elastic detection rule 2026-11-26 (`antifox-enrich/`); Unit 42 2026-12-15 (`artex-recon`) | Low. An authorized tester running a default build will be blocked too; that is a finding, not a false positive. The name rule is the exception: medium. It does not match SmartExchange or ArtExpo, but any product whose name is exactly that word would be refused, and six refusals box the address. Akamai's wildcard version cannot say what may follow the name, so it ships as a separate alert rule (W-AGT-001b). F5's caveat: the agent changes the header when blocked. |
 | W-AGT-002 | `CyberStrikeAI-WebShell` user-agent | User-Agent header | CyberStrikeAI source (web-shell manager) | None, and blocking is not enough: this is someone driving a shell they believe is on your server. Investigate the requested path. |
 | W-AGT-003 | `norma/0.`, and any user-agent that begins `norma/` (a separate anchored match: Microsoft lists it as `norma/*`); `Fuzz Faster U Fool`, `PentAGI-Installer`; `ReconProbe/` (low confidence and hunt only in the IOC file, so logged, not denied); and user-agents that declare themselves authorized, read-only or pentest: `pentest-probe`, `authorized-pentest`, `authorized-security-research`, `research-readonly`, `research; read-only`, `read-only-audit`; and thirteen user-agents from the indicator table of Arctic Wolf Labs' report of 2026-12-02, two of which it calls task-specific: `PterodactylScan/`, `c211-readonly-fp`, `c211-gitprobe/`, `c211-sweep`, `PHP2Shell/`, `EdgeFinger/`, `HTTPS-Evidence-Collector/`, `origin-probe-80/`, `admin-probe/`, `AK47-HTTP-Probe/`, `BifrostBaseline/`, `cloud-bucket-osint/`, `nginx-ssl early hints` (logged, not denied: the report gives no block instruction) | User-Agent header | Nextron (Norma is not ARTEX-exclusive); Microsoft 2026-11-25; Unit 42; Wiz 2026-10-22 (ReconProbe); Bitrise and Barracuda incidents as compiled in Wiz's Black October indicator list; Arctic Wolf Labs 2026-12-02 | High if denied. Log only. A real authorized tester sends the self-declared strings too, which is why they are logged; an attacker can write them as easily. Wiz (2026-11-23) also names a family of `pentest-recon` user-agents but prints no full string, so nothing here matches it. |
 | W-AGT-004 | Canary probes `/zzz-nonexistent-xyz123`, and the same word with an underscore (`zzz_nonexistent_abc.txt`, Datadog), `/zzzrandom12345`; `artex-probe-<number>` files and `ArtexProbe` account names (GTIG); the SSRF canary path `_i<2 to 7 digits>_probe_missing` (`/_i6084_probe_missing`, Bitrise); canary identities `zz_no_such_user_9f3a`, `zzq.nonexistent9x7`, `precheck.not-a-user@example.invalid`; any address at `example.invalid`; OAuth `state=notvalidb64`; cloud metadata address in a parameter | Path, query, body | Wiz 2026-10-22; Unit 42 2026-10-30; S-RM 2026-11-04; CrowdStrike 2026-10-29; Datadog 2026-11-09; Bitrise incident as compiled in Wiz's Black October indicator list | Low. `.invalid` is a reserved top-level domain that can never receive mail. Matched as prefixes, so a changed suffix still hits. Left out on purpose, because they are too ordinary to deny on: `Notexist-xyz` and `/nope-1774` (Datadog, Bitrise), `evil.com` and `test@example.com` (every tester and tutorial sends them), and Unit 42's placeholder `deadbeefdeadbeefdeadbeef12`, which is a hunt in the IOC file. |
@@ -203,7 +209,8 @@ them (`http://2852039166/`), are generic SSRF and are left to the Core Rule
 Set and to the application.
 
 The user-agent and probe-string rules deny on values the IOC file does not
-mark block. Most it marks alert; some it marks hunt: the W-AGT-004 canaries
+mark block, except the W-AGT-015 and W-AGT-016 markers, which it marks block
+at the WAF. Most it marks alert; some it marks hunt: the W-AGT-004 canaries
 `zzz_nonexistent_abc.txt`, `zzzrandom12345`, `zz_no_such_user_9f3a`,
 `zzq.nonexistent9x7`, `precheck.not-a-user@example.invalid` and the
 `@example.invalid` pattern, and the user-agents `artex-agent` and
@@ -220,7 +227,9 @@ enforces it: LLM API hosts, `webhook.site`, `dnslog.cn`, the `lanmao666`
 gateway, the Check Point cluster ranges, the Unit 42 addresses, the addresses
 Amazon published from its decoy sensors (Amazon lists them as indicators
 and does not say how to use them; leaving them unblocked is this pack's
-choice, made because four sit in a range a CDN announces), and the WorkOS researcher's addresses and JA4 fingerprints. The three JA4 values in
+choice, made because four sit in a range a CDN announces), the addresses the FBI's
+public service announcement, Arctic Wolf and SOCRadar list, and the WorkOS
+researcher's addresses and JA4 fingerprints. The three JA4 values in
 `iocs.csv` identify an HTTP client library rather than an actor: if your
 platform exposes JA4, use them to raise a score, never as a deny on their own.
 
@@ -260,8 +269,10 @@ predictable development credential and no rate limiting.
   fetching API documentation pages. No report read for this pack names
   Actuator, pprof or Swagger UI specifically; those paths are the framework
   defaults for that class, chosen by the maintainer. Set the internal ranges
-  (`agt_internal_nets`, or the address list in the other two files) to your
-  own before relying on the exemption.
+  (`agt_internal_nets` on F5, the `@ipMatch` list in the ModSecurity file) to
+  your own before relying on the exemption. The Akamai entries W-AGT-021b and
+  W-AGT-021c ship without one and match every client: add an `ipMatch` or
+  `clientListMatch` condition to both.
 - Put non-production hosts (UAT, staging, test) behind an allowlist or
   identity-aware proxy. CERT-In names exposed non-production environments as
   the entry point, with shared credentials carrying the agent into production.
@@ -301,7 +312,7 @@ the SIEM rules in this folder do the same.
 | W-AGT-030 | Error-rate enumeration: count 400, 401, 403, 404 and 405 responses per client | More than 30 in 60 seconds, then a 10-minute penalty | Wiz: more than 60 SSO route variants per target; R-D-AGT-001 alerts at 200 distinct paths in 10 minutes |
 | W-AGT-031 | Source-centric login failures, across any number of usernames | More than 10 in 5 minutes | Microsoft: 151,000 failures against 327 accounts, peaking at 2,900 a minute |
 | W-AGT-032 | Self-registration rate: further sign-up posts are refused, the client's other requests are not. Pair it with refusal of disposable mail domains and of shared-mailbox prefixes at your own domain (`admin@`, `billing@`, `security@` ...), which no file here implements | More than 3 sign-ups an hour per client | Okta 2026-11-06; Expel 2026-10-21 |
-| W-AGT-033 | OAuth authorize and token endpoints: rate the error responses | More than 3 a second burst | Unit 42 and Okta: unregistered redirect URIs tried across many client IDs |
+| W-AGT-033 | OAuth authorize endpoints: rate the error responses. Akamai file only; `/oauth/token` is counted by W-AGT-031 | More than 3 a second burst | Unit 42 and Okta: unregistered redirect URIs tried across many client IDs |
 | W-AGT-034 | Repeat violator: a client that keeps drawing WAF denials is probing the ruleset, so escalate from challenge to block. Counts the WAF's own denials, not the application's 403s | More than 5 denials in 2 minutes, then a 30-minute penalty | F5 Labs 2026-11-23: very rapid probing "is a strong signal", and stronger when the probing adapts to the previous response |
 
 The windows are fixed: a counter starts when its first event arrives and is
@@ -425,8 +436,9 @@ alongside it.
 
 1. Load the data groups, network list or files; enable every rule in log or
    alert mode.
-2. After a week, review hits. Tier 1 rules other than W-AGT-008 should be
-   silent or obviously hostile; move them to deny.
+2. After a week, review hits. Tier 1 rules other than W-AGT-008 and the
+   log-only W-AGT-003, W-AGT-013 and W-AGT-017 should be silent or obviously
+   hostile; move them to deny.
 3. Set tier 3 thresholds from the observed baseline, then enforce.
 4. When `iocs.csv` changes, regenerate `blocklist-ipv4.txt` and the
    `agt_ip_block` data group from its block-action IPv4 rows; the test fails
@@ -445,7 +457,8 @@ Not read, and so not relied on for any rule: Akamai's blog posts (the site
 refuses automated clients, so only search summaries were seen, and each use
 above says so), Sophos, CERT-EU and the Cloud Security Alliance notes.
 Unit 42's CL-STA-1238 report was read on 2026-11-27; its two addresses are in
-`iocs.csv` as alert, not block, so no WAF rule denies them.
+`iocs.csv`, one as alert and one for looking back only, neither as block, so no
+WAF rule denies them.
 
 ## Sources read for the 2026-12-10 additions
 
@@ -455,7 +468,7 @@ incident report ties any of the three to an intrusion, and a build that
 changes a literal is not matched.
 
 - **CyberStrike**, github.com/CyberStrikeus/CyberStrike (TypeScript, npm
-  package `cyberstrike`). It is a different project and code base from
+  package `@cyberstrike-io/cyberstrike`). It is a different project and code base from
   CyberStrikeAI (Go), whose web-shell manager W-AGT-002 matches. Read: under
   `packages/cyberstrike/src/tool/inject-probe/`, the files `send.ts`,
   `probe/verb.ts`, `probe/xss.ts`, `probe/crlf.ts`, `probe/host-header.ts`,

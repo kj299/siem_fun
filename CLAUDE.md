@@ -182,8 +182,8 @@ subagents, not a replacement for it.
     plus the opening name of each CIM alignment bullet, kept in its own set,
     and the positional check accepts nothing else. **Read the column by its
     header, never by its position.** The catalogue's tables do not agree on
-    column order: most lead with the sourcetype, the CrowdStrike and Carbon
-    Black tables lead with the add-on name as plain prose, and the
+    column order: most lead with the sourcetype, the CrowdStrike, Carbon
+    Black and NetFlow tables lead with the add-on name as plain prose, and the
     index-naming table leads with index globs. Taking the first cell of each
     row therefore registered 11 index globs as sourcetypes and left out 9 real
     ones, so a documented sourcetype written in query position was reported as
@@ -204,8 +204,8 @@ subagents, not a replacement for it.
     lower-cased and the alias mapped, as the grader reads it) must be
     catalogued in [sentinel-table-catalog.md](splunk-sentinel-query-builder/references/sentinel-table-catalog.md),
     which cites Microsoft's own documentation per table. **KQL table names are
-    case-sensitive**: `SignInLogs` is a different, non-existent table to
-    `SigninLogs` and returns nothing, so the comparison is case-sensitive too.
+    case-sensitive**: `SignInLogs` names a different, non-existent table to
+    `SigninLogs` and the query fails, so the comparison is case-sensitive too.
     That exact mistake was already in the docs.
 
     The check is positional, not shape-based: it reads the source of each
@@ -234,6 +234,11 @@ Breaking any of these fails CI, so change them deliberately:
 - `openai.yaml` must set `policy.allow_implicit_invocation` to `false`, and must
   carry non-empty `interface.display_name`, `interface.short_description`, and
   `interface.default_prompt`.
+- Every helper's `references:` map must match the files in `references/`, so
+  adding a reference file means editing the helpers; both layout trees must name
+  every tracked file; a table row must have as many cells as its header; every
+  catalogue row needs a `Reference` cell; every skill description says when not
+  to use it; and every skill needs a fixture.
 - No tracked file may contain a git conflict marker.
 - Every tracked file must be ASCII on disk. The check reads BYTES, so a UTF-8
   BOM or a UTF-16 re-encode fails even though it would decode to clean text.
@@ -350,7 +355,8 @@ provenance check on this file.)
   which is the documented correct pattern when schemas differ per index and is
   something `index IN (...)` cannot express.
 - Always bound time first. The validator reports an `spl` block whose first line
-  is a raw-event search carrying no `earliest=`, no `_time`, and no `| head`.
+  is a raw-event search carrying no `earliest=` or `latest=`, no comparison on
+  `_time` (a mention such as `latest(_time)` is not a bound), and no `| head`.
   Blocks starting with a generating command (`| tstats ...`) are exempt: that is
   the documented discovery shape and runs unbounded on purpose.
 
@@ -432,10 +438,10 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
 - Fix a bug in the validator or the dictionary builder, add a case.
 - `MainEndToEndTests` drives `main()` against a stubbed `SplunkClient.request`,
   which is the single network chokepoint (`get` and `search_oneshot` both funnel
-  through it). Every other Python test covers a parser in isolation; without
+  through it). Every other test of the builder covers a parser in isolation; without
   this one the path that actually runs -- argument handling, the `discover_*`
   sequence, CIM hint attachment, the sampling slice, and the assembled JSON --
-  was exercised nowhere, and CI only byte-compiles the builder.
+  would be exercised nowhere: CI never runs the builder against a Splunk.
 - Section `[E]` of the mutation script asserts that every `Add-Issue` message in
   the validator is reachable by some registered mutation. Section `[C]` is
   hand-maintained, so a new check could otherwise ship with nothing proving it
@@ -468,9 +474,10 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   an LF checkout, a UTF-8 BOM, a UTF-16 file and a wildcard filename; keep those
   passing.
 - The golden-prompt grader (`scripts/grade_golden_output.py`) applies the
-  validator's rules to model OUTPUT: unquoted `| where` booleans, unbounded
-  raw searches, KQL without `TimeGenerated`, invented identifiers read by
-  position, and a request to paste a credential. Its checks are registered in
+  validator's rules to model OUTPUT (unquoted `| where` booleans, unbounded
+  raw searches, invented identifiers read by position) and two of its own that
+  nothing checks in the reference docs: KQL without `TimeGenerated`, and a
+  request to paste a credential. Its checks are registered in
   `GRADER_MUTS` in the mutation script, so a grader check that stops firing
   goes red the same way a validator check does.
 
@@ -529,7 +536,9 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   literal when the answer bound it through a variable). The fifteenth (21, a
   word order) and the seventeenth (12, a table name anchored to the start of
   the block) did the same. When a fixture fails, read the skill before
-  assuming the answer is at fault -- and before assuming the fixture is.
+  assuming the answer is at fault -- and before assuming the fixture is. The
+  thirty-first found the third gap: the skill never said that a blocked
+  translation must name the source fields it needs mapped.
 - **A review finding is a class until a search says otherwise.** When a review
   finds a defect in one query, search every asset file for the same shape
   before fixing it, fix every instance in the same commit, and add a test that
@@ -551,16 +560,17 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   to a reference file sends every fixture that loads it back to a model. Runs
   12 to 17 were six full re-runs of eighteen fixtures in four days, two of them
   second runs inside one pull request; none found a defect in a skill, a
-  reference or a detection, and three found a fixture that graded syntax. Both
-  content gaps in the log were found by the first samples of a new fixture. A
+  reference or a detection, and three found a fixture that graded syntax. Two of
+  the three content gaps in the log were found by the first samples of a new
+  fixture, the third by an old one (7, in run 31). A
   change to a fixture's spec alone is re-graded, not re-run, and files under
   `examples/agentic-ai-attacks/` are not hashed by the marker, so asset and
   test fixes need no run.
 - **Every validator mutation runs under both line endings**, normalised
   explicitly rather than inherited from the checkout. Without that the harness
   tests a different thing on each platform: a Linux run only ever exercises LF,
-  so a pattern ending in a bare `$` is a no-op on CRLF while all 49 mutations
-  still report CAUGHT. That is not hypothetical -- the golden-prompt shape check
+  so a pattern ending in a bare `$` is a no-op on CRLF while every mutation
+  still reports CAUGHT. That is not hypothetical -- the golden-prompt shape check
   did nothing at all on Windows, every local run was green, and only CI caught
   it. It roughly doubles the validator-mutation time and is worth it.
 
