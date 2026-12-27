@@ -885,7 +885,8 @@ description: 'A server reaching webhook.site or dnslog.cn: GTIG saw ARTEX agents
   reports agents querying api.db-ip.com to geolocate a victim. Unit 42 (2026-11-24) saw a web shell fetched from a paste site, and Wiz''s Black October list has collection
   scripts on paste.rs, a Cloudflare quick tunnel and an sslip.io name used as attacker endpoints. Microsoft (2026-12-01) saw curl
   post files from Linux servers to ntfy.sh, a public notification service, with --data-binary @. Arctic Wolf (2026-12-02) lists a task-specific callback hostname under
-  oast.online, one of the default servers of ProjectDiscovery''s Interactsh, "observed during command execution". Legitimate services: alert from servers only, never a blocklist. Build and test servers use all of these,
+  oast.online, one of the default servers of ProjectDiscovery''s Interactsh, "observed during command execution".
+  The loader of the skills.sh campaign reported to lhr.life tunnels, and its skills were listed from loca.lt, lhr.life and pinggy.net hosts (JFrog 2026-12-21, updated 2026-12-23); MITRE ATT&CK (S0508) says ngrok "has been used by threat actors to proxy C2 connections to ngrok service subdomains". Legitimate services: alert from servers only, never a blocklist. Build and test servers use all of these,
   and some platform tooling gives cluster ingress sslip.io names: exclude those devices. Status: needs_validation.'
 severity: Medium
 status: Available
@@ -912,6 +913,8 @@ query: |
   | where TimeGenerated > ago(15m)
   | where RemoteUrl has "webhook.site" or RemoteUrl has "dnslog.cn" or RemoteUrl has "api.db-ip.com" or RemoteUrl has "pastebin.com" or RemoteUrl has "paste.rs" or RemoteUrl has "trycloudflare.com"
        or RemoteUrl has "sslip.io" or RemoteUrl has "ntfy.sh" or RemoteUrl has "oast.online"
+       or RemoteUrl has "loca.lt" or RemoteUrl has "lhr.life" or RemoteUrl has "pinggy.net" or RemoteUrl has "ngrok.io"
+       or RemoteUrl has "ngrok.app" or RemoteUrl has "ngrok.dev" or RemoteUrl has "ngrok-free.app" or RemoteUrl has "ngrok-free.dev"
   | join kind=inner servers on DeviceId
   | summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Connections = count(), Urls = make_set(RemoteUrl, 10),
               Processes = make_set(InitiatingProcessCommandLine, 5) by DeviceName

@@ -1449,6 +1449,10 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, '(All_Traffic.dest_port=406 OR All_Traffic.dest_port=408)', '(All_Traffic.dest_port=406)'),
     ("rules: oast.online on the Sentinel side of R-D-AGT-016 only",
      SAVED_SEARCHES, ' OR DNS.query="*.oast.online"', ''),
+    ("rules: a tunnel service on the Sentinel side of R-D-AGT-016 only",
+     SAVED_SEARCHES, ' OR DNS.query="*.ngrok-free.app"', ''),
+    ("rules: R-D-AGT-016 does not watch a tunnel service the hunts name",
+     SENTINEL_RULES, ' or RemoteUrl has "lhr.life"', ''),
     ("indicators: a service the indicator file sends to R-D-AGT-016 that the rule does not watch",
      IOCS_CSV, 'domain,oast.online,unattributed,', 'domain,oast.example,unattributed,'),
     # Added 2026-12-12, after the third pass. A data-model field the event did not carry reads

@@ -173,7 +173,8 @@ NOTES = [
     "and run only where that pipeline feeds Splunk.",
     "Agent hunts (kind agent_hunt) come from kj299/Morpheus and read your own agents' telemetry, not the "
     "logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines "
-    "in its telemetry schema; elsewhere, rebuild each from its description (the hypothesis), data_sources and "
+    "in its telemetry schema, the session logs Claude Code and Codex CLI keep, and Microsoft Defender XDR or "
+    "Elastic Common Schema exports; elsewhere, rebuild each from its description (the hypothesis), data_sources and "
     "grading. They are taken from the Morpheus commit named in the catalogue's morpheus field.",
     "A WAF rule is described here, not shipped: the rule itself is in the engine files under "
     "examples/agentic-ai-attacks/waf/ named in waf_engines. Run it log-only for a week before it denies.",
