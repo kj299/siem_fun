@@ -2883,6 +2883,22 @@ class CallbackServiceListTests(unittest.TestCase):
         self.assertIn("ntfy.sh", kql_names)
         self.assertEqual(spl_names, kql_names)
 
+    def test_every_tunnel_service_a_hunt_names_is_on_the_rules_list(self):
+        """REGRESSION: H-AGT-097 and H-AGT-099 named loca.lt, lhr.life and pinggy.net from
+        2026-12-23, and this rule, the only scheduled one that reads such services, did not."""
+        kql = re.search(r"^name: R-D-AGT-016 .*?(?=^---$|\Z)", read_asset("sentinel-rules.yaml"), re.S | re.M).group(0)
+        watched = set(re.findall(r'RemoteUrl has "([^"]+)"', kql))
+        lists = [set(m.replace("\\.", ".").split("|"))
+                 for name in ("hunting.kql", "splunk-hunting.conf")
+                 for m in re.findall(r"\(((?:[a-z]+\\\.[a-z]+\|)*trycloudflare\\\.com(?:\|[a-z]+\\\.[a-z]+)*)\)",
+                                     read_asset(name))]
+        self.assertGreaterEqual(len(lists), 6)
+        named = set().union(*lists)
+        self.assertIn("pinggy.net", named)
+        # surge.sh is a static site host and not a tunnel: a server that reaches one is reading a page.
+        self.assertEqual(named - watched, {"surge.sh"})
+        self.assertIn("ngrok-free.app", watched)
+
     def test_every_service_the_indicator_file_sends_to_this_rule_is_on_its_list(self):
         # A domain row whose action is "alert from servers only" names a legitimate service that
         # is kept out of the indicator sweep and out of every block list; R-D-AGT-016 is the only
