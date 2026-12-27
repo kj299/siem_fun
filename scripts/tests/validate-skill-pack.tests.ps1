@@ -613,7 +613,7 @@ try {
     Test-Case "the Sourcetype column is read wherever it sits" {
         # REGRESSION: the registry used to take the first backticked cell of
         # every row, and the catalogue's tables do not agree on column order.
-        # Two of them lead with the add-on name, so five real sourcetypes
+        # Three of them lead with the add-on name, so five real sourcetypes
         # (the CrowdStrike and Carbon Black families) were absent from the
         # registry and writing one after sourcetype= was reported as invented.
         $names = New-Object 'System.Collections.Generic.HashSet[string]'

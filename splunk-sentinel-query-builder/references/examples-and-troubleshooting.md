@@ -32,7 +32,7 @@ Optimize this Sentinel query for speed and explain the tuning changes:
 
 Expected behavior:
 
-- return `query` or `detection` depending on context
+- return `optimization`, whose `What changed` section replaces `Tuning`
 - push `where TimeGenerated` and high-selectivity filters earlier
 - reduce columns with `project`
 - explain only the tuning changes that materially affect performance

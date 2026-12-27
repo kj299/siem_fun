@@ -26,8 +26,9 @@ This pack is built around two commitments that address that directly:
    runtime, a wrong fact here becomes a wrong query there. Every sourcetype
    written in query position (`sourcetype=...`, whatever its shape) and every
    colon-delimited sourcetype named anywhere in prose must resolve to the
-   Splunkbase catalogue, where every row cites the vendor or Splunk page that
-   names the sourcetype; every Sentinel table must resolve to a catalogue that
+   Splunkbase catalogue, where every row says where the sourcetype was read:
+   the vendor or Splunk page that names it, a third-party listing for three
+   Proofpoint names, or `unconfirmed` for the one (`duo`) with neither; every Sentinel table must resolve to a catalogue that
    cites Microsoft's own documentation per table;
    SPL patterns are linted for the silent-failure bugs above; and every one of
    those checks is mutation-tested, so it is known to fire rather than assumed
@@ -308,7 +309,10 @@ platforms this pack ships.
 | `platforms` | The platforms with a ready query or rule: `sentinel`, `splunk`, the WAF engines `modsecurity`, `f5`, `akamai`, or `morpheus` for an agent hunt, which Morpheus's `hunt.py` runs over agent telemetry: JSON lines, the session logs Claude Code and Codex CLI keep, and process, network and file events exported from Microsoft Defender XDR or in the Elastic Common Schema. |
 | `sentinel_query`, `splunk_search`, `splunk_earliest`, `splunk_latest` | The query as written in the pack. A Splunk search runs over its `splunk_earliest` to `splunk_latest` window; a Sentinel query holds its own time bound. |
 | `placeholders` | Names such as `<AWS_INDEX>` that only your deployment knows. Replace each one; a query with one left in does not run. |
-| `lookups`, `baselines` | The lookup files a Splunk rule reads, and the baseline search that writes each one. Run the baselines first. |
+| `lookups`, `baselines` | The lookup files a Splunk rule or hunt reads, and the baseline search that writes each one. Run the baselines first. |
+| `sentinel_frequency`, `sentinel_period`, `splunk_schedule` | For a scheduled rule: how often it runs, and for Sentinel how far back it reads. |
+| `risk_score` | For a Splunk rule: the score it writes to the risk index; empty where the search works the score out. |
+| `waf_engines` | For a WAF rule: the engines that carry it. |
 | `waf_where`, `waf_threshold`, `evidence`, `false_positive_risk` | For a WAF rule: which part of the request it reads, its starting threshold, the reporting behind it, and what it can catch by mistake. |
 | `severity`, `atlas`, `owasp_llm`, `triage`, `grading` | For an agent hunt: its default severity, its OWASP Top 10 for LLM Applications mapping and the triage steps for what it finds, and, where the hunt has them, its MITRE ATLAS mapping and how a finding's severity is set. `false_positive_risk` holds its known benign causes. A Sentinel rule's severity is in `severity` too. |
 | `source_files` | Where the behavior lives, for the full context: a file in this repository, or for an agent hunt the snapshot and Morpheus's catalog at the commit it was taken from. |
@@ -696,7 +700,7 @@ both.
 
 The repo includes shared Claude Code defaults in [.claude/settings.json](.claude/settings.json). Per-user Claude settings stay ignored in `.claude/settings.local.json`.
 
-If you use the Splunk data dictionary helper script, copy [.env.example](.env.example) to `.env` and fill in local values. The `.env` file is ignored and should never be committed.
+If you use the Splunk data dictionary helper script, copy [.env.example](.env.example) to `.env`, fill in local values and export them into your shell: the scripts read environment variables and do not load `.env` themselves. The `.env` file is ignored and should never be committed.
 
 Build a local Splunk data dictionary with:
 
@@ -748,8 +752,9 @@ python3 scripts/tests/mutation-check.py
 
 Run the remaining unit tests under `scripts/tests` -- the golden-prompt grader
 and runner, the golden-run marker recorder, the agentic-AI asset
-consistency suite, the hunt exporter's tests and the behavior list's tests
-(stdlib only, also in CI):
+consistency suite, the hunt exporter's tests, the behavior list's tests, the
+agent startup guard's tests, the mutation list's own test and the WAF engine
+tests, which skip where the engines are absent (stdlib only, also in CI):
 
 ```bash
 python -m unittest discover -s scripts/tests -p "test_*.py"
@@ -812,8 +817,9 @@ What the validator enforces on every run:
   header rather than by its position, because the catalogue's tables do not
   agree on column order. Placeholders (`YOUR_SOURCETYPE`,
   `<name>`, `...`, wildcards) make no claim and are skipped. Every row of
-  that catalogue must carry a `Reference` link to the documentation that
-  names the sourcetype, and the validator fails a row whose cell is empty. Every
+  that catalogue must carry a `Reference` cell, a link to the page that names
+  the sourcetype or the word `unconfirmed`, and the validator fails a row whose
+  cell is empty. Every
   Sentinel table named in table position in a KQL block must be catalogued in
   the Sentinel table catalogue, where each entry cites Microsoft's own
   documentation. The Sentinel comparison is case-sensitive, because the tables
@@ -843,10 +849,10 @@ produces a good query. Each fixture in
 spec, [scripts/run_golden_prompts.py](scripts/run_golden_prompts.py) drives a
 model through all of them with the skill loaded exactly as a client would load
 it, and [scripts/grade_golden_output.py](scripts/grade_golden_output.py)
-grades each answer against its spec and against the same rules the validator
-holds the documents to: sections present and in order, no invented identifier
-in query position, time bound first, no unquoted `| where` boolean, and never
-a request to paste a credential. The grader's checks are mutation-tested like
+grades each answer against its spec and against general rules: no unquoted
+`| where` boolean and time bound first, which the validator holds the documents
+to as well, and two of the grader's own, that a KQL block names `TimeGenerated`
+and that the answer never asks for a credential to be pasted. The grader's checks are mutation-tested like
 the validator's. The first run passed all ten of the fixtures that existed then and its one real
 finding was in a fixture, not a skill: it asserted `index IN (firewall,
 proxy)` and failed an answer that had correctly followed the skill's rule to
@@ -897,14 +903,14 @@ Degree of detail per integration:
 | Palo Alto Networks (PAN-OS) | Mapped | pan:traffic / pan:threat / pan:globalprotect sourcetypes and their Network_Traffic, Intrusion_Detection, Malware, Web, Authentication models |
 | Cisco (ASA, Firepower/FTD, Umbrella, ISE) | Mapped | Per-product sourcetypes and their Network_Traffic, Intrusion_Detection, Network_Resolution, Authentication, Network_Sessions models |
 | Microsoft Windows Defender / Defender for Endpoint | Mapped | Both the Defender for Endpoint alert feed and the on-host operational log path, with Alerts / Malware / Endpoint models and key fields |
-| Proofpoint (TAP and PPS) | Mapped | TAP and mail gateway sourcetypes with Email / Malware models and key fields |
+| Proofpoint (TAP, PPS and PoD) | Mapped | TAP and mail gateway sourcetypes with Email / Malware models and key fields |
 | Web proxy infrastructure (ProxySG, Squid, generic) | Mapped | The Web data model as the shared proxy contract, with the canonical field set and cross-proxy query strategy |
 | Cloudflare | Partial | HTTP, firewall, and Gateway DNS log mappings to Web / Intrusion_Detection / Network_Resolution; field availability flagged as dependent on app version and Logpush field selection |
 | Akamai App & API Protector | Mapped | akamaisiem sourcetype with Web / Intrusion_Detection models and key fields |
 | Akamai Noname (API Security) | Outline | Guidance only: no standard CIM add-on exists, so events are treated as Alerts with locally verified field aliases |
 | Other vendors | Procedure | A generic four-step process: find the add-on, check its tags, verify model coverage with tstats, fall back to the dictionary builder |
 
-What "Mapped" means here: typical add-on sourcetypes, target CIM data models, key normalized fields, tstats query patterns, and coverage-verification queries are documented at the query-guidance level. This repo does not ship add-on configurations (props/transforms), detection content, or index names - index naming is deployment-specific and should come from discovery or the data dictionary builder.
+What "Mapped" means here: typical add-on sourcetypes, target CIM data models, key normalized fields, tstats query patterns, and coverage-verification queries are documented at the query-guidance level. These mappings come with no add-on configurations (props/transforms) and no index names; the only detection content in this repo is the agentic-AI pack under [examples/agentic-ai-attacks/](examples/agentic-ai-attacks/). Index naming is deployment-specific and should come from discovery or the data dictionary builder.
 
 ## Quick-start prompt patterns
 
@@ -1041,10 +1047,13 @@ To get the best results with either model:
 - [.env.example](.env.example): optional local helper environment variables
 - [examples/golden-prompts.md](examples/golden-prompts.md): golden prompt fixtures, each with the grader spec that runs against a model's answer
 - [scripts/run_golden_prompts.py](scripts/run_golden_prompts.py): drives a model through every fixture with the skill loaded as a client would load it, then grades
-- [scripts/grade_golden_output.py](scripts/grade_golden_output.py): grades a model's answer against a fixture's spec and the validator's own rules
+- [scripts/grade_golden_output.py](scripts/grade_golden_output.py): grades a model's answer against a fixture's spec and the general rules, two of which are the validator's
 - [scripts/tests/test_grade_golden_output.py](scripts/tests/test_grade_golden_output.py): unit tests for the grader and the runner's request shape, the model call stubbed
 - [scripts/record_golden_run.py](scripts/record_golden_run.py): writes [examples/golden-run.json](examples/golden-run.json), a content hash of every file the model run depends on, taken at the moment of the run; the validator compares it to the tree and prints a NOTICE naming what changed since; `--result` must record every fixture passing, so a partial or failing run cannot silence the notice
-- [scripts/tests/test_record_golden_run.py](scripts/tests/test_record_golden_run.py): unit tests for the marker: line endings do not change the hash, the watched set is a rule rather than a list, and only a run of every fixture with every fixture passing is recorded, by the runner or by hand
+- [scripts/tests/test_record_golden_run.py](scripts/tests/test_record_golden_run.py): unit tests for the marker: line endings do not change the hash, the watched set is a rule rather than a list, and only a run of every fixture with every fixture passing is recorded, by the runner or by hand; also reads the workflows as text: actions and packages pinned, Dependabot's waiting period, no push to `main`
+- [scripts/check_agent_startup.py](scripts/check_agent_startup.py): fails on a tracked file that makes an agent or editor run something unasked; [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) lists the skills and scripts it lets through
+- [scripts/tests/test_check_agent_startup.py](scripts/tests/test_check_agent_startup.py): plants each kind of file that guard refuses, and runs the guard over this repository
+- [scripts/tests/test_waf_engines.py](scripts/tests/test_waf_engines.py): runs the WAF rules, in Apache and nginx with ModSecurity where they are installed and through stand-ins for the F5 iRule and the Akamai file
 - [scripts/validate-skill-pack.ps1](scripts/validate-skill-pack.ps1): local validation for metadata, links, helpers, and encoding
 - [scripts/tests/validate-skill-pack.tests.ps1](scripts/tests/validate-skill-pack.tests.ps1): unit tests for the validator's helper functions, including regression coverage for past defects
 - [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires

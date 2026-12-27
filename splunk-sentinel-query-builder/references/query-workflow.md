@@ -116,11 +116,11 @@ Do not fake confidence when the query depends on unknown names for:
 - Sentinel tables or custom connector output
 - entity fields that vary by parser
 
-If these are missing, provide:
+If these are missing, return the `discovery` shape from SKILL.md:
 
-- a short schema discovery checklist
-- a starter query from the discovery sections below
-- a note about whether an internal data dictionary URL would remove the ambiguity
+- one line naming what is unknown
+- a discovery query from the sections below
+- one sentence on the next step, and where it helps a note about whether an internal data dictionary URL would remove the ambiguity
 - no invented production dataset names
 
 ## Splunk discovery via tstats

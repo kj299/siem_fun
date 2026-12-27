@@ -22,7 +22,7 @@
 - Works best with explicit sections and a crisp task type.
 - Benefits from short instruction lists more than long narrative guidance.
 - Avoid overlapping rules in multiple files; Claude tends to honor repeated guidance but wastes tokens doing so.
-- Good default sections: `Objective`, `Query`, `Assumptions`, `Tuning`, `Validate`.
+- Default sections: the seven SKILL.md lists under "Default response shape"; the short shape is `Objective`, `Query`, `Assumptions`.
 - Include concrete examples and troubleshooting paths, but keep them in progressive-disclosure references.
 - Watch for undertriggering and overtriggering; refine the description instead of adding broad prose.
 

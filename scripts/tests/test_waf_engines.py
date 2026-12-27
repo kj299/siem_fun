@@ -6,7 +6,7 @@ shipped that way, and the first time the ModSecurity file met an engine it did n
 never fired, four tempo rules did something other than their comments said, and a percent-encoded
 path walked past the path rules. This module is what would have caught that.
 
-Three layers, each skipped when what it needs is absent:
+Four layers, each skipped when what it needs is absent:
 
   * StaticRuleFileTests  - no engine. Pins the shapes behind the defects above, so they stay fixed
                            on a machine (and on the Windows CI job) that has no web server.
@@ -14,6 +14,7 @@ Three layers, each skipped when what it needs is absent:
     NginxModSecurityV3   - nginx + libmodsecurity3 + its nginx connector.
     The two *WithCoreRuleSet classes load the OWASP Core Rule Set first, which is how the rule
     file says it must be deployed and where two of its defects hid.
+  * AkamaiStandInTests   - no engine: a stand-in for the match conditions some Akamai rules use.
   * IRuleLogicTests      - tclsh, through scripts/tests/waf/irule_runtime.tcl.
 
 Set WAF_ENGINES_REQUIRED=1 to turn "engine not installed" from a skip into a failure. CI sets it:

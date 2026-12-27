@@ -9,11 +9,13 @@
 This file is the provenance registry for Sentinel table names. The validator
 checks every table-position identifier in a `kql` block against it, so a table
 named in a query but absent here fails validation. That is deliberate: inventing
-a table name is the KQL equivalent of inventing a sourcetype, and it fails at
-query time with an empty result rather than an error.
+a table name is the KQL equivalent of inventing a sourcetype: the query fails, or,
+inside `union isfuzzy=true`, runs without that leg and says so only in a
+[warning](https://learn.microsoft.com/en-us/kusto/query/union-operator).
 
 **Table names are case-sensitive in KQL.** `SigninLogs` is correct;
-`SignInLogs` is a different (non-existent) table and returns nothing.
+`SignInLogs` names a different table, which does not exist
+([Microsoft](https://learn.microsoft.com/en-us/kusto/query/schema-entities/entity-names)).
 
 ## Adding a table
 

@@ -500,6 +500,8 @@ class ReadmeTests(unittest.TestCase):
             named |= set(re.findall(r"`([a-z_]+)`", row))
         self.assertTrue(named)
         self.assertEqual(named - set(eb.CSV_COLUMNS), set())
+        # REGRESSION: the other way round. Five of the 29 columns stood in no row of the table.
+        self.assertEqual(set(eb.CSV_COLUMNS) - named, set())
 
 
 def textwrap_dedent(block):
