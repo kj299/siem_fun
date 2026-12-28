@@ -142,7 +142,8 @@ AGENT_TELEMETRY = {
     "tool_result": "agent tool results (what tools returned to the model)",
     "document": "content an agent retrieved (fetched pages, documents, MCP resources and prompts)",
     "tool_manifest": "MCP tool listings (tools/list, prompts/list, resources/list and initialize results)",
-    "config": "MCP client configuration files (.mcp.json, claude_desktop_config.json and the like)",
+    "config": "agent and MCP configuration files (.mcp.json, claude_desktop_config.json, agent settings, tasks.json, "
+              "and rule, instruction and skill files)",
     "process": "endpoint process events (EDR or Sysmon)",
     "file": "endpoint file events (EDR or Sysmon)",
     "network": "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",

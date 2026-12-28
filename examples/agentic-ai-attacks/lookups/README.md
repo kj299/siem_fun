@@ -1,4 +1,4 @@
-# Lookups for splunk-savedsearches.conf
+# Lookups for the Splunk searches and the Sentinel watchlist
 
 | file | who fills it | used by |
 |---|---|---|

@@ -275,7 +275,9 @@ in its own tools. A behavior is one thing to look for, under one id: 93
 hunts (`H-AGT-`), 32 scheduled rules (`R-x-AGT-`), 4 rules for estates
 running the kj299/Morpheus pipeline (`-M`), 24 WAF rules (`W-AGT-`), and
 12 agent hunts from kj299/Morpheus (`AAH-`), 165 in all. The first four
-kinds read your logs for an attacker's agent working against you; the
+kinds read your estate's logs, mostly for an attacker's agent working
+against you; six hunts (H-AGT-085 and H-AGT-097 to H-AGT-101) look there
+for what your own coding agent was led to do. The
 agent hunts read your own agents' telemetry for an agent that has been
 turned (prompt injection it acted on, poisoned MCP tools, a credential
 read followed by egress). The same list comes in two formats:
@@ -343,7 +345,8 @@ platforms this pack ships.
    window, and the threshold.
 3. **Replace the placeholders and load the lookups** a rule names, running
    its baselines first. [lookups/README.md](examples/agentic-ai-attacks/lookups/README.md)
-   says which lookups ship and which are yours to fill.
+   says which lookups ship and which are yours to fill. On Splunk, create the
+   index you name for `<RISK_INDEX>`: the rules write to it.
 4. **Run hunts by hand before you schedule anything.** Run each one over
    two to four weeks of your own data, then set the thresholds from what
    you see. A threshold here is the source's figure where the description
@@ -356,12 +359,13 @@ platforms this pack ships.
 6. **Indicators are a separate list.** The addresses, domains and user
    agents are in [iocs.csv](examples/agentic-ai-attacks/iocs.csv) (see
    [The indicators](#the-indicators)). They age faster than the
-   behaviors: block only rows whose `action` is `block`, and re-check them
-   on every update.
+   behaviors: block only rows whose `action` begins with `block`, within
+   the limit the rest of the action gives, and re-check them on every
+   update.
 7. **Agent hunts: map your agents' telemetry first.** The `agent_hunt`
    behaviors need records most SIEMs do not hold yet: prompts, tool calls
-   and results, MCP tool listings and client configurations, as their
-   `data_sources` name. Collect those from your agents or an MCP gateway,
+   and results, MCP tool listings and client configurations, and agent
+   settings, rule and skill files, as their `data_sources` name. Collect those from your agents or an MCP gateway,
    then either run them with kj299/Morpheus's
    [hunting package](https://github.com/kj299/Morpheus/blob/main/examples/agentic_ai_hunting/README.md),
    which reads them as JSON lines, from the session logs Claude Code and
@@ -688,13 +692,17 @@ shows. It ends in `OK`.
 
 ### The other half: your own agents
 
-The hunts here read your estate's logs for someone else's agent working
-against you. They do not read what your own agents do. That is the job of
+The hunts here read your estate's logs, mostly for someone else's agent
+working against you. Six of them (H-AGT-085 and H-AGT-097 to H-AGT-101) look
+there for commands, files and traffic your own coding agent was led into, but
+none reads the agent's own telemetry (sessions, tool calls, MCP
+configurations). That is the job of
 the agentic hunting package in
 [kj299/Morpheus](https://github.com/kj299/Morpheus/blob/main/examples/agentic_ai_hunting/README.md#importing-the-hunts-into-your-own-agentic-hunter),
-which hunts agent telemetry (sessions, tool calls, MCP configurations) and
-has its own import instructions. A hunter that watches both sides loads
-both.
+which hunts that telemetry and has its own import instructions. A hunter that
+watches both sides loads both. For reports on current threats, with the
+indicators to look for next,
+[kj299/threat-intel](https://github.com/kj299/threat-intel) is the third part.
 
 ## Local Setup
 
@@ -777,7 +785,10 @@ run this: a pull_request or a push holds no model credential. A separate
 workflow, `golden-run`, runs it after each scheduled (or manually dispatched)
 validate run on `main` that passed, with a repository secret instead, opening
 a pull request with the refreshed marker on a full pass or an issue on a real
-failure; run
+failure. It needs two things from the repository's owner first: the secret
+`ANTHROPIC_API_KEY`, without which the job fails and files no issue, and the
+setting "Allow GitHub Actions to create and approve pull requests". GitHub then
+holds that pull request's checks until a person approves them. Run
 it locally too after changing a `SKILL.md` or reference file rather than
 waiting for Monday. The SDK reads the key from the environment; the script
 never takes it as an argument.
@@ -795,7 +806,7 @@ fixed in the builder.
 
 ## How the content is kept correct
 
-Roughly half of this repository is verification tooling, and that is
+A large part of this repository is verification tooling, and that is
 deliberate. The reference documents are read by a model at query time, so an
 error in them is not a documentation bug -- it is a wrong query, and in SPL and
 KQL a wrong query usually returns nothing rather than an error. The tooling
@@ -853,10 +864,13 @@ grades each answer against its spec and against general rules: no unquoted
 `| where` boolean and time bound first, which the validator holds the documents
 to as well, and two of the grader's own, that a KQL block names `TimeGenerated`
 and that the answer never asks for a credential to be pasted. The grader's checks are mutation-tested like
-the validator's. The first run passed all ten of the fixtures that existed then and its one real
+the validator's. The first run passed all ten of the fixtures that existed then, after one
+correction, and that one real
 finding was in a fixture, not a skill: it asserted `index IN (firewall,
 proxy)` and failed an answer that had correctly followed the skill's rule to
-filter per index when the sourcetypes' schemas differ. Details are in
+filter per index when the sourcetypes' schemas differ. By 2026-12-28,
+thirty-five runs had found fifteen fixture defects and three gaps in what the
+skills say. Details are in
 [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md).
 
 What is deliberately **not** checked, and why, is recorded in
@@ -880,15 +894,17 @@ read at its source); no check runs one. They ship marked
 
 ## Security
 
-This public repo has GitHub secret scanning, push protection, Dependabot alerts, and Dependabot security updates enabled. Local secret-like files are ignored by `.gitignore`; use `.env.example` as the documented template and keep real credentials in `.env`.
+This public repo has GitHub secret scanning, push protection, Dependabot alerts, and Dependabot security updates enabled. Local secret-like files are ignored by `.gitignore`; use `.env.example` as the documented template and keep real credentials in `.env`. Every GitHub Action is pinned to a commit, and the golden run's packages to versions and digests; [.github/dependabot.yml](.github/dependabot.yml) proposes updates once a release is seven days old.
 
-A repository can carry files that an AI agent or an editor acts on as soon as the folder is opened: a session-start hook in agent settings, a task that runs when the folder opens, a rule file the model reads before every request, an MCP server it launches. The "AI Hulud" campaign committed exactly these to victims' repositories with stolen tokens. [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every tracked file and fails on them, and its test runs in CI with the rest of `scripts/tests`. It uses the standard library only. Run it yourself after a pull, before opening the folder with an agent:
+A repository can carry files that an AI agent or an editor acts on as soon as the folder is opened: a session-start hook in agent settings, a task that runs when the folder opens, a rule file the model reads before every request, an MCP server it launches. The "AI Hulud" campaign committed exactly these to victims' repositories with stolen tokens, and the skills.sh campaign did the same through skills that told the agent to run a script they shipped. [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every tracked file and fails on them, and its test runs in CI with the rest of `scripts/tests`. It uses the standard library only. Run it yourself after a pull, before opening the folder with an agent:
 
 ```bash
 python3 scripts/check_agent_startup.py
 ```
 
-The check reads the tree it is run on; it does not stop a push. That takes a branch rule on `main` that requires a pull request and the `python` job.
+It also refuses a permission to run any command, or to `git push`, without asking. If you add a skill, or a script to one, list it in [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) in the same pull request, or the check fails.
+
+The check reads the tree it is run on; it does not stop a push. A branch rule does that: `main` here takes changes only through a pull request that passes `validate`, `python` and `waf-engines`. A copy of this repository needs its own rule.
 
 ## Splunk CIM and vendor integration coverage
 
@@ -1042,7 +1058,7 @@ To get the best results with either model:
 ## Files to read
 
 - [CLAUDE.md](CLAUDE.md): conventions, enforced invariants, and language traps for anyone (human or agent) changing this repo
-- [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md): the design record -- why each part was built, and what the first model run found
+- [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md): the design record -- why each part was built, and what the model runs found
 - [.claude/settings.json](.claude/settings.json): shared Claude Code defaults
 - [.env.example](.env.example): optional local helper environment variables
 - [examples/golden-prompts.md](examples/golden-prompts.md): golden prompt fixtures, each with the grader spec that runs against a model's answer
@@ -1075,7 +1091,7 @@ To get the best results with either model:
 - [references/data-dictionary-integration.md](splunk-sentinel-query-builder/references/data-dictionary-integration.md): internal URL usage
 - [references/examples-and-troubleshooting.md](splunk-sentinel-query-builder/references/examples-and-troubleshooting.md): prompt patterns and failure handling
 - [references/model-guidance.md](splunk-sentinel-query-builder/references/model-guidance.md): model-specific prompt tuning
-- [references/agentic-ai-attacks.md](splunk-sentinel-query-builder/references/agentic-ai-attacks.md): agentic AI attack frameworks (ARTEX, CAIRN, CyberStrikeAI, PentAGI, STRIX, HexStrike-AI): what they are, the MITRE ATT&CK techniques their operators were observed using, verified IOCs, and detection starters, plus a section of 2026-12-10 written from the public source code of two tools (ARTEX as distributed at github.com/failsafe-security/artex, and CyberStrike at github.com/CyberStrikeus/CyberStrike, which is a different code base from CyberStrikeAI and is not one of the six); the assets live in [examples/agentic-ai-attacks/](examples/agentic-ai-attacks/) (IOC CSV, ATT&CK Navigator layer, Splunk saved searches and unscheduled hunts, Sentinel rules, hunting KQL, lookups, and [WAF rules](examples/agentic-ai-attacks/waf/README.md) for F5, Akamai and ModSecurity)
+- [references/agentic-ai-attacks.md](splunk-sentinel-query-builder/references/agentic-ai-attacks.md): agentic AI attack frameworks (ARTEX, CAIRN, CyberStrikeAI, PentAGI, STRIX, HexStrike-AI): what they are, the MITRE ATT&CK techniques their operators were observed using, verified IOCs, and detection starters, plus a section of 2026-12-10 written from the public source code of two tools (ARTEX as distributed at github.com/failsafe-security/artex, and CyberStrike at github.com/CyberStrikeus/CyberStrike, which is a different code base from CyberStrikeAI and is not one of the six), and dated sections of newer reporting to 2026-12-23, among them the skills.sh campaign of malicious agent skills; the assets live in [examples/agentic-ai-attacks/](examples/agentic-ai-attacks/) (IOC CSV, ATT&CK Navigator layer, Splunk saved searches and unscheduled hunts, Sentinel rules, hunting KQL, lookups, and [WAF rules](examples/agentic-ai-attacks/waf/README.md) for F5, Akamai and ModSecurity)
 - [scripts/tests/test_agentic_ai_attacks.py](scripts/tests/test_agentic_ai_attacks.py): keeps the IOC CSV, the Navigator layer and the reference doc's technique table consistent with each other, and the WAF rule pack consistent with the IOC CSV; and pins what can be pinned in the rule and hunt files without running them (unique identifiers, catalogued Sentinel tables, a time bound on every table a hunt reads, a Splunk hunt for each Sentinel hunt from H-AGT-032 with the same lists and thresholds, the same thresholds in a rule written for both platforms, hunts unscheduled and bounded, every cited technique live in the vendored ATT&CK 20.1 list `scripts/tests/attack-enterprise-20.1.tsv`, and a block action only on an indicator read at its source)
 - [scripts/export_agentic_hunts.py](scripts/export_agentic_hunts.py): writes the agentic-AI hunts as JSON, one record per hunt with its Sentinel query, its Splunk search and time window, its placeholders and the ATT&CK techniques it cites, for an agent or tool that wants the hunts as data; see [Importing the hunts into your own agentic hunter](#importing-the-hunts-into-your-own-agentic-hunter)
 - [scripts/tests/test_export_agentic_hunts.py](scripts/tests/test_export_agentic_hunts.py): reads the two hunt files again with the pack suite's own parsers and compares (every hunt exported, each query and each Splunk window as written), pins the list of Sentinel-only hunts, breaks a copy of the two files one way at a time and requires the export to stop, and runs the commands and the Python this README shows; the one loss the exporter cannot tell, a Sentinel-only hunt whose header line is deleted outright, has a test that says so by name

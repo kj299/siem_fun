@@ -269,6 +269,22 @@ class IocCsvTests(unittest.TestCase):
         self.assertTrue(all(b < 127 for b in IOCS.read_bytes()))
 
 
+class ActionAdviceTests(unittest.TestCase):
+    """An action is a sentence whose first word is the instruction ("block at the WAF (...)"), so
+    advice to take the rows whose action IS `block` selects nothing. The README's porting steps
+    said that, 260 lines above the paragraph that has it right."""
+
+    def test_no_document_selects_block_rows_by_equality(self):
+        with open(IOCS, newline="") as fh:
+            actions = [r["action"] for r in csv.DictReader(fh)]
+        self.assertNotIn("block", actions, "a bare `block` exists now, so equality selects a part of the rows")
+        self.assertTrue(any(a.startswith("block") for a in actions))
+        wrong = re.compile(r"`action`\s+(?:is|equals|=+)\s+`block`")
+        self.assertRegex("rows whose `action` is\n   `block`", wrong)
+        found = [str(p.relative_to(ROOT)) for p in ROOT.rglob("*.md") if wrong.search(p.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [])
+
+
 class NavigatorLayerTests(unittest.TestCase):
     def setUp(self):
         self.layer = json.loads(LAYER.read_text())

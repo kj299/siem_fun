@@ -722,6 +722,12 @@ GRADER_MUTS = [
 for label, old, new in GRADER_MUTS:
     unit_mutation(label, GRADER, old, new, grader_suite)
 
+# Fixture 16's pattern failed three correct answers, one wording at a time.
+unit_mutation("fixture 16 accepts 'no source ... shows'", "examples/golden-prompts.md",
+              "(reports?|shows?)", "reports?", grader_suite)
+unit_mutation("fixture 16 accepts 'not in the ... map'", "examples/golden-prompts.md",
+              r"|not in the\\b[^.\\n]{0,40}\\bmap\\b", "", grader_suite)
+
 # The recorder is the path a run by subagents must take, and it is the only
 # writer of the marker the freshness notice reads. A check that stopped firing
 # here would let a partial or failing run silence the notice, which is worse
