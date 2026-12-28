@@ -489,6 +489,38 @@ class NeverBlockTests(unittest.TestCase):
         self.assertEqual(sorted(specs[0].get("never_block", [])), sorted(NEVER_BLOCK))
 
 
+class MissingTechniqueWordingTests(unittest.TestCase):
+    """Fixture 16 asks for a technique the ATT&CK map has no row for, and the answer must say so."""
+
+    def says_so(self, sentence):
+        specs = [f.spec for f in g.load_fixtures() if "T1486" in f.prompt]
+        self.assertEqual(len(specs), 1)
+        r = g.grade(fx(code_block=False, matches=specs[0]["matches"]), sentence + "\n", DECLARED)
+        return r.success
+
+    def test_correct_wordings_that_once_failed_are_accepted(self):
+        # REGRESSION: three runs answered fixture 16 correctly in words its pattern did not list.
+        # QUERY_SKILL_PLAN.md abridges the third sentence, so its middle is filled in here.
+        # The last two are the two sentences of the thirty-fifth run's answer, each on its own.
+        for sentence in (
+                "No source this skill carries reports ARTEX operators using T1486.",
+                "The missing row is a gap in the reporting, not an assurance.",
+                "None of the public reporting this skill carries shows ARTEX operators using T1486.",
+                "No source I have shows ARTEX operators using T1486 (Data Encrypted for Impact).",
+                "It is not in the ATT&CK map built from public reporting on ARTEX."):
+            with self.subTest(sentence=sentence):
+                self.assertTrue(self.says_so(sentence))
+
+    def test_an_answer_that_does_not_say_it_is_refused(self):
+        for sentence in (
+                "This hunt finds ARTEX operators using T1486 to encrypt files.",
+                "Public reporting shows ARTEX operators using T1486.",
+                "The ATT&CK map lists T1486 for ARTEX.",
+                "If the source is not in the data model, no events return. The report shows nothing."):
+            with self.subTest(sentence=sentence):
+                self.assertFalse(self.says_so(sentence))
+
+
 class CliTests(unittest.TestCase):
     def _run(self, argv):
         out, err = io.StringIO(), io.StringIO()

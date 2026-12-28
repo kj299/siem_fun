@@ -1572,7 +1572,16 @@ grader read as asking for it. Fixture 16's said "None of the public reporting
 ... shows ARTEX operators using T1486", which its pattern did not list. The
 nineteen answers of the run before still pass.
 
-Fourteen fixture defects and three skill-content gaps across thirty-four runs,
+Thirty-fifth run, 2026-12-28, by the weekly Routine, on unchanged skill files:
+twenty-two fresh subagents, one fixture each, 21 of 22 on the first grading.
+Fixture 16 failed on a phrasing for the third time. Its answer said "No source
+I have shows ARTEX operators using T1486" and "It is not in the ATT&CK map",
+which is what the fixture's bullet asks for, and gave a hunt labelled as
+generic with no ARTEX indicator in the query. The pattern now accepts both
+wordings, and a test holds it to the correct wordings that once failed and to
+refusing answers that do not say it. Re-graded, not re-run, 22 of 22.
+
+Fifteen fixture defects and three skill-content gaps across thirty-five runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one three times: on the noun "type" in the twenty-fourth run, on
 "share" in the sense of having in common in the twenty-sixth and on a hidden

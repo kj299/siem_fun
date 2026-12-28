@@ -1,10 +1,10 @@
 {
   "_comment": "Written by scripts/record_golden_run.py after a model run of every fixture. The validator compares these LF-normalised sha256 hashes to the tree and prints a NOTICE naming any file changed since. Do not edit by hand.",
-  "date": "2026-12-27",
+  "date": "2026-12-28",
   "method": "agents",
   "result": "22 of 22",
   "files": {
-    "examples/golden-prompts.md": "89a7deb14a66f52efac67f343e8d48a9911704a190f3d24f5346f8b1bd47814e",
+    "examples/golden-prompts.md": "6da5499b8765ec8f31fa2175e695b3adc96b6cf46449046f01a63b09787bcece",
     "splunk-data-dictionary-builder/SKILL.md": "f41e37ed6075f86d420121230a46b9b3e4e650f0d0d2500e6030a340d43c29cb",
     "splunk-data-dictionary-builder/references/workflow.md": "78dc0070e988dd5231a56177394f4fcce3f04e49fb089e5d42f0421117cbef40",
     "splunk-enrichment-query-builder/SKILL.md": "27aac22d531102030e133f935e0333c40ec73dbe28c783951ced3a6799339ab3",
