@@ -228,8 +228,9 @@ gateway, the Check Point cluster ranges, the Unit 42 addresses, the addresses
 Amazon published from its decoy sensors (Amazon lists them as indicators
 and does not say how to use them; leaving them unblocked is this pack's
 choice, made because four sit in a range a CDN announces), the addresses the FBI's
-public service announcement, Arctic Wolf and SOCRadar list, and the WorkOS
-researcher's addresses and JA4 fingerprints. The three JA4 values in
+public service announcement, Arctic Wolf and SOCRadar list, the WorkOS
+researcher's addresses and JA4 fingerprints, and every other address
+`iocs.csv` does not mark block. The three JA4 values in
 `iocs.csv` identify an HTTP client library rather than an actor: if your
 platform exposes JA4, use them to raise a score, never as a deny on their own.
 
@@ -421,6 +422,8 @@ either as complete:
   web, proxy and WAF access logs: H-AGT-083. It sees the method, the path
   and the query; a marker in a body, an upload's file name or a header is
   seen here and nowhere else.
+- One client that trips two or more different W-AGT rules: H-AGT-073 reads
+  this pack's rule numbers in the WAF's own log.
 - What the same tool leaves on a host it reached: H-AGT-084, for its default
   persistence and staging names.
 
@@ -435,10 +438,13 @@ alongside it.
 ## Rolling out
 
 1. Load the data groups, network list or files; enable every rule in log or
-   alert mode.
+   alert mode. The ModSecurity file denies as soon as it is loaded, so set
+   `SecRuleEngine DetectionOnly` first. Akamai custom rules stop after 30
+   days by default: set `effectiveTimePeriod` or renew them.
 2. After a week, review hits. Tier 1 rules other than W-AGT-008 and the
    log-only W-AGT-003, W-AGT-013 and W-AGT-017 should be silent or obviously
-   hostile; move them to deny.
+   hostile; move them to deny. On Akamai, leave W-AGT-001b in alert: its
+   wildcards also match names such as ArtExpo.
 3. Set tier 3 thresholds from the observed baseline, then enforce.
 4. When `iocs.csv` changes, regenerate `blocklist-ipv4.txt` and the
    `agt_ip_block` data group from its block-action IPv4 rows; the test fails

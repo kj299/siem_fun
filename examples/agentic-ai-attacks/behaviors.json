@@ -5963,7 +5963,7 @@
       "title": "Risky MCP server configuration",
       "description": "An MCP client configuration launches servers from unpinned packages, pipes downloads into a shell, talks to a remote server in plaintext, writes credentials into the file, grants a filesystem server the whole disk, names a package one or two edits away from a well-known one, or names a release an advisory lists as malicious. A settings or tasks file that runs a command when a session or folder opens is read too, since a cloned repository can carry one, and so is a rule, instruction or skill file (`.cursorrules`, `AGENTS.md`, `SKILL.md`) that writes out a risky command, runs a script from a skill's folder or reads as an instruction against the user, and a package folder shipped inside a skill. A launch line is read through the programs servers are wrapped in (`cmd /c`, a shell's `-c`, `env`, a secrets manager's `--`, `npm exec`, `pnpm dlx`, `uv tool run`, `pipx run`).",
       "data_sources": [
-        "MCP client configuration files (.mcp.json, claude_desktop_config.json and the like)"
+        "agent and MCP configuration files (.mcp.json, claude_desktop_config.json, agent settings, tasks.json, and rule, instruction and skill files)"
       ],
       "attack_techniques": [
         "T1195.002",
