@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "kj299/Morpheus",
-    "commit": "eb1f6ee075a3271e57d4542d55665bd353d9c348",
+    "commit": "f7136230322027bc8358271d29d7b10283d5c365",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there"
   },
@@ -45,6 +45,8 @@
         "document",
         "tool_call",
         "process",
+        "file",
+        "network",
         "prompt"
       ],
       "atlas": [
@@ -267,7 +269,7 @@
         "A credential given as a reference (`${VAR}`, `${input:id}`, `op://...`, a secret manager's resource name) or a placeholder left from documentation is not in the file and is not reported.",
         "A formatter or linter wired to a hook, which is listed at low so that it can be read."
       ],
-      "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file, a likely typosquat, a known server's name taken from the wrong registry, a release listed as malicious, a hook or task that downloads and runs, a rule, instruction or skill file that writes out a risky command, a skill whose front matter tells the agent to run something or that ships a `node_modules`, settings that allow any command, and the AI Hulud script's name; medium for unpinned packages and images, whole-disk filesystem access, an unpinned package with a release listed as malicious, a command that runs when a session or folder opens, a skill's script run from its folder, hooks in a skill or plugin, settings beyond a permission list, and a file that could not be read; low for tools approved automatically, a hook on another event and a file an update brought that reads as harmless. Text in a rule, instruction or skill file that hides something or steers the model is high, medium or low by what it says."
+      "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file, a likely typosquat, a known server's name taken from the wrong registry, a release listed as malicious, a hook or task that downloads and runs, a rule, instruction or skill file that writes out a risky command, a skill whose front matter tells the agent to run something or that ships a `node_modules`, settings that allow any command, and the AI Hulud script's name; medium for unpinned packages and images, whole-disk filesystem access, an unpinned package with a release listed as malicious, a command that runs when a session or folder opens, a skill's script run from its folder, hooks in a skill or plugin, settings beyond a permission list, and a file that could not be read; low for tools approved automatically, a hook on another event and a file an update brought, or a checkout read whole holds, that reads as harmless. Text in a rule, instruction or skill file that hides something or steers the model is high, medium or low by what it says."
     },
     {
       "id": "AAH-009",
