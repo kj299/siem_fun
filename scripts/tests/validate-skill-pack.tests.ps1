@@ -687,7 +687,7 @@ try {
     Write-Host "Test-CatalogueReferences" -ForegroundColor Cyan
 
     Test-Case "a catalogue row with an empty Reference cell is reported" {
-        # The Splunkbase catalogue carried no citations for a year while the
+        # The Splunkbase catalogue carried no citations for two months while the
         # Sentinel catalogue required one per table; this is the check that
         # keeps the two symmetric now that both cite.
         Test-CatalogueReferences "c.md" (

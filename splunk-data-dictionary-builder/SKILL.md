@@ -10,7 +10,7 @@ Use this skill to generate schema context from a Splunk instance before authorin
 ## Important
 
 - Never ask the user to paste secrets into chat.
-- Prefer environment variables, local `.env`, or explicit CLI arguments for credentials.
+- Take credentials from environment variables or explicit CLI arguments. The script does not read a `.env` file: load one into the shell first.
 - Report permission gaps instead of treating missing indexes or fields as absent.
 - Keep output structured so it can feed `splunk-sentinel-query-builder`.
 

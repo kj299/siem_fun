@@ -25,7 +25,7 @@ this script never takes one as an argument and never prompts for one, for
 the same reason the dictionary builder does not: a literal secret on a
 command line lands in shell history.
 
-The SDK is imported inside main() so the grader and its tests stay
+The SDK is imported inside _run() so the grader and its tests stay
 dependency-free; only an actual run needs it installed.
 """
 from __future__ import annotations

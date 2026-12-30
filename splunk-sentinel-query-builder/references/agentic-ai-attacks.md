@@ -228,7 +228,7 @@ Splunk, Sentinel or Defender tenant.
   this. **H-AGT-100** therefore looks back 30 days for the campaign's hosts
   themselves: it reads the rows of the sweep's own list whose context begins
   `skills.sh campaign:`, where the scheduled sweep (R-D-AGT-012) reads them
-  only over the 15 minutes before each run. **H-AGT-101** lists public
+  only one 15-minute window per run. **H-AGT-101** lists public
   addresses your hosts reach on TCP 406 or 408, which JFrog gives as the
   backdoor's ports ("any outbound connection to TCP 406 or 408"), for a
   server that is on no list.
@@ -1758,7 +1758,8 @@ the ATT&CK 20.1 catalogue.
   (Kerberoasting, user enumeration, DCSync and a delegation write, from domain
   controller Security events; in `SecurityEvent` the Kerberos ticket fields
   are inside `EventData`, not columns), R-D-AGT-027 (a burst of password
-  resets, or an account created with `ArtexProbe` in its name; the Splunk rule
+  resets, or an account created with an agent's marker in its name:
+  `ArtexProbe`, `pentest-probe`, `i<N>probe` or `i<N>canary`; the Splunk rule
   reads on-premises domain controllers and the Sentinel rule reads Entra) and R-D-AGT-028 (one source
   failing hundreds of logins against tens of accounts, the Cairn shape that the
   spray rule R-D-AGT-003 is built not to match). Splunk only as rules, with
@@ -1943,7 +1944,8 @@ the ATT&CK 20.1 catalogue.
   judgement that no legitimate visitor sends them; its README names the
   hunt-marked values, says which rules ship as alert and what a WAF cannot
   see. The ModSecurity file was run in two engines and the
-  F5 rule's logic in a stand-in; the Akamai file was only read against its schema.
+  F5 rule's logic in a stand-in; the Akamai file was read against its schema, and
+  the conditions of five of its rules run in a stand-in.
 - **Response** -- detection without a response decided in advance loses to an
   agent. Microsoft (2026-11-25) puts "contain a compromise automatically" among
   the mitigations that matter most and saw privileged access come "less than

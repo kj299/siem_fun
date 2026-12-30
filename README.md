@@ -868,8 +868,8 @@ the validator's. The first run passed all ten of the fixtures that existed then,
 correction, and that one real
 finding was in a fixture, not a skill: it asserted `index IN (firewall,
 proxy)` and failed an answer that had correctly followed the skill's rule to
-filter per index when the sourcetypes' schemas differ. By 2026-12-28,
-thirty-five runs had found fifteen fixture defects and three gaps in what the
+filter per index when the sourcetypes' schemas differ. By 2026-12-30,
+thirty-six runs had found sixteen fixture defects and three gaps in what the
 skills say. Details are in
 [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md).
 

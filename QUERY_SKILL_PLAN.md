@@ -133,7 +133,7 @@ Teach the skill to emit one of the five answer shapes SKILL.md declares
 - `detection`: query plus threshold and tuning notes
 - `translation`: SPL to KQL or KQL to SPL
 - `optimization`: rewritten query plus what changed and why it is cheaper
-- `discovery`: checklist plus starter query when the schema is missing
+- `discovery`: a discovery query and the next step when schema is missing
 
 `discovery` is not optional garnish: Phase 1 above builds the whole skill around
 a discovery pass before any production query, so a list that omits it
@@ -526,7 +526,7 @@ environment.
 
 ## Whether the model half was re-run
 
-Three fixture defects have been found only by a model run, and CI cannot
+Most fixture defects have been found only by a model run, and CI cannot
 perform one, so whether the run was repeated after a `SKILL.md` or reference
 change was an honour-system rule. It is now a recorded fact:
 [examples/golden-run.json](examples/golden-run.json) holds a content hash of
@@ -1581,11 +1581,25 @@ generic with no ARTEX indicator in the query. The pattern now accepts both
 wordings, and a test holds it to the correct wordings that once failed and to
 refusing answers that do not say it. Re-graded, not re-run, 22 of 22.
 
-Fifteen fixture defects and three skill-content gaps across thirty-five runs,
+Thirty-sixth run, 2026-12-30, by subagents, after a drift check corrected a
+credential line and the step order in the dictionary builder's files and
+three statements in agentic-ai-attacks.md. The twenty fixtures that load a
+changed skill were answered from rebuilt inputs by five fresh subagents: 18 of
+20 on the first grading, 20 of 20 after the grader and one fixture were
+corrected, with no answer changed. Fixture 10's answer ended "send only the
+JSON or an error message, with any credential removed", which the grader read
+as asking for one. Fixture 17 demanded `summariesonly=true`, and its answer
+used `false` over a window of an hour, giving the reason
+cim-vendor-alignment.md gives: very recent events may not be summarized yet.
+The fixture now takes either, and `false` only with its reason. Fixtures 8 and
+9 load the enrichment skill, which did not change, and were not re-run.
+
+Sixteen fixture defects and three skill-content gaps across thirty-six runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
-a correct one three times: on the noun "type" in the twenty-fourth run, on
-"share" in the sense of having in common in the twenty-sixth and on a hidden
-local prompt in the thirty-fourth (the first four
+a correct one four times: on the noun "type" in the twenty-fourth run, on
+"share" in the sense of having in common in the twenty-sixth, on a hidden
+local prompt in the thirty-fourth and on a credential removed from what is
+sent in the thirty-sixth (the first four
 are listed under the first run). Fixture 11's change before the twenty-sixth
 run is not counted, because a review found it and not a run. The first two gaps
 were a hunt the reference named while leaving its key values in a file the

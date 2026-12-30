@@ -937,7 +937,7 @@ kind: Scheduled
 ---
 id: 27bb9e11-18e5-5ca7-8622-3f62c9c39626
 name: R-D-AGT-017 Agentic intrusion - spec-driven API targeting
-description: 'One source fetches a JavaScript source map, an OpenAPI document or an API docs page and, within two minutes, calls five or more distinct /api/ routes on the same host (Unit 42 2026-10-30 ARTEX pattern). The Sentinel side of the Splunk rule of the same number, with its URL tests: a URL that contains /api/ counts as a route even when it also names a specification. Reads 20 minutes every 15, as the Splunk rule does, so a pair that straddles two runs is still seen and a source that keeps going is reported again; incidents are grouped by source. H-AGT-017 is the 7-day hunt. Status: needs_validation.'
+description: 'One source fetches a JavaScript source map, an OpenAPI document or an API docs page and makes its first /api/ call within two minutes, reaching five or more distinct /api/ routes on the same host in the 20 minutes read (Unit 42 2026-10-30 ARTEX pattern). The Sentinel side of the Splunk rule of the same number, with its URL tests: a URL that contains /api/ counts as a route even when it also names a specification. Reads 20 minutes every 15, as the Splunk rule does, so a pair that straddles two runs is still seen and a source that keeps going is reported again; incidents are grouped by source. H-AGT-017 is the 7-day hunt. Status: needs_validation.'
 severity: Medium
 status: Available
 requiredDataConnectors:

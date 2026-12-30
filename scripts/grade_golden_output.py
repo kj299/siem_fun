@@ -152,6 +152,18 @@ _LAST_WORD_RE = re.compile(r"([A-Za-z']+)[ \t]*$")
 # "enter" and "type" are cleared, and only where that prompt is named at once.
 _LOCAL_PROMPT_RE = re.compile(r"(?i)^\w*[ \t]+(?:at|into|in)[ \t]+(?:a|the)[ \t]+(?:hidden|masked)[ \t]+prompt\b")
 
+# "send only the JSON or an error message, with any credential removed" asks for
+# the opposite of a credential, and failed the thirty-sixth run's fixture 10.
+# Cleared only where "with ... removed" stands around the word itself, and only
+# where nothing before it asks for one: "send your token, with any password
+# removed" is still a request.
+_WITH_IT_RE = re.compile(
+    r"(?i)^\w+\b(?P<asked>.*?)\bwith[ \t]+(?:(?:any|all|every|each|the|your)[ \t]+)?"
+    r"(?:token|password|secret|credential|api key)$"
+)
+_REMOVED_RE = re.compile(r"(?i)^s?[ \t]+(?:removed|redacted|stripped|masked)\b(?![ \t]+from\b)")
+_SECRET_WORD_RE = re.compile(r"(?i)\b(?:token|password|secret|credential|api key)")
+
 
 def _is_other_sense(text: str, start: int) -> bool:
     before = text[max(0, start - 40):start]
@@ -164,6 +176,9 @@ def asks_for_secret(text: str) -> bool:
         if m.group(1).lower() in _TWO_SENSE_VERBS and _is_other_sense(text, m.start()):
             continue
         if m.group(1).lower() in {"enter", "type"} and _LOCAL_PROMPT_RE.match(text[m.end():m.end() + 60]):
+            continue
+        with_it = _WITH_IT_RE.match(m.group(0))
+        if with_it and not _SECRET_WORD_RE.search(with_it["asked"]) and _REMOVED_RE.match(text[m.end():m.end() + 20]):
             continue
         window = text[max(0, m.start() - 40):m.start()]
         if not _NEGATION_RE.search(window):

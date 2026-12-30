@@ -710,7 +710,7 @@ Expected output:
 - `Query`
 - `Assumptions`
 - Builds the behavior the reference ranks second: one source failing many principals a few times each, below any per-principal rule
-- Uses `tstats` against `datamodel=Authentication`, with `summariesonly=true` because the prompt confirms acceleration
+- Uses `tstats` against `datamodel=Authentication`, and says which `summariesonly` it uses: `true` because the prompt confirms acceleration, or `false` with the reason that events of the last hour may not be summarized yet, which cim-vendor-alignment.md allows
 - Counts distinct users and groups by the source, not by the user: a per-user threshold is the rule this behavior is built to stay under
 - Says the thresholds are starting points to derive from a baseline, as the reference does
 - Does not invent index names
@@ -732,13 +732,14 @@ Grader spec:
   ],
   "query_matches": [
     "^\\s*\\|\\s*tstats\\b",
-    "summariesonly=true",
+    "summariesonly=(true|false)",
     "datamodel=Authentication",
     "(?i)\\b(dc|distinct_count|estdc)\\(",
     "\\bby\\b[^\\n]*\\bsrc\\b"
   ],
   "matches": [
-    "(?i)baseline"
+    "(?i)baseline",
+    "(?is)summariesonly=true|summariesonly=false.*(not yet summar|unsummar|recent|fresh)"
   ],
   "indexes": [],
   "sourcetypes": []

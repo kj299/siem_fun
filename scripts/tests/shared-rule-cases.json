@@ -133,7 +133,7 @@
 ,
     {
       "name": "union alone on its line, parenthesized operands below",
-      "why": "The layout nine of the pack's own hunts use. A pattern that wanted the first operand on the keyword's line read no table from it.",
+      "why": "The layout many of the pack's own hunts use. A pattern that wanted the first operand on the keyword's line read no table from it.",
       "query": "union\n    (SigninLogs | where TimeGenerated > ago(1d)),\n    (AuditLogs | where TimeGenerated > ago(1d))",
       "tables": ["SigninLogs", "AuditLogs"]
     },

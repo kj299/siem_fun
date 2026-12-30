@@ -36,9 +36,11 @@ SigninLogs
 | where ThisWeek >= 0.5 and Prior < 0.1
 
 // --- H-AGT-012  Service-principal sign-in burst (Huntress 2026-10) ------------------------------
-// Huntress observed a 100-tenant token-request burst from the hijacked ConnectWise apps, one request
-// per tenant one to six minutes apart (2026-10); the 50-per-5-minute threshold below is deliberately
-// lower so it also catches a slower variant - tune up if noisy.
+// Huntress (2026-10) reports two shapes from the hijacked ConnectWise apps: about 100 failed token
+// requests within 10 seconds, each to a different tenant, and a loop of one request per tenant, one
+// to six minutes apart. This reads the first, and only in a workspace that holds the sign-ins of many
+// tenants: a single tenant sees one request of either. The loop stays far below the threshold and is
+// not found here. 50 in 5 minutes is this pack's choice, below the 100 reported; tune it up if noisy.
 AADServicePrincipalSignInLogs
 | where TimeGenerated > ago(14d)
 | summarize SignIns = count(), Ips = dcount(IPAddress), Resources = make_set(ResourceDisplayName, 10) by AppId, ServicePrincipalName, bin(TimeGenerated, 5m)
@@ -147,8 +149,8 @@ MicrosoftGraphActivityLogs
 
 
 // --- H-AGT-017  Spec-driven API targeting (Unit 42 2026-10-30) ---------------------------------
-// A source map / OpenAPI / docs download followed within two minutes by five or more distinct /api/
-// routes from the same source: the agent reads the spec and calls only what it defines (Unit 42 saw
+// A source map / OpenAPI / docs download followed within two minutes by the first /api/ call from the
+// same source, which reaches five or more distinct /api/ routes in the 7 days read: the agent reads the spec and calls only what it defines (Unit 42 saw
 // no wordlist brute force in between, which is not tested here). Unit 42 saw the first spec-defined call two seconds after download.
 let specs = _Im_WebSession(starttime=ago(7d))
     | where Url matches regex @"(?i)\.js\.map(\?|$)|/openapi\.json|/redoc|/docs(/|$)|/swagger"
@@ -2537,6 +2539,8 @@ _Im_WebSession(starttime=ago(14d))
 | project FirstSeen, LastSeen, Direction, SrcIpAddr, Requests, Sites, SiteSample, UserAgents, Statuses
 | order by Direction asc, Requests desc
 
+// ===== Added 2026-12-20: names an agent leaves on a server, and what else was reported to 2026-12-20 ====
+
 // --- H-AGT-091  Task-numbered names and probe words an agent leaves on a server (Huntress 2026-12-07, Microsoft 2026-12-11 and 2026-12-14)
 // Three reports describe names an agentic framework writes into its own commands and files.
 // Microsoft (2026-12-11), on the exploitation of CVE-2026-142748 in IIS: the worker process
@@ -2736,6 +2740,8 @@ _Im_WebSession(starttime=ago(60d))
             FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcIpAddr
 | extend SignalCount = array_length(Signals)
 | order by SignalCount desc, Requests desc
+
+// ===== Added 2026-12-23: the skills.sh campaign (JFrog, SafeDep) ====
 
 // --- H-AGT-097  A script run from an agent's skill folder, and skills installed from a static or tunnel host (JFrog 2026-12-21, updated 2026-12-23; SafeDep 2026-12-21; Vercel 2026-12-21)
 // JFrog (2026-12-21, updated 2026-12-23) reports about 10,000 skills listed on the skills.sh

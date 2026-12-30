@@ -529,7 +529,7 @@ class DetectionAssetTests(unittest.TestCase):
         # source of each statement, let values, and union and join operands, wherever the line
         # breaks fall. A position regex read here before could not see a table written on the
         # union's own line (union AWSCloudtrail, AWSCloudTrail). KQL names are case-sensitive,
-        # and a wrong one returns nothing instead of failing.
+        # and a wrong one fails the query (or, inside union isfuzzy=true, drops that leg).
         seen = set()
         for uid, body in kql_units():
             for name in grader.kql_tables(body):

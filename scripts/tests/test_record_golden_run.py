@@ -221,7 +221,7 @@ class RunnerRecordingTests(unittest.TestCase):
 
     def test_full_run_records_only_when_every_fixture_passes(self):
         # Force every grade to pass so the recording path itself is exercised
-        # without depending on a stub answer that satisfies ten real specs.
+        # without depending on a stub answer that satisfies every real spec.
         saved = grader.grade
         grader.grade = lambda f, t, d: types.SimpleNamespace(success=True, passed=["ok"], failed=[])
         saved_report = grader.report
