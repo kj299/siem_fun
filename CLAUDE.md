@@ -269,9 +269,10 @@ Breaking any of these fails CI, so change them deliberately:
   answer; the bullets are for a reader. They sit next to each other so a
   bullet changed without its spec shows in the same diff, but nothing checks
   that they agree: reviewer's job. A spec may only require sections a
-  `SKILL.md` declares, and it must not write a literal `sourcetype=` inside a
-  regular expression, because the positional provenance check reads the
-  fixture file too.
+  `SKILL.md` declares, and where a regular expression in it writes
+  `sourcetype=`, a plain catalogued name must follow and no pattern
+  characters, because the positional provenance check reads the fixture file
+  too.
 
 ## SPL in reference docs
 

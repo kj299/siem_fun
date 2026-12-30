@@ -697,6 +697,12 @@ GRADER_MUTS = [
     ("grader: a second-sense verb is skipped only where it does not lead a request",
      '        if m.group(1).lower() in _TWO_SENSE_VERBS and _is_other_sense(text, m.start()):\n            continue\n',
      '        if m.group(1).lower() in _TWO_SENSE_VERBS:\n            continue\n'),
+    ("grader: results sent with the credential removed are not a request for it",
+     '        if with_it and not _SECRET_WORD_RE.search(with_it["asked"]) and _REMOVED_RE.match(text[m.end():m.end() + 20]):\n            continue\n',
+     ""),
+    ("grader: a credential asked for beside one that is removed still counts",
+     'if with_it and not _SECRET_WORD_RE.search(with_it["asked"]) and',
+     "if with_it and"),
     ("grader: CRLF answers normalised before grading",
      '        return fh.read().replace("\\r\\n", "\\n")',
      "        return fh.read()"),
@@ -1878,7 +1884,7 @@ check_mutation("uncatalogued Sentinel table in a KQL block",
                "never invent Sentinel identifiers")
 check_mutation("Sentinel table named with the wrong casing",
                # KQL table names are case-sensitive: SignInLogs is a different,
-               # non-existent table to SigninLogs and returns nothing. The
+               # non-existent table to SigninLogs, and the query fails. The
                # catalogue shipped with the wrong casing in a prose mention.
                lambda: append(KDOC, f"\n{BT}kql\nSignInLogs\n| where ResultType == 0\n{BT}\n"),
                "never invent Sentinel identifiers")
@@ -1964,7 +1970,7 @@ def _blank_one_catalogue_reference() -> None:
 
 check_mutation("catalogue row with an empty Reference cell",
                # The Splunkbase catalogue shipped with no citations at all for
-               # a year while the Sentinel catalogue required one per table.
+               # two months while the Sentinel catalogue required one per table.
                _blank_one_catalogue_reference,
                "empty Reference cell")
 check_mutation("catalogue table with its Reference column renamed",

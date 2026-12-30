@@ -120,7 +120,7 @@ function Get-MapValue {
     )
 
     # ConvertFrom-Yaml returns a mapping type that varies by module version
-    # (Hashtable or OrderedDictionary); both expose ContainsKey and an indexer,
+    # (Hashtable or OrderedDictionary); both expose Contains and an indexer,
     # so go through IDictionary rather than assuming a concrete type.
     if ($null -eq $Map -or $Map -isnot [System.Collections.IDictionary]) {
         return $null
@@ -379,7 +379,7 @@ function Add-CatalogueSourcetypeNames {
 # Every row of a catalogue table that has a Sourcetype column must cite the
 # documentation that names the sourcetype, in a column headed Reference. The
 # Sentinel catalogue has required a citation per table since it was written;
-# the Splunkbase catalogue carried none for a year, so re-verifying it meant
+# the Splunkbase catalogue carried none for its first two months, so re-verifying it meant
 # finding the vendor documentation from scratch each time. Column location is
 # the same header-driven read as Add-CatalogueSourcetypeNames: the separator
 # row identifies the header above it, and a table with no Sourcetype column is
@@ -517,7 +517,7 @@ $script:kqlKeywords = @(
 # The reader below is the grader's kql_tables() in PowerShell, statement by
 # statement (second retrospective, 2026-11-28). The line-oriented one it
 # replaces read no table from a union whose operands start on the line after
-# the keyword, which is how nine of the pack's own hunts are written, and took
+# the keyword, which is how many of the pack's own hunts are written, and took
 # the body of a multi-line let for the query's source, so the real source was
 # never read. It also read 'of' as a table from '// union of both tables' and
 # a column passed to a function inside a union operand as another. The two

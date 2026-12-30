@@ -90,7 +90,7 @@
       "id": "H-AGT-012",
       "kind": "hunt",
       "title": "Service-principal sign-in burst (Huntress 2026-10)",
-      "description": "Huntress observed a 100-tenant token-request burst from the hijacked ConnectWise apps, one request per tenant one to six minutes apart (2026-10); the 50-per-5-minute threshold below is deliberately lower so it also catches a slower variant - tune up if noisy.",
+      "description": "Huntress (2026-10) reports two shapes from the hijacked ConnectWise apps: about 100 failed token requests within 10 seconds, each to a different tenant, and a loop of one request per tenant, one to six minutes apart. This reads the first, and only in a workspace that holds the sign-ins of many tenants: a single tenant sees one request of either. The loop stays far below the threshold and is not found here. 50 in 5 minutes is this pack's choice, below the 100 reported; tune it up if noisy.",
       "data_sources": [
         "workload identity sign-ins (service principals)"
       ],
@@ -103,7 +103,7 @@
       ],
       "sentinel": {
         "query": "AADServicePrincipalSignInLogs\n| where TimeGenerated > ago(14d)\n| summarize SignIns = count(), Ips = dcount(IPAddress), Resources = make_set(ResourceDisplayName, 10) by AppId, ServicePrincipalName, bin(TimeGenerated, 5m)\n| where SignIns > 50\n| order by SignIns desc",
-        "notes": "Huntress observed a 100-tenant token-request burst from the hijacked ConnectWise apps, one request\nper tenant one to six minutes apart (2026-10); the 50-per-5-minute threshold below is deliberately\nlower so it also catches a slower variant - tune up if noisy.",
+        "notes": "Huntress (2026-10) reports two shapes from the hijacked ConnectWise apps: about 100 failed token\nrequests within 10 seconds, each to a different tenant, and a loop of one request per tenant, one\nto six minutes apart. This reads the first, and only in a workspace that holds the sign-ins of many\ntenants: a single tenant sees one request of either. The loop stays far below the threshold and is\nnot found here. 50 in 5 minutes is this pack's choice, below the 100 reported; tune it up if noisy.",
         "placeholders": []
       }
     },
@@ -202,7 +202,7 @@
       "id": "H-AGT-017",
       "kind": "hunt",
       "title": "Spec-driven API targeting (Unit 42 2026-10-30)",
-      "description": "A source map / OpenAPI / docs download followed within two minutes by five or more distinct /api/ routes from the same source: the agent reads the spec and calls only what it defines (Unit 42 saw no wordlist brute force in between, which is not tested here). Unit 42 saw the first spec-defined call two seconds after download.",
+      "description": "A source map / OpenAPI / docs download followed within two minutes by the first /api/ call from the same source, which reaches five or more distinct /api/ routes in the 7 days read: the agent reads the spec and calls only what it defines (Unit 42 saw no wordlist brute force in between, which is not tested here). Unit 42 saw the first spec-defined call two seconds after download.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)"
       ],
@@ -215,7 +215,7 @@
       ],
       "sentinel": {
         "query": "let specs = _Im_WebSession(starttime=ago(7d))\n    | where Url matches regex @\"(?i)\\.js\\.map(\\?|$)|/openapi\\.json|/redoc|/docs(/|$)|/swagger\"\n    | summarize SpecTime = min(TimeGenerated), SpecUrls = make_set(Url, 5) by SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr);\n_Im_WebSession(starttime=ago(7d))\n| where Url contains \"/api/\"\n| summarize ApiTime = min(TimeGenerated), ApiUrls = dcount(Url), Requests = count() by SrcIpAddr, Dst = coalesce(DstHostname, DstIpAddr)\n| join kind=inner specs on SrcIpAddr, Dst\n| where ApiTime >= SpecTime and ApiTime - SpecTime <= 2m and ApiUrls >= 5\n| project SrcIpAddr, Dst, SpecTime, SecondsToFirstApiCall = datetime_diff(\"second\", ApiTime, SpecTime), ApiUrls, Requests, SpecUrls\n| order by SecondsToFirstApiCall asc",
-        "notes": "A source map / OpenAPI / docs download followed within two minutes by five or more distinct /api/\nroutes from the same source: the agent reads the spec and calls only what it defines (Unit 42 saw\nno wordlist brute force in between, which is not tested here). Unit 42 saw the first spec-defined call two seconds after download.",
+        "notes": "A source map / OpenAPI / docs download followed within two minutes by the first /api/ call from the\nsame source, which reaches five or more distinct /api/ routes in the 7 days read: the agent reads the spec and calls only what it defines (Unit 42 saw\nno wordlist brute force in between, which is not tested here). Unit 42 saw the first spec-defined call two seconds after download.",
         "placeholders": []
       }
     },
@@ -3116,7 +3116,7 @@
       "id": "H-AGT-100",
       "kind": "hunt",
       "title": "Looking back for the hosts of the skills.sh campaign that the indicator file lists",
-      "description": "The indicator file lists the hosts JFrog (2026-12-21, updated 2026-12-23) and SafeDep (2026-12-21) print for the skills.sh campaign (H-AGT-097): the servers of the stealer and of the backdoor, the surge.sh sites that served skills, the relay list and the stealer download, and the tunnels that took reports or listed skills. The scheduled sweep (R-D-AGT-012) matches those rows over the 15 minutes before each run; JFrog dates the first listings to about 9 December, so this hunt reads the same rows over 30 days. It takes them from the sweep's own list, by the words the context of every such row begins with, \"skills.sh campaign:\", so a row added to the indicator file is read here as soon as the list is loaded again. Listed per device and host: the events, the logs they were seen in, and the row's context. A tunnel name lasts as long as its tunnel, and a surge.sh name can be taken by someone else once it is given up: a hit dated December 2026 is this campaign, and a later one is to be read against the row's context. rpc.mevblocker.io, a legitimate service the stealer asks for its server's address, is not on the sweep's list and is not read here. The window is 30 days, this pack's choice. No threshold is applied. The KQL hunt reads the list as the watchlist ArtexCairnIocs and matches it in Defender's network events and in web sessions, naming the process where the log does; this search reads agt_iocs.csv and matches it in the DNS data model, as the scheduled sweep does, and in the url_domain of the Web model, neither of which carries a process name. ATT&CK T1071.001, T1102.",
+      "description": "The indicator file lists the hosts JFrog (2026-12-21, updated 2026-12-23) and SafeDep (2026-12-21) print for the skills.sh campaign (H-AGT-097): the servers of the stealer and of the backdoor, the surge.sh sites that served skills, the relay list and the stealer download, and the tunnels that took reports or listed skills. The scheduled sweep (R-D-AGT-012) matches those rows over one 15-minute window per run; JFrog dates the first listings to about 9 December, so this hunt reads the same rows over 30 days. It takes them from the sweep's own list, by the words the context of every such row begins with, \"skills.sh campaign:\", so a row added to the indicator file is read here as soon as the list is loaded again. Listed per device and host: the events, the logs they were seen in, and the row's context. A tunnel name lasts as long as its tunnel, and a surge.sh name can be taken by someone else once it is given up: a hit dated December 2026 is this campaign, and a later one is to be read against the row's context. rpc.mevblocker.io, a legitimate service the stealer asks for its server's address, is not on the sweep's list and is not read here. The window is 30 days, this pack's choice. No threshold is applied. The KQL hunt reads the list as the watchlist ArtexCairnIocs and matches it in Defender's network events and in web sessions, naming the process where the log does; this search reads agt_iocs.csv and matches it in the DNS data model, as the scheduled sweep does, and in the url_domain of the Web model, neither of which carries a process name. ATT&CK T1071.001, T1102.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)",
         "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
@@ -4071,7 +4071,7 @@
       "id": "R-D-AGT-017",
       "kind": "rule",
       "title": "Spec-driven API targeting",
-      "description": "One source fetches a JavaScript source map, an OpenAPI document or an API docs page and, within two minutes, calls five or more distinct /api/ routes on the same host (Unit 42 2026-10-30 ARTEX pattern; its report says no wordlist brute force came in between, which is not tested here). A request whose source reads \"unknown\" is left out, as the KQL rule leaves out an empty one; the header says where the word comes from. ATT&CK T1594, T1595.003.",
+      "description": "One source fetches a JavaScript source map, an OpenAPI document or an API docs page and makes its first /api/ call within two minutes, reaching five or more distinct /api/ routes on the same host in the 20 minutes read (Unit 42 2026-10-30 ARTEX pattern; its report says no wordlist brute force came in between, which is not tested here). A request whose source reads \"unknown\" is left out, as the KQL rule leaves out an empty one; the header says where the word comes from. ATT&CK T1594, T1595.003.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)"
       ],
@@ -4089,7 +4089,7 @@
         "examples/agentic-ai-attacks/splunk-savedsearches.conf"
       ],
       "sentinel": {
-        "description": "One source fetches a JavaScript source map, an OpenAPI document or an API docs page and, within two minutes, calls five or more distinct /api/ routes on the same host (Unit 42 2026-10-30 ARTEX pattern). The Sentinel side of the Splunk rule of the same number, with its URL tests: a URL that contains /api/ counts as a route even when it also names a specification. Reads 20 minutes every 15, as the Splunk rule does, so a pair that straddles two runs is still seen and a source that keeps going is reported again; incidents are grouped by source. H-AGT-017 is the 7-day hunt. Status: needs_validation.",
+        "description": "One source fetches a JavaScript source map, an OpenAPI document or an API docs page and makes its first /api/ call within two minutes, reaching five or more distinct /api/ routes on the same host in the 20 minutes read (Unit 42 2026-10-30 ARTEX pattern). The Sentinel side of the Splunk rule of the same number, with its URL tests: a URL that contains /api/ counts as a route even when it also names a specification. Reads 20 minutes every 15, as the Splunk rule does, so a pair that straddles two runs is still seen and a source that keeps going is reported again; incidents are grouped by source. H-AGT-017 is the 7-day hunt. Status: needs_validation.",
         "severity": "Medium",
         "tactics": [
           "Reconnaissance"
@@ -6259,7 +6259,7 @@
     {
       "name": "AGT baseline - identity operation envelope",
       "title": "identity operation envelope",
-      "description": "Per principal and operation, the 99th percentile of daily counts over 30 days. Feeds R-B-AGT-008 (port of tc7_saas bulk-access envelope: > 5x own p99). Source is the Entra audit feed from the Microsoft Cloud Services add-on; field names vary by add-on version, confirm with the discovery search at the bottom.",
+      "description": "Per principal and operation, the 99th percentile of daily counts over 30 days. Feeds R-B-AGT-008 (port of tc7_saas bulk-access envelope: > 5x own p99). Source is the Entra audit feed from the Microsoft Cloud Services add-on; field names vary by add-on version, confirm with the search in the COVERAGE / DISCOVERY block of this file.",
       "search": "index=<AAD_INDEX> sourcetype=<AAD_AUDIT_SOURCETYPE> earliest=-30d@d latest=@d\n| eval actor = lower(coalesce('properties.initiatedBy.user.userPrincipalName', 'initiatedBy.user.userPrincipalName', 'properties.initiatedBy.app.displayName', 'initiatedBy.app.displayName', 'properties.initiatedBy.app.servicePrincipalId', 'initiatedBy.app.servicePrincipalId', \"(unknown)\")), op = coalesce(operationName, 'properties.activityDisplayName', activityDisplayName, \"(unknown)\")\n| bin _time span=1d\n| stats count BY actor op _time\n| stats perc99(count) AS p99_daily dc(_time) AS days BY actor op\n| outputlookup agt_identity_op_envelope.csv",
       "earliest": "-30d@d",
       "latest": "now",
