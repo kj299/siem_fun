@@ -2558,12 +2558,60 @@ class MorpheusPortTests(unittest.TestCase):
             "R-C-AGT-003-M - New TLS client then regular calls to an LLM API"]
         search, description = keys["search"], keys["description"]
         self.assertIn("ja4_client_observations>=20", search)
-        self.assertIn("| join type=left max=1 community_id [search", search)
+        self.assertIn("| join type=left max=1 tenant_id community_id [search", search)
         self.assertIn("src_ip = coalesce(carried_src, src_ip), dst_ip = coalesce(carried_dst, dst_ip)", search)
         self.assertIn("| where t_flow >= t_tls - 120 AND t_flow <= t_tls + 3600", search)
         self.assertNotIn("flow_size_cv", search)
         for change in ("no flow_size_cv condition", "under 0.3 rather than 0.15"):
             self.assertIn(change, description)
+
+    @staticmethod
+    def _connection_join_problems(search):
+        """What is wrong with how a search over Morpheus's score events joins its records."""
+        flat = re.sub(r"\\\n", " ", search)
+        problems = []
+        for by in re.findall(r"\| join ((?:\w+=\S+ )*)([^\[|]*)\[", flat):
+            if "tenant_id" not in by[1].split():
+                problems.append(f"joins on {by[1].strip()} without tenant_id")
+        for inner in re.findall(r"\[search ([^\]]*)\]", flat):
+            if re.search(r"\b(?:first|last|earliest|latest)\((?:src|dst)_ip\)", inner):
+                if "flow_role=initiator" not in inner.split("|")[0].split():
+                    problems.append("takes a connection's ends from any of its records")
+            for by in re.findall(r"\| stats [^|]* BY ([^|]*)", inner):
+                if "tenant_id" not in by.split():
+                    problems.append(f"groups by {by.strip()} inside a join without tenant_id")
+        # Every field list on the way to a join has to carry its keys, or the join compares nulls.
+        for fields in re.findall(r"\| fields ([^|\]]*)", flat):
+            if "tenant_id" not in fields.split():
+                problems.append(f"drops tenant_id with fields {fields.strip()}")
+        last = re.findall(r"\| stats [^|]* BY ([^|]*)", flat)[-1]
+        if "| join " in flat and "tenant_id" not in last.split():
+            problems.append(f"reports by {last.strip()} without tenant_id")
+        return problems
+
+    def test_a_joined_rule_reads_the_openers_record_within_one_tenant(self):
+        """REGRESSION. A flow exporter may write two records for one connection, and the one for the
+        reply names the server as its source. R-C-AGT-003-M took the pair from whichever it met first,
+        so a reply met first sent the join looking for calls from the API to the host, and the rule
+        missed the match. It also joined on addresses alone, and two tenants may use the same private
+        ones. Morpheus fixed both in R-C-002 (kj299/Morpheus#188), the rule this one ports."""
+        joined = 0
+        for name, keys in conf_stanzas(read_asset("splunk-morpheus-native.conf")):
+            search = keys.get("search", "")
+            if "| join " not in search:
+                continue
+            joined += 1
+            self.assertEqual(self._connection_join_problems(search), [], name)
+        self.assertEqual(joined, 1, "R-C-AGT-003-M is the one rule here that joins two layers' records")
+
+    def test_the_native_file_names_the_fields_an_older_morpheus_lacks(self):
+        """dst_port and flow_role joined the layer 3 contract with kj299/Morpheus#188. The file says what each
+        rule does without them, and its field check looks for every one of them."""
+        text = read_asset("splunk-morpheus-native.conf")
+        note = text[text.index("# Field check before enabling."):]
+        for field in ("dst_port", "flow_role"):
+            self.assertIn(field, text[:text.index("# Field check before enabling.")], field)
+            self.assertRegex(note, r"search field IN \([^)]*\b%s\b" % field)
 
     def test_every_morpheus_rule_writes_what_chain_assembly_reads(self):
         """REGRESSION. The file said the TA's chain assembly search picks these rules up, and three
@@ -2653,7 +2701,8 @@ class StatsByNullTests(unittest.TestCase):
         "R-D-AGT-001-M": {"src_ip": "Morpheus score events are keyed on it"},
         "R-B-AGT-002-M": {"src_ip": "Morpheus score events are keyed on it", "dst_ip": "same", "flow_pair_key": "same"},
         "R-B-AGT-005-M": {"endpoint_host": "Morpheus score events are keyed on it"},
-        "R-C-AGT-003-M": {"src_ip": "Morpheus score events are keyed on it"},
+        "R-C-AGT-003-M": {"src_ip": "Morpheus score events are keyed on it",
+                          "tenant_id": "Morpheus's contract requires it on every score event (ENVELOPE_COLUMNS)"},
     }
 
     @classmethod

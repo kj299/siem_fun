@@ -251,8 +251,10 @@ holds four rules (R-D-AGT-001-M, R-B-AGT-002-M, R-B-AGT-005-M and
 R-C-AGT-003-M, the last after Morpheus's R-C-002) that read the per-layer
 score sourcetypes of Morpheus's `TA-morpheus-lineage` app instead of raw
 logs. Every field they read is one that app's Splunk contract
-(`python/morpheus/morpheus/utils/siem_sourcetypes.py`) requires, except
-`dst_port` on layer 3, which the file says to check first. They write to
+(`python/morpheus/morpheus/utils/siem_sourcetypes.py`) requires. Two on
+layer 3, `dst_port` and `flow_role`, are required since
+[kj299/Morpheus#188](https://github.com/kj299/Morpheus/pull/188), so the file
+says to check for them first on an older version. They write to
 `behavior_risk` with the fields the app's own "Chain assembly - cross-layer
 risk" search reads, `lineage_id` among them, so that search picks them up.
 
