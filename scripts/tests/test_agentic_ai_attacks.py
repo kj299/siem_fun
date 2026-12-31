@@ -2604,6 +2604,29 @@ class MorpheusPortTests(unittest.TestCase):
             self.assertEqual(self._connection_join_problems(search), [], name)
         self.assertEqual(joined, 1, "R-C-AGT-003-M is the one rule here that joins two layers' records")
 
+    def test_r_c_agt_003_m_wants_calls_that_start_after_the_new_client(self):
+        """REGRESSION. The rule took any regular call in the hour after a new TLS client, so a library update
+        under an agent that had been calling its API all day fired it. R-C-002 takes the first regular record
+        of the pair, and so does this rule now. The first record is only the first if something before the
+        handshake was read: with the calls read over the handshakes' own two hours, one at the start of them
+        has nothing behind it, and the running calls look new. An hour further back is not enough either: a library
+        update shows on one of the job's own calls, so the call before it is a whole period back. Two hours is the
+        longest period there is, since Morpheus calls nothing regular without twelve intervals in a day."""
+        keys = dict(conf_stanzas(read_asset("splunk-morpheus-native.conf")))[
+            "R-C-AGT-003-M - New TLS client then regular calls to an LLM API"]
+        search = re.sub(r"\\\n", " ", keys["search"])
+        calls = [inner for inner in re.findall(r"\[search ([^\]]*)\]", search) if "flow_interval_cv<" in inner]
+        self.assertEqual(len(calls), 1)
+        self.assertRegex(calls[0], r"\| stats [^|]*\bmin\(_time\) AS t_flow\b[^|]* BY tenant_id src_ip dst_ip\s*$")
+        minutes = SavedSearchScheduleTests._minutes
+        bounds = {name: re.search(r"(?<![.\w])%s=(\S+)" % name, calls[0]) for name in ("earliest", "latest")}
+        self.assertTrue(all(bounds.values()), "the calls are read over the handshakes' own window")
+        self.assertGreaterEqual(
+            minutes(bounds["earliest"].group(1)) - minutes(keys["dispatch.earliest_time"]), 24 * 60 // 12)
+        self.assertEqual(bounds["latest"].group(1), keys["dispatch.latest_time"])
+        # The handshakes keep the stanza's window: a bound typed into the main search would override it.
+        self.assertNotRegex(search[:search.index("[")], r"\bearliest=")
+
     def test_the_native_file_names_the_fields_an_older_morpheus_lacks(self):
         """dst_port and flow_role joined the layer 3 contract with kj299/Morpheus#188. The file says what each
         rule does without them, and its field check looks for every one of them."""
