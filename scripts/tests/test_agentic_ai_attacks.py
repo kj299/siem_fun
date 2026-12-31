@@ -2609,7 +2609,9 @@ class MorpheusPortTests(unittest.TestCase):
         under an agent that had been calling its API all day fired it. R-C-002 takes the first regular record
         of the pair, and so does this rule now. The first record is only the first if something before the
         handshake was read: with the calls read over the handshakes' own two hours, one at the start of them
-        has nothing behind it, and the running calls look new. So the calls are read from an hour further back."""
+        has nothing behind it, and the running calls look new. An hour further back is not enough either: a library
+        update shows on one of the job's own calls, so the call before it is a whole period back. Two hours is the
+        longest period there is, since Morpheus calls nothing regular without twelve intervals in a day."""
         keys = dict(conf_stanzas(read_asset("splunk-morpheus-native.conf")))[
             "R-C-AGT-003-M - New TLS client then regular calls to an LLM API"]
         search = re.sub(r"\\\n", " ", keys["search"])
@@ -2620,7 +2622,7 @@ class MorpheusPortTests(unittest.TestCase):
         bounds = {name: re.search(r"(?<![.\w])%s=(\S+)" % name, calls[0]) for name in ("earliest", "latest")}
         self.assertTrue(all(bounds.values()), "the calls are read over the handshakes' own window")
         self.assertGreaterEqual(
-            minutes(bounds["earliest"].group(1)) - minutes(keys["dispatch.earliest_time"]), 60)
+            minutes(bounds["earliest"].group(1)) - minutes(keys["dispatch.earliest_time"]), 24 * 60 // 12)
         self.assertEqual(bounds["latest"].group(1), keys["dispatch.latest_time"])
         # The handshakes keep the stanza's window: a bound typed into the main search would override it.
         self.assertNotRegex(search[:search.index("[")], r"\bearliest=")
