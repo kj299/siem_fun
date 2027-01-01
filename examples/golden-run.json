@@ -1,12 +1,12 @@
 {
   "_comment": "Written by scripts/record_golden_run.py after a model run of every fixture. The validator compares these LF-normalised sha256 hashes to the tree and prints a NOTICE naming any file changed since. Do not edit by hand.",
-  "date": "2026-12-30",
+  "date": "2027-01-01",
   "method": "agents",
   "result": "22 of 22",
   "files": {
     "examples/golden-prompts.md": "8d33412a4e5bed27dfc2d27f9bc1d63e89a3be0880f445aa0f4f938aa645760b",
-    "splunk-data-dictionary-builder/SKILL.md": "d8ab29f6fba181662f6a860c91c33b3805f6695f9f0c00d248bb97f27a715e64",
-    "splunk-data-dictionary-builder/references/workflow.md": "b904da64d85d74d210f9d22d98aa5d0e2cd48e18d265f9479c2e2551e32fdab5",
+    "splunk-data-dictionary-builder/SKILL.md": "dd0091adc4b8a11f9844fe2ed6df9228bb2bbecfa395f7a718e9efa7bae643e5",
+    "splunk-data-dictionary-builder/references/workflow.md": "63f4f79f96e3643f38ab2d0e03c0a5cad0a43df0817b603a740b808f9878f1bd",
     "splunk-enrichment-query-builder/SKILL.md": "27aac22d531102030e133f935e0333c40ec73dbe28c783951ced3a6799339ab3",
     "splunk-enrichment-query-builder/references/greynoise-integration.md": "5533083459745854e3f8adf8bfefdad9478c82c918d5e7d6c159d97fb2f7779e",
     "splunk-enrichment-query-builder/references/multi-index-patterns.md": "7433f29ae0412f732aad113cc12b95e1ef93319a3ec760f816e090241fe128d9",

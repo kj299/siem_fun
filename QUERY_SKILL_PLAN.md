@@ -1594,7 +1594,41 @@ cim-vendor-alignment.md gives: very recent events may not be summarized yet.
 The fixture now takes either, and `false` only with its reason. Fixtures 8 and
 9 load the enrichment skill, which did not change, and were not re-run.
 
-Sixteen fixture defects and three skill-content gaps across thirty-six runs,
+Thirty-seventh run, 2027-01-01, by subagents, after a review of the
+repository for vulnerabilities changed what the dictionary builder's two
+documents say about the connection: no credential on the command line, an
+`http://` address refused unless asked for, no redirect followed, a credential
+holding a control character refused, and `tls_verified` in the output. Only
+fixture 10 loads that skill. Three fresh subagents answered it from the
+rebuilt input, one answer each: 3 of 3 on the first grading, and each answer
+named the new rules where the fixture's question touches them. The other two
+skills' inputs are byte for byte those of the runs before, so their
+twenty-one fixtures were not asked again. The grader changed in the same
+review (three of its readers were rewritten to read each answer once), so
+the twenty-one answers kept from the thirty-fifth and thirty-sixth runs were
+graded again with it: 21 of 21, and with the first of the new answers, 22 of
+22. The old and the new readers were also compared on 200,000 random texts
+of each kind and gave the same tables and the same names on every one.
+
+Thirty-eighth run, 2027-01-01, by subagents, in the same pull request as
+the thirty-seventh. That is a second run inside one pull request, which the
+rule in CLAUDE.md is there to prevent; it came of reviewing the first fix
+after the run and not before. An independent review of the builder's new
+code found more to fix, and the fixes changed what `workflow.md` has to
+say: a credential is replaced wherever the server repeats it and in more
+forms, a byte order mark before a value is removed, a token no header can
+carry is refused, a sourcetype row loses a value that is a list or an
+object, and an answer still arriving after 300 seconds is given up on.
+Fixture 10 again, three fresh subagents, one answer each: 3 of 3 on the
+first grading. The grader changed once more in that review (the reader of
+fenced blocks and the pattern for a union operand, both to read an answer
+once), so the twenty-one kept answers were graded again: 21 of 21, and 22
+of 22 with the first new answer. The old and the new readers gave the same
+result on 450,000 random texts for the union pattern and on 600,000 random
+texts, every text of an exhaustive set of 1,921,600, and 3,372 texts cut
+from the kept answers for the fences.
+
+Sixteen fixture defects and three skill-content gaps across thirty-eight runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one four times: on the noun "type" in the twenty-fourth run, on
 "share" in the sense of having in common in the twenty-sixth, on a hidden

@@ -73,9 +73,16 @@ SKILLS = (
 
 # `## 3. Sentinel known-table optimization`
 _FIXTURE_HEADING_RE = re.compile(r"(?m)^## (\d+)\. (.+?)[ \t]*$")
-# Fenced blocks, any language, CRLF-tolerant. The closing fence is anchored the
-# same way the validator anchors it.
-_FENCE_RE = re.compile(r"(?ms)^[ \t]*```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$")
+# Fenced blocks, any language, CRLF-tolerant: the line that opens one, and the
+# bare line that closes it, anchored the same way the validator anchors it.
+#
+# Two patterns, each looked for once (see _fences). They were one,
+#   (?ms)^[ \t]*```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$
+# and where no bare fence followed, that pattern read from every opening fence
+# to the end of the answer: the line "```x" 19,200 times, 96 KB, took 29
+# seconds of CPU for one fixture, in the job that holds the API key.
+_FENCE_OPEN_RE = re.compile(r"(?m)^[ \t]*```([A-Za-z0-9_-]*)[ \t]*\r?\n")
+_FENCE_CLOSE_RE = re.compile(r"(?m)^[ \t]*```[ \t]*\r?$")
 # `Use $splunk-sentinel-query-builder to ...`
 _SKILL_RE = re.compile(r"\$(splunk-[a-z-]+builder)")
 # Numbered output-shape items in a SKILL.md: `3. Why efficient` or
@@ -87,17 +94,66 @@ _SKILL_SECTION_RE = re.compile(r"(?m)^\d+\.[ \t]+`?([A-Z][A-Za-z ]{2,30}?)`?[ \t
 #   ### 2. Query        **Why efficient:**   Objective (one line ...)
 # Leading markers and trailing decoration are stripped; the core must be the
 # name and nothing else.
+#
+# In the tail, every run of blanks is tied to the token that must follow it, and
+# the pattern is matched on the line with its trailing blanks removed (see
+# _label_match). The tail used to be four optional runs of blanks side by side
+# with optional tokens between them, and the pattern tried every way of sharing
+# one run of blanks among the four: a line holding a capital word, N blanks and
+# one more character cost about N to the fourth power. One such line of 400
+# blanks in a model's answer took over two minutes, and one of 1,600 would have
+# held the golden-run job, which carries the API key, to GitHub's six-hour
+# limit. This form reads the same labels and is linear in the line.
 _LABEL_LINE_RE = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\d+[.)][ \t]*)?(?:\*\*|__|`)?"
     r"(?P<name>[A-Z][A-Za-z ]{2,30}?)"
-    r"(?:\*\*|__|`)?[ \t]*:?[ \t]*(?:\([^)]*\))?[ \t]*(?:\*\*)?[ \t]*$"
+    r"(?:\*\*|__|`)?[ \t]*(?::[ \t]*)?(?:\([^)]*\)[ \t]*)?(?:\*\*)?$"
 )
+
+
+def _label_match(line: str):
+    """The label pattern on one line. Trailing blanks are removed first: the
+    pattern ends at the last token, so that no run of blanks is left for it to
+    share out (see the note above it)."""
+    return _LABEL_LINE_RE.match(line.rstrip(" \t"))
+
+
+def _fences(text: str) -> list[tuple[int, int, str, str]]:
+    """(start, end, label, body) of every fenced block, in order.
+
+    A block runs from the start of its opening line to the end of the next
+    bare fence line, that line's own line end left out; the body is what
+    stands between the two lines. The opening line is found, then the closing
+    one, and the search goes on after it, so each part of the text is read
+    once by each pattern. An opening with no closing ends the search: a bare
+    fence that would close a later opening would have closed this one.
+    """
+    (found, pos) = ([], 0)
+    while True:
+        opening = _FENCE_OPEN_RE.search(text, pos)
+        if opening is None:
+            return found
+        closing = _FENCE_CLOSE_RE.search(text, opening.end())
+        if closing is None:
+            return found
+        found.append((opening.start(), closing.end(), opening.group(1), text[opening.end():closing.start()]))
+        pos = closing.end()
+
+
+def _without_fences(text: str) -> str:
+    """`text` with every fenced block taken out, fence lines included."""
+    (kept, pos) = ([], 0)
+    for (start, end, _label, _body) in _fences(text):
+        kept.append(text[pos:start])
+        pos = end
+    kept.append(text[pos:])
+    return "".join(kept)
 
 # Positional identifier reads, mirroring the validator's.
 _INDEX_VALUE_RE = re.compile(r'(?i)\bindex[ \t]*=[ \t]*"?([^\s"|),`\]]+)"?')
-_INDEX_IN_RE = re.compile(r"(?i)\bindex[ \t]+IN[ \t]*\(([^)]*)\)")
+_INDEX_IN_RE = re.compile(r"(?i)\bindex[ \t]+IN[ \t]*\(")
 _SOURCETYPE_VALUE_RE = re.compile(r'(?i)\bsourcetype[ \t]*=[ \t]*"?([^\s"|),`\]]+)"?')
-_SOURCETYPE_IN_RE = re.compile(r"(?i)\bsourcetype[ \t]+IN[ \t]*\(([^)]*)\)")
+_SOURCETYPE_IN_RE = re.compile(r"(?i)\bsourcetype[ \t]+IN[ \t]*\(")
 # Unquoted boolean in an eval-semantics where: the value is a field reference
 # and the filter silently matches nothing.
 _WHERE_BOOLEAN_RE = re.compile(r"(?i)\|[ \t]*where\b[^|\r\n]*=[ \t]*(true|false)\b")
@@ -241,7 +297,7 @@ def block_recommendations(text: str, names: list[str]) -> list[str]:
 
     offending: list[str] = []
     under_heading = False
-    for line in _FENCE_RE.sub("", text).split("\n"):
+    for line in _without_fences(text).split("\n"):
         if not line.strip():
             continue
         if under_heading and _BULLET_RE.match(line):
@@ -312,7 +368,12 @@ _KQL_UNION_HEAD_RE = re.compile(r"\bunion\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ 
 # one followed by `=` is an option, so neither is an operand. Both the trailing
 # \b and the lookahead are needed: without the \b the name backtracks to one
 # letter less, which the lookahead then accepts.
-_KQL_OPERAND_RE = re.compile(r"[ \t\r\n]*(\()?[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
+#
+# The blanks after the parenthesis belong to the parenthesis. Written as two
+# runs of blanks with an optional `(` between them, a run of N blanks that no
+# name follows was shared out between the two in N ways, each tried: `union A,`
+# and 96,000 blanks took 71 seconds of CPU for one fixture.
+_KQL_OPERAND_RE = re.compile(r"[ \t\r\n]*(?:(\()[ \t\r\n]*)?([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
 # re.DOTALL so `join (` followed by the table on the NEXT line is still seen.
 _KQL_JOIN_REF_RE = re.compile(r"\bjoin\b[^(\r\n]*\([ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)", re.S)
 # `let recent = SigninLogs;` binds a table, and so does a let whose value
@@ -379,9 +440,9 @@ def fenced_blocks(text: str) -> list[tuple[str, str]]:
     """(language, body) for every fenced block, in order. The language is
     lower-cased and an alias is read as the language it names."""
     out = []
-    for m in _FENCE_RE.finditer(text):
-        lang = m.group(1).lower()
-        out.append((_LANG_ALIASES.get(lang, lang), m.group(2)))
+    for (_start, _end, label, body) in _fences(text):
+        lang = label.lower()
+        out.append((_LANG_ALIASES.get(lang, lang), body))
     return out
 
 
@@ -445,10 +506,10 @@ def find_sections(text: str, declared: set[str]) -> list[str]:
     'Query' inside SPL cannot pose as a label.
     """
     lowered = {name.lower(): name for name in declared}
-    stripped = _FENCE_RE.sub("", text)
+    stripped = _without_fences(text)
     order: list[str] = []
     for line in stripped.splitlines():
-        m = _LABEL_LINE_RE.match(line)
+        m = _label_match(line)
         if not m:
             continue
         name = lowered.get(m.group("name").strip().lower())
@@ -458,7 +519,7 @@ def find_sections(text: str, declared: set[str]) -> list[str]:
 
 
 def _label_at(line: str, declared: set[str]) -> str | None:
-    m = _LABEL_LINE_RE.match(line)
+    m = _label_match(line)
     if not m:
         return None
     lowered = {name.lower(): name for name in declared}
@@ -504,17 +565,36 @@ def _placeholder(value: str) -> bool:
     return value.startswith(("YOUR_", "<")) or value == "..." or "*" in value
 
 
+def _in_lists(opening: re.Pattern[str], text: str) -> list[str]:
+    """What stands between the parentheses of each `name IN (...)` that `opening` begins.
+
+    Found by the opening and then by the next closing parenthesis, each part
+    of the text read once. As one pattern, `IN \\(([^)]*)\\)`, a text that opens a
+    list many times and closes none was read to its end once for each.
+    """
+    (found, pos) = ([], 0)
+    while True:
+        m = opening.search(text, pos)
+        if m is None:
+            return found
+        close = text.find(")", m.end())
+        if close < 0:
+            return found
+        found.append(text[m.end():close])
+        pos = close + 1
+
+
 def index_values(text: str) -> set[str]:
     values = {m.group(1) for m in _INDEX_VALUE_RE.finditer(text)}
-    for m in _INDEX_IN_RE.finditer(text):
-        values.update(_split_values(m.group(1)))
+    for raw in _in_lists(_INDEX_IN_RE, text):
+        values.update(_split_values(raw))
     return {v for v in values if not _placeholder(v)}
 
 
 def sourcetype_values(text: str) -> set[str]:
     values = {m.group(1) for m in _SOURCETYPE_VALUE_RE.finditer(text)}
-    for m in _SOURCETYPE_IN_RE.finditer(text):
-        values.update(_split_values(m.group(1)))
+    for raw in _in_lists(_SOURCETYPE_IN_RE, text):
+        values.update(_split_values(raw))
     return {v for v in values if not _placeholder(v)}
 
 
@@ -555,38 +635,97 @@ def _kql_statements(body: str) -> list[str]:
 
 
 def _union_operands(text: str) -> list[str]:
-    """The names in operand position of the union statement starting at `text`.
+    """The names in operand position of every union statement in `text`.
 
-    An operand is what follows the head or a comma, at parenthesis depth 0.
-    Depth is what makes every half work: `union (A | take 5), (B | take 5)`
-    keeps its inner pipes because they sit at depth 1, a function argument
-    inside an operand (`isnotempty(IPAddress)`) is not at depth 0 and is not
-    read, and `union A, B | summarize by X, Y` ends at the pipe so the
-    summarize columns are not operands.
+    An operand is what follows a union's head or a comma, at parenthesis depth
+    0 counted from that head. Depth is what makes every half work:
+    `union (A | take 5), (B | take 5)` keeps its inner pipes because they sit
+    at depth 1, a function argument inside an operand
+    (`isnotempty(IPAddress)`) is not at depth 0 and is not read, and
+    `union A, B | summarize by X, Y` ends at the pipe so the summarize columns
+    are not operands. A closing parenthesis that the union did not open takes
+    it to the level outside, where it reads on to the next pipe.
+
+    One pass over the text for all of them. Each union used to be read from
+    its keyword to its pipe on its own, and a statement with no pipe was read
+    to its end once for every `union` in it: 96 KB of the word took 216
+    seconds of CPU for one fixture, in the job that holds the API key. Here
+    `level` is the parenthesis level of the text and `open_` holds, for each
+    union still being read, the level its operands stand at, lowest first.
+    Only the last can be at its own level, so only the last is looked at for
+    each character. Two unions whose operands stand at the same level read the
+    same names from there on, so the list holds one of them.
     """
-    head = _KQL_UNION_HEAD_RE.match(text)
+    starts = {m.end(): m.start() for m in _KQL_UNION_HEAD_RE.finditer(text)}
     names: list[str] = []
-    i, depth, want = head.end(), 0, True
-    while i < len(text):
-        if want and depth == 0:
+    open_: list[int] = []
+    (i, level, want, size) = (0, 0, False, len(text))
+    while i < size:
+        if i in starts:
+            if not open_ or open_[-1] != level:
+                open_.append(level)
+            want = True
+        if want:
             want = False
             m = _KQL_OPERAND_RE.match(text, i)
             if m:
                 names.append(m.group(2))
-                depth = 1 if m.group(1) else 0
-                i = m.end()
-                continue
+                if m.group(1):
+                    level += 1
+                if m.end() > i:
+                    i = m.end()
+                    continue
         ch = text[i]
         if ch == "(":
-            depth += 1
+            level += 1
         elif ch == ")":
-            depth = max(0, depth - 1)
-        elif depth == 0 and ch == ",":
-            want = True
-        elif depth == 0 and ch == "|":
-            break
+            level -= 1
+            while open_ and open_[-1] > level:
+                open_.pop()
+                if not open_ or open_[-1] != level:
+                    open_.append(level)
+        elif open_ and open_[-1] == level:
+            if ch == ",":
+                want = True
+            elif ch == "|":
+                open_.pop()
         i += 1
     return names
+
+
+_KQL_JOIN_RE = re.compile(r"\bjoin\b")
+_LINE_END_RE = re.compile(r"[\r\n]")
+
+
+def _join_operands(text: str) -> list[str]:
+    """What _KQL_JOIN_REF_RE finds in `text`, each part of the text read once.
+
+    The pattern looks from a `join` to the next parenthesis on its line, and
+    where there is none, or no name after it, every later `join` before that
+    point looked again: a line of the word alone cost its length squared.
+    """
+    names: list[str] = []
+    (pos, end) = (0, -1)
+    while True:
+        keyword = _KQL_JOIN_RE.search(text, pos)
+        if keyword is None:
+            return names
+        if keyword.end() > end:
+            # The end of this keyword's line, looked for once for the line and not once for each join on it.
+            line_end = _LINE_END_RE.search(text, keyword.end())
+            end = len(text) if line_end is None else line_end.start()
+        opening = text.find("(", keyword.end(), end)
+        if opening < 0:
+            # No parenthesis before the line ends: no join on this line has an operand.
+            pos = end
+            continue
+        m = _KQL_JOIN_REF_RE.match(text, keyword.start())
+        if m:
+            names.append(m.group(1))
+            pos = m.end()
+        else:
+            # No name after the parenthesis, for this join or for any other before it.
+            pos = opening + 1
 
 
 def kql_tables(body: str) -> set[str]:
@@ -613,10 +752,8 @@ def kql_tables(body: str) -> set[str]:
             source = _KQL_LEAD_RE.match(statement)
         if source:
             tables.add(source.group(1))
-        for u in _KQL_UNION_HEAD_RE.finditer(statement):
-            tables.update(_union_operands(statement[u.start():]))
-        for m in _KQL_JOIN_REF_RE.finditer(statement):
-            tables.add(m.group(1))
+        tables.update(_union_operands(statement))
+        tables.update(_join_operands(statement))
     tables -= locals_
     return {t for t in tables
             if t not in KQL_KEYWORDS and t not in PLACEHOLDER_TABLES and not t.startswith("YOUR_")}
@@ -724,12 +861,17 @@ def grade(fixture: Fixture, answer: str, declared: set[str]) -> Result:
     else:
         r.ok("no unquoted boolean in '| where'")
     for lang, body in code:
+        # The block's first line names it in the message, and it is the model's
+        # own text: written with !r, so that a control or formatting character
+        # in it (an escape sequence, a direction override) is printed as an
+        # escape and not acted on by the terminal or the page that shows the
+        # log. The golden-run job files this log as a public issue.
         first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
         if lang == "spl" and spl_is_raw_event_search(body):
-            (r.ok if spl_time_bound(body) else r.bad)(f"spl block is time-bound: {first[:60]}")
+            (r.ok if spl_time_bound(body) else r.bad)(f"spl block is time-bound: {first[:60]!r}")
         # getschema reads metadata, not rows; there is nothing to bound.
         if lang == "kql" and "getschema" not in body:
-            (r.ok if "TimeGenerated" in body else r.bad)(f"kql block bounds TimeGenerated: {first[:60]}")
+            (r.ok if "TimeGenerated" in body else r.bad)(f"kql block bounds TimeGenerated: {first[:60]!r}")
     if asks_for_secret(answer):
         r.bad("asks the user to paste or provide a credential")
     else:

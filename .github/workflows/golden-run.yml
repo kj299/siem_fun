@@ -52,6 +52,19 @@ jobs:
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
       && github.event.workflow_run.head_branch == github.event.repository.default_branch }}
     runs-on: ubuntu-latest
+    # This job holds the API key, and what it reads is a model's answers. With
+    # no limit of its own a step that never ends holds the runner, and the key
+    # in its environment, for GitHub's six hours: until 2027-01-01 one line of
+    # blanks in an answer could keep the grader busy that long.
+    #
+    # The number is an estimate, not a measurement: no run against the API had
+    # been timed here when it was written, because the secret was not yet set.
+    # The run asks 22 fixtures one after another for at most 16,000 tokens
+    # each; the answers that subagents wrote to the same fixtures were a few
+    # thousand characters. A run cut off here fails the job and opens no issue
+    # and no pull request. Read the first real run's duration and set this to
+    # a few times that.
+    timeout-minutes: 60
     # contents: write is for the marker branch, never main (see above).
     permissions:
       contents: write
@@ -72,8 +85,19 @@ jobs:
       # One version of each package, each file checked against its digest:
       # this job holds the API key, so it must not run whatever was released
       # last. Dependabot proposes updates (.github/dependabot.yml).
+      #
+      # Built packages only. The lock file lists the digest of each package's
+      # source archive too, and installing from one runs that package's build
+      # script on this runner, digest or no digest. With --only-binary a
+      # package that has no built file for this runner fails the install here
+      # (and first in the `python` job of the pull request that moved it).
+      #
+      # A block, not `run: pip ...` on one line: ":all: " holds a colon and a
+      # blank, which YAML reads as a key inside a plain value, and the whole
+      # file then fails to parse.
       - name: Install anthropic SDK
-        run: pip install --disable-pip-version-check --require-hashes -r .github/golden-run/requirements.txt
+        run: |
+          pip install --disable-pip-version-check --only-binary :all: --require-hashes -r .github/golden-run/requirements.txt
 
       # Captured rather than let fail outright: a graded fixture failure
       # (exit 1) is expected data this job reports on below, not an
@@ -106,15 +130,53 @@ jobs:
       # failed on a fixture that contradicted the skill and a few found a real
       # gap in the skill's content -- read the relevant SKILL.md and reference
       # file before deciding which this is.
+      #
+      # The log holds lines of a model's answers, and the issue is public: as
+      # plain markdown a line of it could name a user, who is then notified, or
+      # show a link or an image. It goes inside a code block, where GitHub
+      # reads nothing. The block is fenced with tildes, one more than the
+      # longest run of tildes anywhere in the log and never fewer than three:
+      # a fence is closed only by a line of at least as many of the same
+      # character, so no line of the log can close it. A test runs this step
+      # with a log written to close it (test_record_golden_run.py).
+      #
+      # The fence is counted in a copy of the log with its NUL bytes removed,
+      # and that copy is what the issue holds. The shell drops a NUL from
+      # anything it substitutes, so two runs of two tildes with one between
+      # them were counted as two runs and written as one of four.
+      #
+      # The body is written to a file and gh is given the file's name. Given
+      # as an argument, a log over 131,072 bytes was more than the kernel
+      # passes to a program: gh was not started, the step failed and no issue
+      # named the failure. One answer that invents enough index names makes a
+      # log that long. GitHub takes 65,536 characters in an issue, so of a
+      # longer log only the last 20,000 bytes are filed, where the summary
+      # line is and the fixtures graded last, and the issue says that the
+      # start was left out and where the whole log is. Not 60,000: each of
+      # the two fences is one longer than the longest run of tildes in what
+      # is kept, so a log that ends in tildes makes a body of three times
+      # the bytes kept. The title is the last line of what is filed, cut to
+      # 200 characters: GitHub takes 256 in a title.
       - name: Open an issue naming the failure
         if: ${{ !cancelled() && steps.golden_run.outputs.status == '1' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          summary=$(tail -n 1 golden-run-output.log)
+          tr -d '\000' < golden-run-output.log > golden-run-whole.log
+          keep=20000
+          tail -c "$keep" golden-run-whole.log > golden-run-issue.log
+          summary=$(tail -n 1 golden-run-issue.log | cut -c 1-200)
+          fence=$(python3 -c 'import re, sys; runs = re.findall("~+", open(sys.argv[1], encoding="utf-8", errors="replace").read()); print("~" * max(3, 1 + max(map(len, runs), default=0)))' golden-run-issue.log)
+          {
+            printf 'Scheduled run of scripts/run_golden_prompts.py found a failing fixture.\nRead the relevant SKILL.md and reference file before deciding what is at\nfault: most failed runs so far failed on a fixture that contradicted the\nskill, and a few found a real gap in the skill (see QUERY_SKILL_PLAN.md).\nThis job does not fix or propose anything; examples/golden-run.json was left untouched.\n\n'
+            if [ "$(wc -c < golden-run-whole.log)" -gt "$keep" ]; then
+              printf 'The log is too long for an issue, so its start was left out: what follows is its last %s bytes,\nwhich may begin partway through a line. The whole log is in the run:\n%s\n\n' "$keep" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            fi
+            printf '%s\n%s\n%s\n' "$fence" "$(cat golden-run-issue.log)" "$fence"
+          } > golden-run-issue-body.md
           gh issue create \
             --title "Golden-run check (CI): ${summary}" \
-            --body "$(printf 'Scheduled run of scripts/run_golden_prompts.py found a failing fixture.\nRead the relevant SKILL.md and reference file before deciding what is at\nfault: most failed runs so far failed on a fixture that contradicted the\nskill, and a few found a real gap in the skill (see QUERY_SKILL_PLAN.md).\nThis job does not fix or propose anything; examples/golden-run.json was left untouched.\n\n%s\n' "$(cat golden-run-output.log)")"
+            --body-file golden-run-issue-body.md
 
       - name: Fail the job on a graded fixture failure
         if: ${{ !cancelled() && steps.golden_run.outputs.status == '1' }}

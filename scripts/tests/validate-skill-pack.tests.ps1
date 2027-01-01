@@ -970,6 +970,71 @@ try {
         Assert-Equal 1 $script:notices.Count "an empty files map is a valid marker that records nothing"
     }
 
+    Write-Host "Credential shapes" -ForegroundColor Cyan
+
+    # The names of the shapes found in a text, by the operator the validator's
+    # scan applies to every tracked file. The scan itself is in the validator's
+    # body, which -FunctionsOnly does not run; mutation-check.py commits each
+    # shape to a scratch copy and runs the whole validator on it.
+    function Get-CredentialShapeNames {
+        param([string]$Text)
+        $names = @()
+        foreach ($secret in $script:secretPatterns) {
+            if ($Text -match $secret.Pattern) {
+                $names += $secret.Name
+            }
+        }
+        return , $names
+    }
+
+    # Every credential below is written in pieces, and is made up: this file is
+    # tracked, and whole it would be reported by the check it tests.
+    $anthropicKey = 'sk-' + 'ant-' + 'api03-' + ('a1B2c3D4' * 12)
+    $fineGrainedToken = 'github' + '_pat_' + ('A1b2C3d4E5f' * 2) + '_' + ('0aB' * 20)
+
+    Test-Case "an Anthropic API key is a credential shape" {
+        # REGRESSION: the scan knew five shapes and this was not one of them,
+        # though it is the credential the golden-run workflow holds. Written as
+        # a key, or as the line of an env file, it was committed unreported.
+        Assert-Equal @("an Anthropic API key") (Get-CredentialShapeNames $anthropicKey)
+        Assert-Equal @("an Anthropic API key") (Get-CredentialShapeNames "ANTHROPIC_API_KEY=$anthropicKey`n")
+        Assert-Equal @("an Anthropic API key") (Get-CredentialShapeNames ('x-api-key: sk-' + 'ant-' + 'admin01-' + ('Zz9_-' * 10)))
+    }
+
+    Test-Case "a fine-grained GitHub token is a credential shape" {
+        # REGRESSION: the GitHub pattern reads the classic prefixes (ghp_ and
+        # its four siblings). A fine-grained token begins github_pat_ and
+        # matched nothing.
+        Assert-Equal @("a fine-grained GitHub token") (Get-CredentialShapeNames $fineGrainedToken)
+        Assert-Equal @("a fine-grained GitHub token") (Get-CredentialShapeNames "GH_TOKEN: `"$fineGrainedToken`"`r`n")
+    }
+
+    Test-Case "a sentence that names a credential's prefix is not a credential" {
+        # High precision is the point of the list: a check that fires on the
+        # documents that discuss credentials is switched off, not fixed.
+        foreach ($text in @(
+                'Anthropic keys begin sk-ant-api03- and are about a hundred characters long.',
+                'export ANTHROPIC_API_KEY=sk-ant-...',
+                'ANTHROPIC_API_KEY=replace-with-your-key',
+                'A fine-grained token begins github_pat_ where a classic one begins ghp_.',
+                'GH_TOKEN=github_pat_<your token>',
+                'the secret named ANTHROPIC_API_KEY, never a workflow literal')) {
+            # Assign before counting: the function returns ', $names', and @()
+            # around that call wraps the empty array into an array of one.
+            $found = Get-CredentialShapeNames $text
+            Assert-Equal 0 $found.Count "reported as a credential: $text"
+        }
+    }
+
+    Test-Case "each credential shape has a name and a pattern, and no two share a name" {
+        $names = @($script:secretPatterns | ForEach-Object { $_.Name })
+        Assert-True ($names.Count -ge 7) "expected at least seven shapes, got $($names.Count)"
+        Assert-Equal $names.Count @($names | Select-Object -Unique).Count "two shapes carry one name"
+        foreach ($secret in $script:secretPatterns) {
+            Assert-True (-not [string]::IsNullOrWhiteSpace($secret.Pattern)) "no pattern for $($secret.Name)"
+        }
+    }
+
     Write-Host "Shared rule corpus" -ForegroundColor Cyan
 
     # The half of shared-rule-cases.json this tool is responsible for. The

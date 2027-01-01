@@ -13,8 +13,12 @@ watched set is a rule, so a new reference file is watched without anyone
 editing a list.
 
 WorkflowTests reads the workflows as text: every action pinned to a commit, the
-locked packages, the one PowerShell module version, Dependabot's waiting period
-and no push to `main`.
+locked packages installed from built files only, the one PowerShell module
+version, Dependabot's waiting period, no push to `main`, a read-only token for
+the validate workflow and a time limit on the job that holds the API key. One
+step is also run: the one that files a failed run's log as an issue, with a log
+written to break out of the code block it is filed in, and with one longer than
+a program may be given as an argument or an issue may hold.
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -404,6 +409,9 @@ class WorkflowTests(unittest.TestCase):
             for line in self.INSTALLS.findall(self._code(text)):
                 pip.append(line)
                 self.assertIn("--require-hashes -r .github/golden-run/requirements.txt", line, name)
+                # Built files only. The lock file holds the digest of each source archive as well, and
+                # installing from one runs the package's build script, in the job that holds the API key.
+                self.assertIn(" --only-binary :all: ", line, name)
 
             for line in self.MODULE.findall(self._code(text)):
                 modules.append(line)
@@ -485,6 +493,278 @@ class WorkflowTests(unittest.TestCase):
         # One file is staged by name. `git add -A` or `git commit -a` would carry whatever else the run left
         # in the checkout into the proposal.
         self.assertIsNone(re.search(r"git\s+add\s+(?:-A|--all|\.)(?:\s|$)|git\s+commit\s+-\w*a", text))
+
+    def test_the_validate_workflow_is_handed_a_token_that_can_only_read(self):
+        # REGRESSION: validate.yml named no permissions, so each job's token had the repository's default, which
+        # can be write access to everything, while the jobs run a pull request's own tests and install its lock
+        # file. They check the repository out and write nowhere.
+        code = self._code(self._texts()["validate.yml"])
+        block = re.search(r"(?m)^permissions:[ \t]*\n((?:[ \t]+\S[^\n]*\n)+)", code)
+        self.assertIsNotNone(block, "validate.yml names no permissions for its token")
+        granted = dict(re.fullmatch(r"[ \t]+([\w-]+):[ \t]*([\w-]+)[ \t]*", line).groups()
+                       for line in block.group(1).rstrip("\n").split("\n"))
+        self.assertEqual(granted, {"contents": "read"})
+        # A job may name its own, which replace the ones above for that job.
+        self.assertIsNone(re.search(r"(?m)^[ \t]+[\w-]+:[ \t]*write\b", code))
+        self.assertEqual(len(re.findall(r"(?m)^[ \t]*permissions:", code)), 1)
+
+    def test_the_job_that_holds_the_api_key_has_a_time_limit(self):
+        # REGRESSION: with none, a step that never ended held the runner and the key for GitHub's six hours,
+        # and one line of a model's answer could keep the grader busy that long (see the grader's own test).
+        code = self._code(self._texts()["golden-run.yml"])
+        self.assertIn("ANTHROPIC_API_KEY", code)
+        limits = re.findall(r"(?m)^    timeout-minutes:[ \t]*(\d+)[ \t]*$", code)
+        self.assertEqual(len(limits), 1, "golden-run.yml has one job and it must name its limit")
+        self.assertLessEqual(int(limits[0]), 60)
+
+    KEY_LINE = re.compile(r"(?:- )?[\w.-]+:(?:[ \t]+(.*))?")
+    BLOCK_HEADER = re.compile(r"[|>][+-]?[0-9]?[ \t]*(?:#.*)?")
+
+    def _colons_in_plain_values(self, text):
+        """(line number, line) for each `key: value` line whose value is written plain, neither quoted
+        nor as a block, and holds a colon followed by a blank or ending the value. YAML reads that
+        colon as a second key and refuses the whole file. Nothing else here parses a workflow, there
+        being no YAML reader in the standard library, so a file GitHub cannot read passes every test
+        that reads it as text. The body of a block (`run: |`) is the shell's, not YAML's, and is
+        skipped."""
+        (found, block) = ([], None)
+
+        for (number, line) in enumerate(text.split("\n"), 1):
+            stripped = line.strip()
+            indent = len(line) - len(line.lstrip())
+
+            if (block is not None):
+                if (not stripped or indent > block):
+                    continue
+                block = None
+
+            key = self.KEY_LINE.fullmatch(stripped)
+
+            if (stripped.startswith("#") or not key):
+                continue
+
+            value = (key.group(1) or "").split(" #")[0]
+
+            if (self.BLOCK_HEADER.fullmatch(value)):
+                block = indent
+            elif (value[:1] not in ("\"", "'", "[", "{") and re.search(r":(?:[ \t]|$)", value)):
+                found.append((number, stripped))
+
+        return found
+
+    def test_no_plain_value_holds_a_colon_yaml_would_read_as_a_key(self):
+        # Written when `run: pip install ... --only-binary :all: --require-hashes ...` on one line made
+        # golden-run.yml unreadable and every test stayed green.
+        files = dict(self._texts(), **{"dependabot.yml": (self.ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")})
+
+        for (name, text) in files.items():
+            self.assertEqual(self._colons_in_plain_values(text), [], name)
+
+        seen = self._colons_in_plain_values(
+            "jobs:\n  a:\n    steps:\n      - name: one\n        run: pip install --only-binary :all: -r x\n"
+            "      - run: |\n          echo key: value\n          pip install --only-binary :all: -r x\n"
+            "      - run: echo \"key: value\"\n      - name: ends with a colon:\n      - uses: a/b@0123 # v1: the release\n"
+            "        with:\n          ref: ${{ a.b }}\n          when: 07:41\n          said: \"key: value\"\n")
+        # Line 9 as well: quotes inside a plain value do not quote, only a value that begins with one is quoted.
+        self.assertEqual(seen, [(5, "run: pip install --only-binary :all: -r x"), (9, "- run: echo \"key: value\""),
+                                (10, "- name: ends with a colon:")])
+
+    ISSUE_STEP = "Open an issue naming the failure"
+    FENCE = re.compile(r"^fence=\$\(python3 -c '([^'\n]+)' golden-run-issue\.log\)$", re.M)
+
+    def _step_script(self, text, name):
+        """The `run: |` block of one step, as the runner hands it to the shell."""
+        lines = text.split("\n")
+        start = lines.index("      - name: " + name)
+        at = next(number for number in range(start + 1, len(lines)) if lines[number].strip() == "run: |")
+        self.assertFalse(any(line.lstrip().startswith("- name:") for line in lines[start + 1:at]), "another step's script")
+        indent = len(lines[at]) - len(lines[at].lstrip()) + 2
+        body = []
+
+        for line in lines[at + 1:]:
+            if (line.strip() and len(line) - len(line.lstrip()) < indent):
+                break
+            body.append(line[indent:])
+
+        return "\n".join(body).rstrip("\n") + "\n"
+
+    def test_the_issue_fence_is_longer_than_any_run_of_tildes_in_the_log(self):
+        # REGRESSION: the log of a failed run went into the issue as markdown. It holds lines of a model's
+        # answers and the issue is public, so a line could notify a user it named or show a link or an image.
+        # It now stands in a code block, and a block is closed only by a line of at least as many of the
+        # fence's character as opened it: the fence is made one tilde longer than any run in the log. The
+        # program that makes it is taken from the workflow and run here, so this holds on every platform.
+        script = self._step_script(self._texts()["golden-run.yml"], self.ISSUE_STEP)
+        program = self.FENCE.search(script)
+        self.assertIsNotNone(program, script)
+        # The log is written once, between two copies of the fence, each on a line of its own.
+        self.assertIn("\n  printf '%s\\n%s\\n%s\\n' \"$fence\" \"$(cat golden-run-issue.log)\" \"$fence\"\n", script)
+        # The log itself is read once, by the step's first command, to make the copy without NUL bytes that
+        # everything else reads. REGRESSION: the fence was counted in the log as it stood, and the shell drops
+        # a NUL from what it substitutes. Read from the text here because the test that runs the step needs
+        # a shell, and the harness that puts this defect back also runs where there is none.
+        self.assertEqual(script.split("\n")[0], "tr -d '\\000' < golden-run-output.log > golden-run-whole.log")
+        self.assertEqual(script.count("golden-run-output.log"), 1, "read once, into the copy")
+        self.assertEqual(script.count("golden-run-whole.log"), 3, "written, then its end kept and its length asked")
+        self.assertEqual(script.count("golden-run-issue.log"), 4, "written, then the tail for the title, the fence and the body")
+
+        for (log, longest) in ((b"3 of 22 fixture(s) passed\n", 0),
+                               (b"    FAIL  x: '~~~'\n~~~\n   ~~~~\n@someone\n", 4),
+                               (b"~~ ~~~~~~ ~\n", 6),
+                               (b"```\n" + b"~" * 500 + b"\n", 500),
+                               (b"\xff\xfe not text ~~\n", 2),
+                               (b"", 0)):
+            with self.subTest(log=log[:24]), tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "golden-run-output.log")
+                with open(path, "wb") as handle:
+                    handle.write(log)
+                done = subprocess.run([sys.executable, "-c", program.group(1), path], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                fence = done.stdout.rstrip("\n")
+                self.assertIsNotNone(re.fullmatch(r"~{3,}", fence), fence)
+                self.assertGreater(len(fence), longest)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "runs the step's shell script")
+    def test_no_line_of_the_log_closes_the_block_the_issue_files_it_in(self):
+        # The whole step, run by bash as the runner runs it, with a `gh` that only records what it was given.
+        script = self._step_script(self._texts()["golden-run.yml"], self.ISSUE_STEP)
+        #
+        # REGRESSION: the line of four tildes with NUL bytes among them. The fence was counted in the log as
+        # it stood, where that line is runs of two and one, and the shell drops a NUL from what it
+        # substitutes, so the issue held a line of seven after a fence of eight at most by luck: with nothing
+        # longer in the log the block was opened with three and closed by that line, and the lines after it
+        # were markdown again.
+        log = ("[FAIL] fixture 3: One\n    FAIL  spl block is time-bound: '~~~'\n~~~\n   ~~~~~~\n```\n\n"
+               "@octocat <img src=//x.invalid/p> [click](https://example.invalid)\n~~~~~~~ text\n"
+               "~~\x00~~\x00~~\x00~\x00~~\n@octocat after it\n"
+               "\n1 of 2 fixture(s) passed; answers in out/golden\n")
+
+        (arguments, before, fence, block) = self._issue_filed(script, log.encode("utf-8"))
+        self.assertEqual(arguments[arguments.index("--title") + 1],
+                         "Golden-run check (CI): 1 of 2 fixture(s) passed; answers in out/golden")
+        self.assertEqual(block, log.replace("\x00", "").rstrip("\n").split("\n"))
+        self.assertGreater(len(fence), 9, "the line of nine tildes that the NUL bytes were hiding")
+        # A log this short is filed whole, and nothing says otherwise.
+        self.assertNotIn("left out", before)
+        # A log that ends with no line end: the closing fence still stands on a line of its own.
+        (_, _, _, block) = self._issue_filed(script, b"[FAIL] fixture 3: One\n0 of 1 fixture(s) passed")
+        self.assertEqual(block, ["[FAIL] fixture 3: One", "0 of 1 fixture(s) passed"])
+
+    RUN = {"GITHUB_SERVER_URL": "https://github.invalid", "GITHUB_REPOSITORY": "someone/somewhere", "GITHUB_RUN_ID": "7"}
+
+    def _issue_filed(self, script, log):
+        """The step's script run by bash on `log`, as the runner runs it, with a `gh` that only records what
+        it was given: its arguments, and what the file named after --body-file held when it was started.
+        Returns (the arguments, the body's text before its code block, the fence, the lines inside it),
+        having checked that no line of the log closes the block and that nothing before it names a user."""
+        with tempfile.TemporaryDirectory() as folder:
+            tools = os.path.join(folder, "bin")
+            os.mkdir(tools)
+            with open(os.path.join(folder, "gh.py"), "w", encoding="utf-8") as handle:
+                handle.write("import json, os, sys\n"
+                             "given = {'arguments': sys.argv[1:]}\n"
+                             "if '--body-file' in sys.argv:\n"
+                             "    with open(sys.argv[sys.argv.index('--body-file') + 1], 'rb') as handle:\n"
+                             "        given['body'] = handle.read().decode('utf-8', 'replace')\n"
+                             "json.dump(given, open(os.environ['GH_GIVEN'], 'w'))\n")
+            for (tool, arguments) in (("gh", '"%s" ' % os.path.join(folder, "gh.py")), ("python3", "")):
+                with open(os.path.join(tools, tool), "w", encoding="utf-8") as handle:
+                    handle.write('#!/bin/sh\nexec "%s" %s"$@"\n' % (sys.executable, arguments))
+                os.chmod(os.path.join(tools, tool), 0o755)
+            with open(os.path.join(folder, "golden-run-output.log"), "wb") as handle:
+                handle.write(log)
+            with open(os.path.join(folder, "step.sh"), "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(script)
+            given = os.path.join(folder, "given.json")
+            environment = dict(self.RUN, PATH=tools + os.pathsep + os.environ.get("PATH", ""), GH_GIVEN=given)
+            done = subprocess.run(["bash", "-e", "step.sh"], cwd=folder, env=environment, capture_output=True, text=True)
+            # Where the body was an argument and the log a long one, this is where it stopped: "Argument list too long".
+            self.assertEqual(done.returncode, 0, done.stderr[-400:])
+            with open(given, encoding="utf-8") as handle:
+                given = json.load(handle)
+
+        arguments = given["arguments"]
+        self.assertEqual(arguments[:2], ["issue", "create"])
+        # The body goes in a file. No argument is the log, or anything near what the kernel refuses.
+        self.assertNotIn("--body", arguments)
+        self.assertIn("body", given, "gh was not given --body-file")
+        self.assertLess(max(len(argument.encode("utf-8")) for argument in arguments), 1000, [a[:80] for a in arguments])
+        body = given["body"]
+        self.assertLessEqual(len(body), 65536, "GitHub takes no more characters in an issue")
+        self.assertTrue(body.endswith("\n"))
+        lines = body[:-1].split("\n")
+        opening = next(number for (number, line) in enumerate(lines) if re.fullmatch(r"~{3,}", line))
+        # What GitHub reads as the end of the block: up to three blanks, then at least as many tildes, then blanks.
+        closing = re.compile(r" {0,3}~{%d,}[ \t]*" % len(lines[opening]))
+        closes = [number for number in range(opening + 1, len(lines)) if closing.fullmatch(lines[number])]
+        self.assertEqual(closes, [len(lines) - 1], "a line of the log closes the block, or nothing does")
+        self.assertEqual(lines[opening], lines[-1])
+        before = "\n".join(lines[:opening])
+        self.assertNotIn("@", before)
+        return arguments, before, lines[opening], lines[opening + 1:-1]
+
+    def test_the_issue_is_filed_from_a_file_that_holds_no_more_of_the_log_than_an_issue_may(self):
+        # REGRESSION: the whole log was handed to gh as one argument. The kernel passes a program no argument
+        # over 131,072 bytes, so on a longer log gh was not started, the step failed and no issue named the
+        # failure; one answer that invents enough index names makes a log that long. The body is a file now,
+        # and of a log longer than GitHub takes in an issue (65,536 characters) it holds the end, where the
+        # summary line is, and says that the start was left out.
+        #
+        # Read from the step's text, so that it holds where there is no shell to run the step with: the
+        # harness that puts each of these defects back runs on Windows too. The next test runs the step.
+        script = self._step_script(self._texts()["golden-run.yml"], self.ISSUE_STEP)
+        keep = re.findall(r"(?m)^keep=(\d+)$", script)
+        self.assertEqual(len(keep), 1, "one number of bytes to keep, named once")
+        # Each fence is one longer than the longest run of tildes in what is kept, so a log that ends in tildes
+        # makes a body of three times the bytes kept, and that with the sentences above it has to stay under
+        # GitHub's limit. 60,000 did not: 180,436 characters, and no issue.
+        self.assertLessEqual(3 * int(keep[0]) + 2000, 65536)
+        # The title is the log's last line, and a log with no summary line ends in a line of any length.
+        self.assertRegex(script, r'(?m)^summary=\$\(tail -n 1 golden-run-issue\.log \| cut -c 1-200\)$')
+        self.assertRegex(script, r'(?m)^tail -c "\$keep" golden-run-whole\.log > golden-run-issue\.log$',
+                         "the copy the issue holds is not the end of the log")
+        self.assertRegex(script, r'(?m)^ *if \[ "\$\(wc -c < golden-run-whole\.log\)" -gt "\$keep" \]; then\n'
+                                 r" *printf '[^'\n]*\bstart was left out\b[^'\n]*' [^\n]*\n *fi$",
+                         "nothing says that the start was left out, or not of every log that is cut")
+        # Everything between the braces is the body, and gh is given the name of the file it was written to.
+        self.assertRegex(script, r"(?m)^\{\n(?:  [^\n]*\n)+\} > golden-run-issue-body\.md$")
+        self.assertRegex(script, r"(?m)^ *--body-file golden-run-issue-body\.md$")
+        self.assertIsNone(re.search(r"--body(?!-file golden-run-issue-body\.md\n)", script), "a body given as an argument")
+        self.assertEqual(script.count("golden-run-issue-body.md"), 2, "written once and named to gh once")
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "runs the step's shell script")
+    def test_a_log_longer_than_an_issue_may_be_is_filed_by_its_end(self):
+        # The step run on a log of 150,000 bytes: one line that names 14,000 invented indexes, then the
+        # summary. Before the body was a file, bash answered "Argument list too long" and gh was not started.
+        script = self._step_script(self._texts()["golden-run.yml"], self.ISSUE_STEP)
+        head = b"[FAIL] fixture 1: One (x)\n    FAIL  index names within ['firewall']: invented ["
+        tail = b"]\n~~~~ @octocat\n\n1 of 2 fixture(s) passed; answers in out/golden\n"
+        names = ", ".join("'a%05d'" % number for number in range(15000)).encode("ascii")
+        log = head + names[:150000 - len(head) - len(tail)] + tail
+        self.assertEqual(len(log), 150000)
+
+        (arguments, before, fence, block) = self._issue_filed(script, log)
+        self.assertEqual(arguments[arguments.index("--title") + 1],
+                         "Golden-run check (CI): 1 of 2 fixture(s) passed; answers in out/golden")
+        # The end of the log, to the byte, and the sentence that says so with where the whole of it is.
+        self.assertEqual("\n".join(block), log[-20000:].decode("ascii").rstrip("\n"))
+        self.assertEqual(fence, "~~~~~")
+        self.assertIn("start was left out", before)
+        self.assertIn("https://github.invalid/someone/somewhere/actions/runs/7", before)
+
+        # A log of exactly the length that is kept is filed whole, and nothing says that it was cut.
+        (_, before, _, block) = self._issue_filed(script, log[-20000:])
+        self.assertEqual("\n".join(block), log[-20000:].decode("ascii").rstrip("\n"))
+        self.assertNotIn("left out", before)
+
+        # REGRESSION: a log that ends in tildes. Each fence is one longer than the longest run in what is kept,
+        # so with 60,000 bytes kept the body was 180,436 characters and GitHub refused the issue.
+        (_, before, fence, block) = self._issue_filed(script, b"x\n" + b"~" * 100000 + b"\n1 of 2 fixture(s) passed\n")
+        self.assertGreater(len(fence), 19000)
+        self.assertLess(len(before) + 2 * (len(fence) + 1) + sum(len(line) + 1 for line in block), 65536)
+        # REGRESSION: a log with no summary line ends in a line of any length, and the title was all of it.
+        (arguments, _, _, _) = self._issue_filed(script, b"[FAIL] fixture 1: One (x)\n" + b"y" * 5000)
+        self.assertEqual(arguments[arguments.index("--title") + 1], "Golden-run check (CI): " + "y" * 200)
 
 
 if __name__ == "__main__":

@@ -254,9 +254,18 @@ $script:splTimePredicateRegex = '(?i)(\bearliest[ \t]*=|\blatest[ \t]*=|_time[ \
 # High-precision credential shapes only. A generic 'password=...' pattern would
 # fire on docs that discuss credentials, and a check that cries wolf gets turned
 # off rather than fixed.
+#
+# The Anthropic key and the fine-grained GitHub token were added on 2027-01-01:
+# the list knew neither, and they are the two credentials this repository's own
+# workflows and tooling hold (the golden run's API key; a personal access token
+# is what pushes here). Each needs a long run after its prefix, so a sentence
+# that names the prefix is not a match, and neither pattern matches its own
+# text on these lines.
 $script:secretPatterns = @(
     @{ Name = "an AWS access key id";           Pattern = 'AKIA[0-9A-Z]{16}' },
     @{ Name = "a GitHub token";                 Pattern = 'gh[pousr]_[A-Za-z0-9]{36}' },
+    @{ Name = "a fine-grained GitHub token";    Pattern = 'github_pat_[A-Za-z0-9_]{40,}' },
+    @{ Name = "an Anthropic API key";           Pattern = 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{32,}' },
     @{ Name = "a Slack token";                  Pattern = 'xox[baprs]-[A-Za-z0-9-]{10,}' },
     @{ Name = "a private key block";            Pattern = '-----BEGIN [A-Z ]*PRIVATE KEY-----' },
     @{ Name = "a Splunk session key or bearer token"; Pattern = '(?i)\b(Splunk|Bearer)[ \t]+[A-Za-z0-9+/]{40,}={0,2}\b' }

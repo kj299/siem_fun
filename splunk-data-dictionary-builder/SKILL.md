@@ -10,7 +10,7 @@ Use this skill to generate schema context from a Splunk instance before authorin
 ## Important
 
 - Never ask the user to paste secrets into chat.
-- Take credentials from environment variables or explicit CLI arguments. The script does not read a `.env` file: load one into the shell first.
+- Take credentials from environment variables, which the script reads by default. It accepts them as CLI arguments too, but an argument is visible to other users of the host: prefer the environment. The script does not read a `.env` file: load one into the shell first.
 - Report permission gaps instead of treating missing indexes or fields as absent.
 - Keep output structured so it can feed `splunk-sentinel-query-builder`.
 
@@ -40,6 +40,7 @@ Return or write JSON with:
 
 - `generated_at`
 - `splunk_base_url`
+- `tls_verified` (`false` when the connection was `http://` or certificate checking was off: nothing then proves the dictionary describes the server it names)
 - `indexes`
 - `sourcetypes` (rows include `cim_datamodel_hints` for recognized vendor sourcetypes)
 - `cim_datamodels` (installed data models with root dataset names and acceleration status, enough to build `datamodel=MODEL.ROOT_DATASET` queries)
@@ -50,20 +51,24 @@ Return or write JSON with:
 
 ## Script Usage
 
-Read credentials from the environment rather than typing them into the command.
-A literal password or token on the command line lands in shell history and is
-visible to every other user on the host through `ps`. Copy `.env.example` to
-`.env` and export the values, or pass them as below:
+The script reads the credentials from the environment: `SPLUNK_TOKEN`, or
+`SPLUNK_USERNAME` and `SPLUNK_PASSWORD`. Copy `.env.example` to `.env`, fill it
+in, export the values into the shell, and run the script with no credential on
+the command line:
 
 ```powershell
-python .\splunk-data-dictionary-builder\scripts\build_splunk_dictionary.py --base-url $env:SPLUNK_BASE_URL --username $env:SPLUNK_USERNAME --password $env:SPLUNK_PASSWORD --output .\out\splunk-data-dictionary.json
+python .\splunk-data-dictionary-builder\scripts\build_splunk_dictionary.py --base-url $env:SPLUNK_BASE_URL --output .\out\splunk-data-dictionary.json
 ```
 
-For token auth:
+The same command serves both kinds of credential: the token is used when
+`SPLUNK_TOKEN` is set, the user name and password otherwise. A password or
+token given as an argument, a literal one or one the shell fills in from a
+variable, is visible to every other user on the host through `ps` while the
+script runs, and a literal one lands in shell history as well.
 
-```powershell
-python .\splunk-data-dictionary-builder\scripts\build_splunk_dictionary.py --base-url $env:SPLUNK_BASE_URL --token $env:SPLUNK_TOKEN --output .\out\splunk-data-dictionary.json
-```
+The base URL must begin `https://` and hold no user name or password. See
+[references/workflow.md](references/workflow.md) for `--allow-http`,
+`--no-verify-ssl` and what the script records when either is used.
 
 ## References
 

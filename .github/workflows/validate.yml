@@ -12,6 +12,15 @@ on:
   schedule:
     - cron: "0 6 * * 1"
 
+# Every job here checks the repository out and runs tests on it; none writes
+# to the repository, an issue or a pull request. Without this block the token
+# each job is handed has whatever the repository's default is, which on an
+# older repository or organization is write access to all of it, and these
+# jobs run a pull request's own code (a test, the install of a changed lock
+# file). Named here, the token can read the contents and do nothing else.
+permissions:
+  contents: read
+
 # Separate jobs so a validator failure and a Python syntax error each get an
 # independent status check, and neither can mask the other.
 jobs:
@@ -108,11 +117,15 @@ jobs:
       # what the runner calls, until that job failed on a Monday. Installed
       # into a scratch environment after the tests, which must go on running
       # with the standard library alone.
+      #
+      # Built packages only, as in the golden run: installing from a source
+      # archive runs that package's build script, and on a pull request that
+      # moves the lock file this step is the first place it would run.
       - name: Install the golden run's locked packages
         if: ${{ !cancelled() }}
         run: |
           python -m venv "$RUNNER_TEMP/golden-run-env"
-          "$RUNNER_TEMP/golden-run-env/bin/pip" install --disable-pip-version-check --require-hashes -r .github/golden-run/requirements.txt
+          "$RUNNER_TEMP/golden-run-env/bin/pip" install --disable-pip-version-check --only-binary :all: --require-hashes -r .github/golden-run/requirements.txt
           "$RUNNER_TEMP/golden-run-env/bin/python" -c "import anthropic; print('anthropic', anthropic.__version__); anthropic.Anthropic(api_key='none').beta.messages.stream"
 
   # The only job that RUNS the WAF rule pack under examples/agentic-ai-attacks/waf.
