@@ -494,8 +494,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", self._code(texts["validate.yml"]))
 
     def test_the_validate_check_needs_every_other_job_and_runs_whatever_became_of_them(self):
-        # `validate` was one job on Windows that ran everything. It is the gate now: the Windows job and the
-        # parts of the mutation run are jobs of their own, and the rule on main still asks for `validate`.
+        # `validate` was one job on Windows that ran everything. It is the gate now: the Windows job, the
+        # parts of the mutation run and the Windows legs of the validator mutations are jobs of their own,
+        # and the rule on main still asks for `validate`.
         # GitHub skips a job whose needed job failed, and reports a skipped job as passed, "even if it is a
         # required check" (its documentation on job conditions, read 2027-01-01). So the gate runs always,
         # and a job that is in neither its list nor the rule is one no required check stands for.
@@ -506,6 +507,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(needs, r"^\[[\w, -]+\]$")
         self.assertEqual(sorted(name.strip() for name in needs[1:-1].split(",")),
                          sorted(set(jobs) - set(self.OWN_CHECK) - {"validate"}))
+        # By name as well: the rule above holds for whatever jobs there are, and these are the three there
+        # must be. A job taken out of the workflow is out of both sides of that comparison.
+        self.assertEqual(sorted(name.strip() for name in needs[1:-1].split(",")), ["mutations", "windows", self.WINDOWS_LEGS])
         self.assertEqual(self._job_key(gate, "if"), "${{ always() }}")
         # One step, which nothing switches off, handed the result of every needed job.
         self.assertEqual(len(re.findall(r"(?m)^      - ", gate)), 1)
@@ -528,13 +532,16 @@ class WorkflowTests(unittest.TestCase):
             return subprocess.run([sys.executable, "-c", program.group(1)], env=dict(os.environ, NEEDS=given),
                                   capture_output=True, text=True)
 
-        done = run({"windows": "success", "mutations": "success"})
+        legs = self.WINDOWS_LEGS
+        done = run({"windows": "success", "mutations": "success", legs: "success"})
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.split("\n")[:2], ["mutations: success", "windows: success"])
+        self.assertEqual(done.stdout.split("\n")[:3], ["mutations: success", "windows: success", legs + ": success"])
 
         for result in ("failure", "cancelled", "skipped", "", "SUCCESS"):
-            for needs in ({"windows": result, "mutations": "success"}, {"windows": "success", "mutations": result},
-                          {"windows": result, "mutations": result}):
+            for needs in ({"windows": result, "mutations": "success", legs: "success"},
+                          {"windows": "success", "mutations": result, legs: "success"},
+                          {"windows": "success", "mutations": "success", legs: result},
+                          {"windows": result, "mutations": result, legs: result}):
                 self.assertNotEqual(run(needs).returncode, 0, needs)
 
         # Nothing needed, a job with no result, and something that is not the object: none of them is a pass.
@@ -559,19 +566,21 @@ class WorkflowTests(unittest.TestCase):
         # A step that never ends holds a runner for the six-hour default. `python` had none until
         # 2027-01-01, when the other four did.
         jobs = self._jobs(self._texts()["validate.yml"])
-        self.assertGreaterEqual(len(jobs), 5)
+        self.assertGreaterEqual(len(jobs), 6)
         for (job, block) in jobs.items():
             limit = self._job_key(block, "timeout-minutes")
             self.assertIsNotNone(limit, "%s has no timeout-minutes" % job)
             self.assertRegex(limit, r"^[1-9]\d?$", job)
 
-    def test_the_mutations_run_in_every_part_of_the_number_their_command_names(self):
-        # The mutations run in parts, one job each. A part that no job runs is mutations nobody runs, and
-        # every other job would still be green: the list of parts and the number in the command are written
-        # separately, and have to say the same.
-        jobs = self._jobs(self._texts()["validate.yml"])
-        block = jobs["mutations"]
-        self.assertEqual(self._job_key(block, "runs-on"), "ubuntu-latest")
+    def _in_parts(self, job, runs_on, command, shells, steps):
+        """Hold a job that runs the harness in parts, one job for each part, and return the number of parts
+        its command names. `command` is the whole of its last `run:` with the number left open, `shells`
+        the shell of each step that names one, `steps` how many steps it has.
+
+        A part that no job runs is mutations nobody runs, and every other job would still be green: the list
+        of parts and the number in the command are written separately, and have to say the same."""
+        block = self._jobs(self._texts()["validate.yml"])[job]
+        self.assertEqual(self._job_key(block, "runs-on"), runs_on, job)
         commands = self.MUTATION_RUN.findall(block)
         self.assertEqual(len(commands), 1, commands)
         # Every `run:` of the job, whole, as the Windows job's are read below. Read from the words
@@ -579,25 +588,60 @@ class WorkflowTests(unittest.TestCase):
         # went on after it failed: the part was green then, and the gate saw "success", with no mutation run.
         ran = self.RUNS.findall(block)
         self.assertEqual(ran[:-1], ["./" + self.INSTALLER], ran)
-        command = re.fullmatch(r"python scripts/tests/mutation-check\.py --part \$\{\{ matrix\.part \}\}/([1-9]\d*) --jobs auto", ran[-1])
-        self.assertIsNotNone(command, ran[-1])
-        # A step's shell decides whether a failing command fails the step. The installer is PowerShell; the
-        # harness runs under the runner's own shell, which stops at the first failure.
-        self.assertEqual(self.SHELL.findall(block), ["pwsh"])
-        self.assertEqual(len(self.STEP.findall(block)), 4, "checkout, Python, the module, the part")
+        found = re.fullmatch(command % r"\$\{\{ matrix\.part \}\}/([1-9]\d*)", ran[-1])
+        self.assertIsNotNone(found, ran[-1])
+        # A step's shell decides whether a failing command fails the step.
+        self.assertEqual(self.SHELL.findall(block), shells, job)
+        self.assertEqual(len(self.STEP.findall(block)), steps, job)
         # Nor may the job or the workflow set a shell for the steps that name none.
         self.assertNotIn("defaults:", self._code(self._texts()["validate.yml"]))
-        parts = int(command.group(1))
+        parts = int(found.group(1))
         strategy = re.search(r"(?m)^    strategy:[ \t]*\n((?:      [^\n]*\n)+)", block)
-        self.assertIsNotNone(strategy, "the mutations job has no matrix")
+        self.assertIsNotNone(strategy, "the %s job has no matrix" % job)
         # Nothing but the list: no part added or taken away by name, and a red part does not cancel the rest.
         self.assertEqual(sorted(re.findall(r"(?m)^ +([\w-]+):", strategy.group(1))), ["fail-fast", "matrix", "part"])
         self.assertRegex(strategy.group(1), r"(?m)^      fail-fast:[ \t]*false[ \t]*$")
         listed = re.search(r"(?m)^      matrix:[ \t]*\n        part:[ \t]*\[([\d, ]*)\][ \t]*$", strategy.group(1))
         self.assertIsNotNone(listed, strategy.group(1))
         self.assertEqual([int(part) for part in listed.group(1).split(",")], list(range(parts)))
-        # No step of it is conditional: a step that is skipped has passed.
-        self.assertIsNone(re.search(r"(?m)^ +(?:- )?if:", block))
+        # Neither the job nor a step of it is conditional: what is skipped has passed.
+        self.assertIsNone(re.search(r"(?m)^ +(?:- )?if:", block), job)
+        # And it reports under its own name, which is what the gate is told to need.
+        self.assertIsNone(self._job_key(block, "name"), job)
+        return parts
+
+    # The two jobs that run in parts: every mutation on Linux, and the validator's a second time on Windows.
+    LINUX_PARTS = ("mutations", "ubuntu-latest", r"python scripts/tests/mutation-check\.py --part %s --jobs auto")
+    WINDOWS_LEGS = "windows-validator-mutations"
+    WINDOWS_PARTS = (WINDOWS_LEGS, "windows-latest", r"python scripts/tests/mutation-check\.py --validator --part %s --jobs auto")
+
+    def test_the_mutations_run_in_every_part_of_the_number_their_command_names(self):
+        # The mutations run in parts, one job each. The installer is PowerShell; the harness runs under the
+        # runner's own shell, which stops at the first failure. Checkout, Python, the module, the part.
+        self.assertGreaterEqual(self._in_parts(*self.LINUX_PARTS, shells=["pwsh"], steps=4), 2)
+
+    def test_each_validator_check_is_shown_to_fire_under_windows_in_the_same_parts(self):
+        """The validator runs in CI on Windows and nowhere else, and three of its checks have been silent
+        there. With every mutation on Linux nothing showed that each check fires under Windows; these legs
+        do, and each way they could stop showing it while green is a way this test fails: on another
+        platform, with the restriction gone or replaced, in fewer parts than their command names, printed
+        and not run, under another shell, skipped, or no longer needed by the gate."""
+        # Checkout, the module, the part; both under PowerShell, as the Windows job runs the harness.
+        parts = self._in_parts(*self.WINDOWS_PARTS, shells=["pwsh", "pwsh"], steps=3)
+        # The same parts as the Linux legs: which part a mutation is in does not depend on the platform.
+        self.assertEqual(parts, self._in_parts(*self.LINUX_PARTS, shells=["pwsh"], steps=4))
+        jobs = self._jobs(self._texts()["validate.yml"])
+        # Set up as the Windows job is and no further: the same steps before the harness, the module by the
+        # same script, and nothing that changes how git checks the files out.
+        (legs, windows) = (jobs[self.WINDOWS_LEGS], jobs["windows"])
+        self.assertEqual(self._job_key(windows, "runs-on"), self._job_key(legs, "runs-on"))
+        uses = re.compile(r"(?m)^        uses:[ \t]*(.*?)[ \t]*$")
+        self.assertEqual(uses.findall(legs), uses.findall(windows))
+        self.assertEqual(len(uses.findall(legs)), 1)
+        for block in (legs, windows):
+            self.assertIsNone(re.search(r"(?m)^ +with:|autocrlf|git config", block))
+        # The gate needs it, by name.
+        self.assertIn(self.WINDOWS_LEGS, self._job_key(jobs["validate"], "needs"))
 
     def test_the_windows_job_runs_the_validator_its_tests_and_the_harness_s_environment_section(self):
         # What only Windows shows. The mutations ran here too until 2027-01-01, one after another, and the
@@ -612,9 +656,14 @@ class WorkflowTests(unittest.TestCase):
         # A step may be told to run after an earlier one failed, and nothing else.
         self.assertEqual(set(re.findall(r"(?m)^        if:[ \t]*(.*?)[ \t]*$", block)), {"${{ !cancelled() }}"})
         self.assertIsNone(self._job_key(block, "if"))
-        # And no workflow runs the harness in any other way than these two: all of it is run by one or the other.
+        # And no workflow runs the harness in any other way than these three: every mutation in parts on
+        # Linux, the validator's in the same parts on Windows, and the environment section here.
         every = [command for text in texts.values() for command in self.MUTATION_RUN.findall(self._code(text))]
-        self.assertEqual(len(every), 2, every)
+        self.assertEqual(sorted(every), ["mutation-check.py --environment",
+                                         "mutation-check.py --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
+                                             *self.LINUX_PARTS, shells=["pwsh"], steps=4),
+                                         "mutation-check.py --validator --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
+                                             *self.WINDOWS_PARTS, shells=["pwsh", "pwsh"], steps=3)], every)
 
     def test_the_install_patterns_see_the_shapes_they_are_for(self):
         for line in ("run: pip install anthropic", '"$ENV/bin/pip" install x', "python -m pip3 install -U x"):

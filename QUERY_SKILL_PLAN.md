@@ -1718,12 +1718,16 @@ processes, each with its own scratch copy. The three parts, two processes
 each, run one after another, took 384 s, 509 s and 472 s here while other
 work had the machine at a load of 7 to 13 on four cores; by GitHub's
 documentation its runners for a public repository have four cores, and the
-job starts one process for each core it finds. Not yet timed on GitHub. What
+job starts one process for each core it finds. On GitHub, in the three runs
+of 2027-01-01 (pull request 120, its merge, pull request 121), a part took
+between 4 min 43 s and 7 min 13 s, the `windows` job under two minutes, and
+the workflow about seven minutes from its first job's start to the end of the
+gate, where the one Windows job had taken 97. What
 Windows alone shows stays on Windows: the
 CRLF checkout, the validator and its unit tests, every suite at baseline and
 the harness's environment section (`--environment`). The check the branch
-rule asks for, `validate`, is now a job that needs both and fails unless each
-succeeded, whatever became of them.
+rule asks for, `validate`, is now a job that needs the others and fails
+unless each succeeded, whatever became of them.
 
 What keeps the split from losing a mutation without a word: a part counts what
 ran against the places the rule gives it, and fails on one it did not run, ran
@@ -1746,14 +1750,72 @@ failure. The test of the mutations job had read the command from the words
 `mutation-check.py` on, not the step's whole `run:`. The `python` job also
 had no time limit of its own, and has ten minutes now.
 
-What is no longer shown: that each mutation is caught by a test that runs on
-Windows, and that each validator check fires there. The validator mutations
-run under both line endings on every platform. The first serial run made
-here, on a fresh clone, stopped at its baseline with the validator and the
-grader suite both red; both passed on the same clone three minutes later with
-nothing changed, and the cause was not found. It is why a red baseline now
-prints what the red command printed, and why the baseline is run again after
-the mutations.
+The first draft of the split had every mutation on Linux, and two reviews
+named the one thing that lost: the validator runs in CI on Windows only,
+three of its checks have been silent there, and nothing showed any longer
+that each check fires under Windows. A third job restores exactly that.
+`windows-validator-mutations` runs the validator mutations alone
+(`--validator`: the 67 checks and 4 freshness notices, about a tenth of the
+list) on windows-latest, in the same three parts by the same rule, so that a
+mutation is in the same part on both platforms, and `validate` needs it. A
+restricted part counts what it ran against the validator mutations its places
+give it, says how many there are and how many it owes, and fails if it owes
+none; a test reads `--list` and shows that the restricted parts own every
+check and notice once and nothing else, for several numbers of parts.
+
+None of it could be run on Windows first, so every line a restricted run
+executes was read for what differs there. Found and changed: the pipe from a
+worker was read in the machine's encoding, and a byte that encoding lacks
+would have ended the thread that read it and left the run waiting (a
+worker's lines are ASCII now, read as ASCII, and the thread reports its
+process ended whatever happens); a command's output and the run's own output
+could each raise on such a byte or character; and a scratch copy that another
+program still holds is tried again before it is given up on. Read and left:
+how the processes are started (`sys.executable` and a list of arguments, a
+few words long), the paths (joined by `os.path`, and the commands are the
+ones the Windows job already runs), and the temporary files (none under a
+fixed name). Read and not run: whether four copies of PowerShell starting at
+once disturb each other through the module analysis cache they share. By a
+copy of PowerShell's source read on 2027-01-01 (`AnalysisCache.cs`, master
+branch, not the runner's version) a cache that cannot be read is tried three
+times and then replaced by an empty one in memory, and an error while writing
+is caught, so a collision costs a module analysed again. The estimate is
+about 4 minutes a leg, from what the `windows` job printed on GitHub that
+day: 4.6 to 5.2 s for a run of the validator through the harness, so about
+10 s a validator mutation, and 47 to 56 s for the baseline. The first
+estimate, 8 minutes, multiplied 10 s on Linux by the factor of 2.8 above,
+which a review showed does not hold for a run of the validator. Here, on
+Linux, in two processes, the three restricted parts took 269 s, 256 s and
+221 s, with other work on the machine (a load of 5 to 9 on four cores).
+The harness has 34 more mutations of itself and of the workflow for all of
+this, and one made by a function.
+
+Two reviews of that change found two things no run here could. A new test
+compared the bytes of a text stream with a literal holding bare line feeds; a
+text stream given no `newline` writes CR LF for each on Windows, so the
+baseline of all four Windows jobs would have been red on the first run. It
+was found by running the suite under the pure-Python `io` with the line
+separator set to CR LF, and the stream now names its line end. And the test
+of the Windows legs asserted that nothing changes how git checks the files
+out, with no mutation behind the assertion: taken out, all 782 mutations
+stayed caught. Three mutations now stand behind it (a checkout with options
+of its own, and a setting of git's for line ends handed to the legs and to
+the `windows` job), each caught by that assertion and by nothing else.
+
+What is still not shown: that each unit mutation is caught by a test that
+runs on Windows. Those include the mutations of the validator's own code that
+its PowerShell suite judges (29, and the shared corpus emptied for the
+PowerShell reader), which ran on Windows with everything else until
+2027-01-01: `--validator` takes the mutations the validator must report, not
+the mutations of the validator. The tests themselves pass there at baseline. The validator
+mutations run under both line endings on every platform. The first serial
+run made here, on a fresh clone, stopped at its baseline with the validator
+and the grader suite both red; both passed on the same clone three minutes
+later. The likely cause came out the same day and was not reproduced: a
+second program at work on the machine had copied a folder of its own into
+that clone for about a minute while the baseline ran. It is why a red
+baseline now prints what the red command printed, and why the baseline is run
+again after the mutations.
 
 ## For your own environment
 

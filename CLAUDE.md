@@ -44,6 +44,11 @@ python3 scripts/tests/mutation-check.py --part 0/3 --jobs auto
 python3 scripts/tests/mutation-check.py --environment
 python3 scripts/tests/mutation-check.py --list
 
+# The validator mutations alone (the checks and the freshness notices, about a
+# tenth of the list), in the same parts by the same rule. CI runs these on
+# Windows, where the validator runs; on Linux they are already in the parts above.
+python3 scripts/tests/mutation-check.py --validator --part 0/3 --jobs auto
+
 # Behavioral half of the golden prompts: drives a model through every fixture
 # and grades the answers. Needs a credential in the environment, never on the
 # command line (pip install --require-hashes -r .github/golden-run/requirements.txt;
@@ -68,17 +73,27 @@ with no open PR runs nothing, so run them locally before pushing; several bugs
 in this repo's history reached CI only because a local run was skipped.
 
 The branch rule on `main` asks for three checks, `validate`, `python` and
-`waf-engines`, and the workflow has five jobs:
+`waf-engines`, and the workflow has six jobs:
 
 - `windows` (windows-latest): the checkout with CRLF line ends, the
   validator's unit tests, the validator, then
   `mutation-check.py --environment`, which is every suite at baseline (the
   validator, its tests, the builder's tests and `scripts/tests`) and the
-  harness's environment section. No mutation runs there.
+  harness's environment section. No mutation runs there. It shows that every
+  suite passes on Windows.
 - `mutations` (ubuntu-latest, one job for each part): every mutation, by
-  `mutation-check.py --part I/3 --jobs auto`.
-- `validate` (ubuntu-latest): runs nothing of its own. It needs `windows` and
-  `mutations`, runs whatever became of them (`if: always()`), and fails unless
+  `mutation-check.py --part I/3 --jobs auto`. It shows that every mutation is
+  caught, on Linux.
+- `windows-validator-mutations` (windows-latest, one job for each part): the
+  validator mutations alone, by
+  `mutation-check.py --validator --part I/3 --jobs auto`. It shows that each
+  check of the validator fires under Windows, which is where the validator
+  runs in CI and where three of its checks have been silent. The parts are
+  the `mutations` job's parts with the other kinds left out, so a mutation is
+  in the same part on both platforms.
+- `validate` (ubuntu-latest): runs nothing of its own. It needs `windows`,
+  `mutations` and `windows-validator-mutations`, runs whatever became of them
+  (`if: always()`), and fails unless
   each succeeded. A job whose needed job failed is skipped unless its `if`
   says otherwise, and by GitHub's documentation a skipped job is reported as
   passed and "will not prevent a pull request from merging, even if it is a
@@ -86,7 +101,7 @@ The branch rule on `main` asks for three checks, `validate`, `python` and
   condition is written out and the results are read in a step.
 - `python` and `waf-engines` (ubuntu-latest), as before, each its own check.
 
-The script both Windows and Linux jobs install the YAML module with is
+The script the Windows and Linux jobs install the YAML module with is
 [scripts/install-powershell-yaml.ps1](scripts/install-powershell-yaml.ps1).
 Until 2027-01-01 `validate` was one Windows job that ran every mutation one
 after another: 24 minutes on 2026-12-31, 97 on the last push of pull request
@@ -95,9 +110,39 @@ two processes each, run one after another on a four-core machine that other
 work kept at a load of 7 to 13, the parts took 6 min 24 s, 8 min 29 s and
 7 min 52 s, and `--environment` 66 s. By GitHub's documentation its runners
 for a public repository have four cores; the run prints the number it found
-and starts that many processes. None of this has been timed on GitHub yet:
-read the first run's job times, and change the number of parts if the
-slowest is far from what these figures suggest.
+and starts that many processes. On GitHub the Linux legs and the `windows`
+job ran three times on 2027-01-01 (pull request 120, its merge to `main`, and
+pull request 121), with four cores found each time: a `mutations` leg took
+between 4 min 43 s and 7 min 13 s, `windows` between 1 min 44 s and
+1 min 57 s, and the workflow 6 min 33 s to 7 min 19 s from its first job's
+start to the end of the gate.
+
+The Windows legs have not run, and no part of them can be run on Windows
+before a pull request runs it, so their time is an estimate, made from what
+the `windows` job printed in those three runs: one run of the validator
+through the harness 4.6 to 5.2 s, the baseline 47 to 56 s, and the
+environment section, which is seven copies of the tree and eight runs of the
+validator, 34 to 36 s. A validator mutation is one copy and two runs of the
+validator, so about 10 s on that runner, which is what it takes here on
+Linux. A leg's 23 or 24 are then four minutes of work in one process, and one
+to two minutes in four, since four copies of PowerShell and of the tree share
+the machine. Around it a leg runs the checkout and the module (20 s in the
+`windows` job), the baseline before (about 50 s) and the baseline again in
+each process at once (one to two minutes). **About 4 minutes a leg, and
+anything from 3 to 7 would agree with these figures**, which is at or under
+the Linux legs. One leg for all 71 would be 5 to 9 minutes, near the slowest
+Linux leg or past it; three keep the Windows legs under the Linux ones and
+the parts the same on both platforms, at the price of the checkout and the
+baselines of two more legs. Read the first run's job times, and change the
+number of parts, in both jobs, if a leg is far outside that range. The first version of
+this estimate took 10 s on Linux times the 2.8 that Windows took over the
+whole list one after another (97 minutes against 34 min 41 s) and said 28 s a
+mutation and 8 minutes a leg; a review read the `windows` job's log and found
+that the factor does not hold for a run of the validator. **Estimate a
+Windows job from a Windows log when there is one.** Here, on Linux, in two
+processes, the three restricted parts took 4 min 29 s, 4 min 16 s and
+3 min 41 s, run one after another while other work had the machine at a load
+of 5 to 9 on four cores.
 
 A second workflow, `golden-run` (`.github/workflows/golden-run.yml`), does
 call a model. It is chained by `workflow_run` after a scheduled or manually
@@ -565,6 +610,13 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   validator mutations (about 10 s each: two runs of the validator and a copy
   of the repository), and the 628 others average 2 s. Measure on the platform
   before splitting further.
+- A job that must run on one platform is held to it by a test, and so is what
+  it runs. The Windows legs of the validator mutations are green on
+  ubuntu-latest too, and green with `--validator` replaced by `--environment`;
+  either would leave the check named after Windows proving nothing about it.
+  The test of that job compares `runs-on`, each step's whole `run:` and
+  `shell:`, the list of parts against the number in the command and against
+  the Linux legs' number, and the gate's `needs`.
 
 ## Testing policy
 
@@ -642,16 +694,71 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   stops on a red one, and each process runs it again after its mutations,
   because a mutation reads CAUGHT when a suite is red for any reason: on
   2027-01-01 a baseline here read validator FAILED and grader FAILED on a
-  fresh clone where both passed three minutes later with nothing changed, the
-  cause was not found, and the harness said only "not green". A red baseline
-  now prints what the red command printed. And a test in `scripts/tests`
+  fresh clone where both passed three minutes later, and the harness said
+  only "not green". The likely cause came out the same day and was not
+  reproduced: a second program at work on the machine had copied a folder of
+  its own into that clone for about a minute while the baseline ran. A red
+  baseline now prints what the red command printed, which would have shown
+  it at once. And a test in `scripts/tests`
   holds the list of parts in `validate.yml` to the number in its command, and
   `validate` to needing every job that is not its own check. **To change the
-  number of parts, change the list and the number together.** `--jobs N` runs a run's share in
+  number of parts, change the list and the number together, in both jobs that
+  run in parts**: a test holds the two to the same number. `--jobs N` runs a run's share in
   N processes, each with its own scratch copy; a process that dies, or
   reports less than it was handed, fails the run that started it.
-- **That a mutation is caught is proven on Linux; that the tests pass is
-  proven on Windows too.** Until 2027-01-01 the harness ran on windows-latest
+- **The validator mutations run a second time, on Windows, and the choice
+  that picks them cannot pick nothing and be green.** `--validator` leaves
+  out every mutation that is not a check or a freshness notice; with
+  `--part I/K` the rule is the same one, so the restricted part is the whole
+  part with the other kinds taken out. Three things hold it, each with a
+  mutation of the harness behind it. The count of what ran is held against
+  the restricted share, so a unit mutation of the same part that ran all the
+  same is refused like one of another part. The run says, before it runs
+  anything, how many validator mutations are registered and how many it
+  owes, and **fails if it owes none**: a rule that picked nothing would owe
+  nothing, run nothing and find nothing missing. It also holds the mutations
+  the rule picked by kind against the ones written under section `[C]`, which
+  is decided by where a mutation stands in the file and not by the function
+  that registered it. And a test in `scripts/tests` reads `--list` and shows
+  that over all K restricted parts, for several K, every check and notice is
+  owned exactly once and nothing else is. Section `[E]` and the
+  `COVERED_BY_NAME` rule hold in a restricted run as in any part, over
+  everything registered.
+- **Nothing in the harness was run on Windows with several processes before
+  CI ran it**, so what differs there was read, and each place written in the
+  form that cannot fail, with a test standing in for the failure. A worker's
+  lines are JSON in ASCII (`ensure_ascii`), and the pipe is read as ASCII
+  with `backslashreplace`: with `text=True` a pipe is read in the machine's
+  encoding, which on the Windows runner is a code page and not UTF-8, and a
+  byte it lacks raised in the thread that read the pipe, which then ended
+  without a word while the run waited for it. That thread now reports its
+  process ended whatever became of the reading. `sh()` reads a command's
+  output with `backslashreplace` for the same reason, and the run's own
+  output is reconfigured to take any character, since what it prints holds
+  what other programs printed. A scratch copy that cannot be removed is tried
+  again after a wait, five times in all, because on Windows a file another
+  program holds cannot be removed and four processes now copy and remove a
+  tree at once; the fifth refusal is raised as before. **The workers are not
+  put in UTF-8 mode** (`-X utf8`): that would change how each reads files and
+  commands from what one process does, which is the path that ran on Windows
+  until 2026-12-31. Read and not run: whether four copies of PowerShell
+  starting at once disturb each other through the module analysis cache they
+  share. By Microsoft's documentation that cache is written on a background
+  thread after a module is imported and a write that fails returns no error
+  (about_Environment_Variables, read 2027-01-01). By PowerShell's source
+  (`AnalysisCache.cs` under `engine/Modules`, a copy of its master branch
+  that a reviewer downloaded and this change read on 2027-01-01, not the
+  version on the runner), a cache file that cannot be read is tried three
+  times, 25 ms apart, and one that is truncated or corrupt is given up on at
+  once; either way the copy goes on with an empty cache in memory, and an
+  error while writing is caught and traced. So what a collision costs, by
+  that reading, is a module analysed again and not a failed run. The first
+  run of the legs is the only test of it. Nothing here writes a file under a
+  fixed name: every scratch copy is under `mkdtemp`, and the PowerShell
+  suite's fixtures are under a GUID.
+- **That a unit mutation is caught is proven on Linux; that each validator
+  check fires, and that the tests pass, is proven on Windows too.** Until
+  2027-01-01 the harness ran on windows-latest
   and nowhere else in CI, and three mutations added that day were CAUGHT on
   Linux and MISSED there: one whose test runs a step's script and so skips
   without a POSIX shell, one whose test compares a file mode that `chmod`
@@ -659,17 +766,33 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   line feed, which Windows refuses. The rule then was to give such a mutation
   a second test that reads the text or stubs the call (`os.chmod`,
   `os.path.islink`); the tests written under it stay.
-  The mutations now run on ubuntu-latest, so a test that skips on Windows can
-  carry a mutation, and a local run on Linux shows what CI will show. What
-  Windows still proves: every suite passes there at baseline, on a CRLF
-  checkout, with the environment section. What it no longer proves: that
-  each validator check fires under Windows, and that each mutation is caught
-  by a test that runs there. The validator mutations run under both line
-  endings on any platform, and line endings are the cause the next bullet
-  records for the three checks that went quiet on CI; a check that went quiet
-  on Windows for another reason (a path separator, say) would now pass CI. A new test must still
-  pass or skip on Windows: read it for a mode, a shell, a link or a file
-  name.
+  Every mutation now runs on ubuntu-latest, so a test that skips on Windows can
+  carry a unit mutation, and a local run on Linux shows what the `mutations`
+  job will show. What Windows proves: every suite passes there at baseline,
+  on a CRLF checkout, with the environment section (the `windows` job); and
+  each check of the validator fires there, under both line endings, because
+  the validator mutations run there a second time (the
+  `windows-validator-mutations` job). Without that job a check that went
+  quiet on Windows for a reason other than line endings (a path separator,
+  say) would pass CI: the validator runs in CI on Windows only, and the
+  first draft of the split had every mutation on Linux. What Windows still does not
+  prove: that each UNIT mutation is caught by a test that runs there. The
+  tests themselves pass there at baseline, so a test that is green on Windows
+  because it skips, or because what it compares does not change there, is not
+  found by CI. **The unit mutations include those of the validator's own
+  code**, which its PowerShell suite judges (`PS_MUTS`, 29 on 2027-01-01, and
+  the shared corpus emptied for the PowerShell reader): `--validator` takes
+  the mutations of the repository that the validator must report, not the
+  mutations of the validator that its unit tests must catch, and until
+  2027-01-01 those ran on Windows with everything else. A new test must still
+  pass or skip on Windows: read it for a mode, a shell, a link, a file
+  name, or a line end, since a text stream that is given no `newline` writes
+  CR LF there for each line feed: a test of this change compared the bytes
+  of such a stream with a literal, passed every run on Linux, and would have
+  failed the baseline of all four Windows jobs. A review found it by running
+  the suite under the pure-Python `io` with the line separator set to CR LF.
+  A new validator check needs nothing more than its `check_mutation`:
+  its place puts it in a Windows leg.
 - The validator's own job runs on windows-latest, which checks out CRLF while
   your tree is almost certainly LF. Three checks have now been silently no-ops
   on CI for exactly this reason. The mutation-check script exercises a CRLF

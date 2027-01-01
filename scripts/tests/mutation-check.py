@@ -31,7 +31,7 @@ never touched:
 Exit 0 means every mutation was caught. Add a case here whenever you add a
 REGRESSION test; see NOT_MUTATABLE for the ones that deliberately have none.
 
-With no argument every section runs, one mutation after another. Four arguments
+With no argument every section runs, one mutation after another. Five arguments
 share the work out, and none changes what a mutation is or how it is judged:
 
     --part I/K      [A], then the mutations of [B] and [C] whose place in the
@@ -45,13 +45,25 @@ share the work out, and none changes what a mutation is or how it is judged:
     --jobs N        run the mutations in N processes, each with a scratch copy
                     of its own; `auto` is one for each core os.cpu_count()
                     reports. The results are printed in the registered order.
+    --validator     leave out every mutation that is not one of the validator's
+                    (section [C]: the checks and the freshness notices). With
+                    --part the rule is the same one, a place's remainder, so
+                    part I of K of the validator mutations is the validator
+                    mutations of part I of K, and the K restricted parts hold
+                    each of them once. The count of what ran is held against
+                    that, [E] is still held over everything registered, and a
+                    restricted run that owes nothing fails: it would have
+                    nothing to be wrong about.
     --list          print every registered mutation (place, part, section,
-                    kind, label) and run nothing; with --part, that part's.
+                    kind, label) and run nothing; with --part, that part's,
+                    and with --validator, the validator's.
 
-CI runs the K parts as K jobs on Linux and --environment on Windows (see
-.github/workflows/validate.yml). All K parts and --environment together are
-one run with no argument. A mutation added to the end of a list is in the part
-its place gives it; nothing else has to be told about it.
+CI runs the K parts as K jobs on Linux, the K parts again with --validator on
+Windows, and --environment on Windows (see .github/workflows/validate.yml).
+The validator runs in CI on Windows, and only a run there shows that each of
+its checks fires there. All K parts and --environment together are one run
+with no argument. A mutation added to the end of a list is in the part its
+place gives it; nothing else has to be told about it.
 """
 from __future__ import annotations
 
@@ -124,7 +136,11 @@ _commands: list = []
 
 
 def sh(cmd: str, cwd: str = WORK) -> subprocess.CompletedProcess:
-    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=cwd)
+    # What a command printed is read in the machine's own encoding, as it always was: UTF-8 on
+    # Linux, and on the Windows runner a code page of one byte a character in which five bytes
+    # are no character at all. A byte that cannot be read is kept as \xNN. Read strictly, it
+    # raised from inside subprocess.run, and the mutation that was being judged ended the run.
+    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, errors="backslashreplace", cwd=cwd)
     if len(_commands) < 64:
         _commands.append((cmd, result))
     return result
@@ -275,6 +291,10 @@ def _force_writable(func, path, _exc) -> None:
     func(path)
 
 
+# How long _rmtree waits after each refusal before it tries again; None is the last try.
+_REMOVAL_WAITS = (0.2, 0.5, 1.0, 2.0, None)
+
+
 def _rmtree(path: str) -> None:
     """Remove a tree and PROVE it is gone.
 
@@ -292,12 +312,25 @@ def _rmtree(path: str) -> None:
     if os.path.islink(path):
         os.unlink(path)
         return
-    if not os.path.exists(path):
-        return
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=_force_writable)
-    else:
-        shutil.rmtree(path, onerror=_force_writable)
+    # Tried again after a wait, and given up on only at the fifth refusal. On Windows a file
+    # that another program has open (a virus scanner reading what was just written, a child
+    # that has not quite ended) cannot be removed, nor can the folder it is in, and the refusal
+    # passes in a moment. One process at a time met that seldom enough; --jobs copies and
+    # removes a tree in each of four at once. The last refusal is raised as it always was, and
+    # a tree that is still there after a removal that raised nothing is an error as before.
+    for wait in _REMOVAL_WAITS:
+        if not os.path.exists(path):
+            return
+        try:
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(path, onexc=_force_writable)
+            else:
+                shutil.rmtree(path, onerror=_force_writable)
+        except OSError:
+            if wait is None:
+                raise
+        if wait is not None and os.path.exists(path):
+            time.sleep(wait)
     if os.path.exists(path):
         raise RuntimeError(f"could not remove scratch directory {path}")
 
@@ -402,21 +435,64 @@ def part_of(index: int, parts: int) -> int:
     return index % parts
 
 
-def share_of(total: int, part: int, parts: int) -> list[int]:
-    """The places part `part` of `parts` must run, out of `total` registered, by that rule."""
-    return [index for index in range(total) if part_of(index, parts) == part]
+def share_of(total: int, part: int, parts: int, among: list[int] | None = None) -> list[int]:
+    """The places part `part` of `parts` must run, out of `total` registered, by that rule.
+
+    `among` is given by a run that leaves some kinds of mutation out (--validator): the places
+    that are left in. The rule does not change, a place goes to the part its remainder names,
+    so the parts of a restricted run are the parts of a whole one with the other kinds taken
+    out, and nothing is in two of them or in none.
+    """
+    return [index for index in (range(total) if among is None else among) if part_of(index, parts) == part]
 
 
-def share_problems(total: int, part: int, parts: int, ran: list[int]) -> list[str]:
+# The kinds of mutation that are the validator's: what check_mutation and check_notice register.
+# They are written under section [C], and a run of them alone (--validator) is what shows on
+# Windows, where the validator runs in CI, that each of its checks fires there.
+VALIDATOR_KINDS = ("check", "notice")
+VALIDATOR_SECTION = "C"
+
+
+def validator_places(mutations: list) -> list[int]:
+    """The places of the validator mutations, by kind: the rule --validator picks with."""
+    return [mutation.index for mutation in mutations if mutation.kind in VALIDATOR_KINDS]
+
+
+def restriction_problems(mutations: list, among: list[int], owed: list[int]) -> list[str]:
+    """What is wrong with a run of the validator mutations alone, judged before it runs anything
+    and from outside the rule that picked them.
+
+    The count of what ran (share_problems) is held against `among`, and `among` is what the rule
+    picked. If the rule picked nothing, the run would owe nothing, run nothing and find nothing
+    wrong with that. So two things are asked that the rule cannot answer for itself. The
+    mutations it picked by kind must be the ones written under section [C], which is decided by
+    where a mutation stands in this file and not by which function registered it. And the run
+    must owe at least one: a part that no validator mutation falls in proves nothing, and the
+    job that ran it would be green.
+    """
+    out = []
+    written = [mutation.index for mutation in mutations if mutation.section == VALIDATOR_SECTION]
+    if sorted(among) != written:
+        apart = sorted(set(among) ^ set(written))
+        out.append(f"--validator picks {len(among)} mutations by kind and section [{VALIDATOR_SECTION}] holds {len(written)}: "
+                   f"places {apart[:20]} are in one and not in the other")
+    if not owed:
+        out.append("--validator: this run owes no validator mutation, so it would run none and call that all of them caught")
+    return out
+
+
+def share_problems(total: int, part: int, parts: int, ran: list[int], among: list[int] | None = None) -> list[str]:
     """What is wrong with the places a run says it ran, as against the places the rule gives it.
 
     Counted from what ran, after it ran, and not from the list the run was handed: a part that
     was handed too little, a loop that stopped early, a worker that died with mutations still
     to run and a mutation run twice all leave `ran` different from the rule's share, and each is
     a failure of the part. Without this a part that ran nothing would report that everything it
-    ran was caught.
+    ran was caught. `among` is as for share_of: in a restricted run a mutation of this part that
+    was left out of the run, and ran all the same, is refused like one of another part.
     """
-    owed = share_of(total, part, parts)
+    owed = share_of(total, part, parts, among)
+    theirs = "that belong to another part" if among is None else "that are not its own (another part's, or left out of this run)"
     out = []
     missing = sorted(set(owed) - set(ran))
     extra = sorted(set(ran) - set(owed))
@@ -424,7 +500,7 @@ def share_problems(total: int, part: int, parts: int, ran: list[int]) -> list[st
     if missing:
         out.append(f"part {part} of {parts} owes {len(owed)} mutations and did not run {len(missing)} of them: places {missing[:20]}")
     if extra:
-        out.append(f"part {part} of {parts} ran {len(extra)} mutations that belong to another part: places {extra[:20]}")
+        out.append(f"part {part} of {parts} ran {len(extra)} mutations {theirs}: places {extra[:20]}")
     if twice:
         out.append(f"part {part} of {parts} ran {len(twice)} mutations more than once: places {twice[:20]}")
     return out
@@ -1372,7 +1448,7 @@ HARNESS_MUTS = [
     ("harness: a mutation that ran twice is not refused",
      "    twice = sorted({index for index in ran if ran.count(index)" + " > 1})\n", "    twice = []\n"),
     ("harness: what a part ran is not counted against what it owes",
-     "        for problem in share_problems(len(MUTATIONS), part, parts," + " places):\n", "        for problem in []:\n"),
+     "        for problem in share_problems(len(MUTATIONS), part, parts," + " places, among):\n", "        for problem in []:\n"),
     ("harness: a part that is not one of the parts is taken, and runs nothing",
      "    if not found or not int(found.group(1)) <" + " int(found.group(2)):\n", "    if not found:\n"),
     ("harness: two mutations may carry one label",
@@ -1440,6 +1516,56 @@ HARNESS_MUTS = [
     ("harness: one process runs every mutation, its part's or not",
      "            elif item.index in mine:\n                ran[item.index] = item" + ".run()\n",
      "            else:\n                ran[item.index] = item.run()\n"),
+    # The validator mutations alone (--validator): how the parts run a second time on Windows, where the
+    # validator runs in CI. What the restriction picks, what a restricted part owes and counts, and that
+    # it cannot pick nothing and be green.
+    ("harness: --validator leaves nothing out, and a restricted part runs its whole part",
+     "        owned = [mutation for mutation in owned if mutation.index" + " in among]\n", "        pass\n"),
+    ("harness: --validator picks the checks and leaves the freshness notices to no Windows leg",
+     'VALIDATOR_KINDS = ("check",' + ' "notice")\n', 'VALIDATOR_KINDS = ("check",)\n'),
+    ("harness: a restricted part is held to the share of a whole part",
+     "    return [index for index in (range(total) if among is" + " None else among) if part_of(index, parts) == part]\n",
+     "    return [index for index in range(total) if part_of(index, parts) == part]\n"),
+    ("harness: a run of the validator mutations alone that owes none runs none and is green",
+     "    if not" + " owed:\n", "    if False:\n"),
+    ("harness: the validator mutations are not held to the ones written under section [C]",
+     "    if sorted(among) !=" + " written:\n", "    if False:\n"),
+    ("harness: a restricted run that is refused goes on and runs",
+     '            print(f"RESULT: {len(refused)} PROBLEM(S), and nothing was run")\n' + "            return 1\n",
+     '            print(f"RESULT: {len(refused)} PROBLEM(S), and nothing was run")\n'),
+    ("harness: a restricted run does not say how many validator mutations there are or how many it owes",
+     "        print(f\"validator mutations only: {len(among)} of the {len(MUTATIONS)} registered are the" + " validator's \"\n"
+     "              f\"({chosen.count('check')} checks, {chosen.count('notice')} freshness notices), and this run owes {len(owed)} of them; \"\n"
+     "              f\"the unit mutations of section [B] are left out\")\n", "        pass\n"),
+    ("harness: a worker is not told that the other kinds are left out, and runs every mutation of its part",
+     ' + (["--validator"] if options' + ".validator else [])\n", "\n"),
+    ("harness: a run of the validator mutations alone does not hold the coverage section",
+     "    if not options.environment:\n        coverage_" + "section(owned, ran)\n",
+     "    if not options.environment and not options.validator:\n        coverage_section(owned, ran)\n"),
+    ("harness: --environment takes --validator, and a leg so written runs no mutation",
+     "    if options.environment and (options.part or options.list or options.worker" + " or options.validator):\n",
+     "    if options.environment and (options.part or options.list or options.worker):\n"),
+    # Several processes on a machine whose encoding is not UTF-8 and where a file that is held cannot be
+    # removed: the Windows legs are the first to run workers there. Nothing here can be run on Windows, so
+    # each is written in the form that cannot fail, and each test stands in for what would.
+    ("harness: a worker writes what a mutation printed in the machine's encoding",
+     "    sys.stdout.write(json.dumps(message, ensure_ascii=" + 'True) + "\\n")\n', '    sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\\n")\n'),
+    ("harness: what a worker wrote is read in the machine's encoding, and a byte it lacks stops the reading",
+     'stdout=subprocess.PIPE, encoding="ascii", errors="backslash' + 'replace")', "stdout=subprocess.PIPE, text=True)"),
+    ("harness: a reader that could not go on says nothing, and the run waits for a process nobody reports as ended",
+     "        except (OSError, ValueError)" + " as error:\n            results.put(", "        except KeyboardInterrupt as error:\n            results.put("),
+    ("harness: a reader that stopped is shown and fails nothing",
+     "            fails.append(f\"worker {number} of {jobs}: {message" + "['stopped']}\")\n", "            pass\n"),
+    ("harness: a character the log's encoding lacks stops the run at the line that printed it",
+     '            stream.reconfigure(errors="backslash' + 'replace")\n', '            stream.reconfigure(errors="strict")\n'),
+    ("harness: the run's output is not made to take every character before anything is printed",
+     "def main(arguments: list[str]) -> int:\n    _print_whatever_it_" + "holds()\n", "def main(arguments: list[str]) -> int:\n"),
+    ("harness: a byte of a command's output that the machine's encoding lacks ends the run",
+     'capture_output=True, text=True, errors="backslash' + 'replace", cwd=cwd)', "capture_output=True, text=True, cwd=cwd)"),
+    ("harness: a scratch copy that something still holds is given up on at the first refusal",
+     "        except OSError:\n            if wait is" + " None:\n                raise\n", "        except OSError:\n            raise\n"),
+    ("harness: a scratch copy that could not be removed is tried again without a wait",
+     "        if wait is not None and os.path.exists(path):\n            time." + "sleep(wait)\n", ""),
 ]
 for label, old, new in HARNESS_MUTS:
     unit_mutation(label, HARNESS_FILE, old, new, grader_suite)
@@ -1448,15 +1574,23 @@ for label, old, new in HARNESS_MUTS:
 # on Windows. Judged by WorkflowTests in test_record_golden_run.py, which reads the workflow as
 # text and runs the program of the `validate` job's one step.
 VALIDATE_YML = ".github/workflows/validate.yml"
+# The head of each job that runs in parts, down to its list of parts. Both jobs have a list, and a
+# mutation's text must stand once in its file, so each is named with the job it belongs to.
+LINUX_LEGS = "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n"
+WINDOWS_LEGS = "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n"
+WINDOWS_LEG_RUN = "        run: python scripts/tests/mutation-check.py --validator --part ${{ matrix.part }}/3 --jobs auto\n"
+# A job's `env:` that git reads as configuration (GIT_CONFIG_COUNT and the rest), checkout action included.
+GIT_WITHOUT_CRLF = '    env:\n      GIT_CONFIG_COUNT: 1\n      GIT_CONFIG_KEY_0: core.autocrlf\n      GIT_CONFIG_VALUE_0: "false"\n'
 VALIDATE_MUTS = [
     ("workflows: a part of the mutations is run by no job",
-     "        part: [0, 1, 2]\n", "        part: [0, 1]\n"),
+     LINUX_LEGS + "        part: [0, 1, 2]\n", LINUX_LEGS + "        part: [0, 1]\n"),
     ("workflows: the command names more parts than there are jobs",
-     "--part ${{ matrix.part }}/3 ", "--part ${{ matrix.part }}/4 "),
+     "mutation-check.py --part ${{ matrix.part }}/3 ", "mutation-check.py --part ${{ matrix.part }}/4 "),
     ("workflows: one red part of the mutations cancels the others",
-     "      fail-fast: false\n", ""),
+     "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n",
+     "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n"),
     ("workflows: the validate check no longer needs the parts of the mutation run",
-     "    needs: [windows, mutations]\n", "    needs: [windows]\n"),
+     "    needs: [windows, mutations, windows-validator-mutations]\n", "    needs: [windows, windows-validator-mutations]\n"),
     ("workflows: the validate check is skipped when a job it needs fails, which GitHub counts as passed",
      "    if: ${{ always() }}\n", ""),
     ("workflows: the validate check passes when a job it needs was skipped or cancelled",
@@ -1488,11 +1622,59 @@ VALIDATE_MUTS = [
      "one part\n        run: python", "one part\n        shell: bash {0}\n        run: python"),
     ("workflows: a job of the validate workflow has no time limit",
      "    timeout-minutes: 10\n", ""),
+    # The Windows legs of the validator mutations: what was lost when every mutation moved to Linux, and
+    # each way the job could stop showing it while staying green.
+    ("workflows: the validate check no longer needs the Windows legs of the validator mutations",
+     "    needs: [windows, mutations, windows-validator-mutations]\n", "    needs: [windows, mutations]\n"),
+    ("workflows: the validator mutations are run a second time on Linux, and no longer on Windows",
+     WINDOWS_LEGS, LINUX_LEGS),
+    ("workflows: a part of the validator mutations is run by no Windows leg",
+     WINDOWS_LEGS + "        part: [0, 1, 2]\n", WINDOWS_LEGS + "        part: [0, 1]\n"),
+    ("workflows: the Windows legs' command names more parts than there are legs",
+     "--validator --part ${{ matrix.part }}/3 ", "--validator --part ${{ matrix.part }}/4 "),
+    ("workflows: one red Windows leg cancels the others",
+     "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n",
+     "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n"),
+    ("workflows: a Windows leg is not restricted to the validator mutations",
+     "mutation-check.py --validator --part", "mutation-check.py --part"),
+    ("workflows: a Windows leg runs the harness's environment section and no mutation",
+     "mutation-check.py --validator --part ${{ matrix.part }}/3 --jobs auto\n", "mutation-check.py --environment\n"),
+    ("workflows: a Windows leg prints its command and does not run it",
+     "        run: python scripts/tests/mutation-check.py --validator", "        run: echo python scripts/tests/mutation-check.py --validator"),
+    ("workflows: a Windows leg goes on after its command failed, and ends green",
+     WINDOWS_LEG_RUN, "        run: |\n          python scripts/tests/mutation-check.py --validator --part ${{ matrix.part }}/3 --jobs auto\n          exit 0\n"),
+    ("workflows: a Windows leg runs under a shell that is not the one the Windows job runs the harness under",
+     "one part\n        shell: pwsh\n        run: python", "one part\n        shell: bash {0}\n        run: python"),
+    ("workflows: a Windows leg runs the validator with no YAML module installed",
+     "      # The module every run of the validator needs, by the script the other jobs call.\n      - name: Install powershell-yaml\n"
+     "        shell: pwsh\n        run: ./scripts/install-powershell-yaml.ps1\n\n", ""),
+    ("workflows: a Windows leg is skipped when a condition says so, and a skipped job has passed",
+     WINDOWS_LEGS, "    if: ${{ github.event_name == 'schedule' }}\n" + WINDOWS_LEGS),
+    # The files as git checks them out on Windows, with CR LF line ends, are what these legs and the
+    # Windows job are for: three checks of the validator were silent on exactly that. The test had the
+    # assertion and no mutation behind it until a review took the assertion out and all 782 stayed caught.
+    ("workflows: a Windows leg's checkout is given options of its own",
+     "\n\n      # The module every run of the validator needs", "\n        with:\n          sparse-checkout: scripts\n\n      # The module every run of the validator needs"),
+    ("workflows: the Windows legs hand git a setting for line ends, and check out what Linux does",
+     WINDOWS_LEGS, GIT_WITHOUT_CRLF + WINDOWS_LEGS),
+    ("workflows: the Windows job hands git a setting for line ends, and checks out what Linux does",
+     "  windows:\n    runs-on: windows-latest\n", "  windows:\n" + GIT_WITHOUT_CRLF + "    runs-on: windows-latest\n"),
     ("workflows: the validate workflow is renamed, and the golden run is chained to nothing",
      "name: Validate skill pack\n", "name: Validate\n"),
 ]
 for label, old, new in VALIDATE_MUTS:
     unit_mutation(label, VALIDATE_YML, old, new, grader_suite)
+
+
+def _windows_legs_in_two_parts() -> bool:
+    """Both places of the Windows legs changed together, so that the job agrees with itself and
+    only the comparison with the Linux legs sees a difference."""
+    return (edit(VALIDATE_YML, WINDOWS_LEGS + "        part: [0, 1, 2]\n", WINDOWS_LEGS + "        part: [0, 1]\n")
+            and edit(VALIDATE_YML, "--validator --part ${{ matrix.part }}/3 ", "--validator --part ${{ matrix.part }}/2 "))
+
+
+function_mutation("workflows: the Windows legs run in another number of parts than the Linux legs",
+                  _windows_legs_in_two_parts, grader_suite)
 
 # A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
 pattern_mutation("workflows: an action is named by its tag again",
@@ -3513,6 +3695,20 @@ def _run_captured(mutation: Mutation) -> dict:
     return {"index": mutation.index, "verdict": verdict, "printed": printed.getvalue(), "fails": fails[before:]}
 
 
+def _say(message: dict) -> None:
+    """One line from a worker to the run that started it: JSON, in ASCII whatever it holds.
+
+    A line carries what a mutation printed, and what a red suite printed when the suites were run
+    again. The pipe it goes down is read and written in an encoding, and on Windows the one a
+    process is given is a code page, not UTF-8: a character the page lacks would raise here, in
+    the worker, and a byte the reader's page lacks would raise there. Every character outside
+    ASCII is therefore written as its \\uXXXX escape, which any encoding carries and json reads
+    back as the character.
+    """
+    sys.stdout.write(json.dumps(message, ensure_ascii=True) + "\n")
+    sys.stdout.flush()
+
+
 def worker(owned: list[Mutation], number: int, of: int) -> None:
     """One of the processes --jobs starts: every `of`-th mutation of the run's share, from `number`.
 
@@ -3521,14 +3717,12 @@ def worker(owned: list[Mutation], number: int, of: int) -> None:
     each result goes back as one line of JSON, and the run that asked counts them.
     """
     for mutation in owned[number::of]:
-        sys.stdout.write(json.dumps(_run_captured(mutation)) + "\n")
-        sys.stdout.flush()
+        _say(_run_captured(mutation))
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         problems = baseline_again()
-    sys.stdout.write(json.dumps({"again": problems, "printed": printed.getvalue()}) + "\n")
-    sys.stdout.write(json.dumps({"done": number}) + "\n")
-    sys.stdout.flush()
+    _say({"again": problems, "printed": printed.getvalue()})
+    _say({"done": number})
 
 
 def run_mutations(owned: list[Mutation], jobs: int, arguments: list[str]) -> tuple[dict[int, str], list[int]]:
@@ -3556,17 +3750,26 @@ def run_mutations(owned: list[Mutation], jobs: int, arguments: list[str]) -> tup
     me = os.path.abspath(__file__)
 
     def read(number: int, process: subprocess.Popen) -> None:
-        with process.stdout:
-            for line in process.stdout:
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    message = None
-                results.put((number, message if isinstance(message, dict) else {"said": line.rstrip("\n")}))
+        # Whatever becomes of the reading, "ended" is put last: the loop below waits for it, and
+        # a reader that stopped without it left the run waiting for as long as its job was given.
+        try:
+            with process.stdout:
+                for line in process.stdout:
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        message = None
+                    results.put((number, message if isinstance(message, dict) else {"said": line.rstrip("\n")}))
+        except (OSError, ValueError) as error:
+            results.put((number, {"stopped": f"what it wrote could not be read to its end ({type(error).__name__})"}))
         results.put((number, {"ended": process.wait()}))
 
+    # A worker's lines are ASCII (see _say). They are read as ASCII, and a byte that is not is
+    # kept as \xNN: with no encoding named, the pipe is read in the machine's own, which is not
+    # the same on Windows and on Linux, and a byte it has no character for raised in the reader.
+    # Anything else a process writes there (a library's warning, say) is shown and is no result.
     workers = [subprocess.Popen([sys.executable, me, *arguments, "--worker", f"{number}/{jobs}"],
-                                stdout=subprocess.PIPE, text=True) for number in range(jobs)]
+                                stdout=subprocess.PIPE, encoding="ascii", errors="backslashreplace") for number in range(jobs)]
     for number, process in enumerate(workers):
         threading.Thread(target=read, args=(number, process), daemon=True).start()
 
@@ -3583,6 +3786,9 @@ def run_mutations(owned: list[Mutation], jobs: int, arguments: list[str]) -> tup
                       f"{'' if number in done else ' before it had run its share'}")
                 fails.append(f"worker {number} of {jobs} ended with exit code {message['ended']}"
                              f"{'' if number in done else ' before it had run its share'}")
+        elif "stopped" in message:
+            print(f"  *** WORKER *** process {number} of {jobs}: {message['stopped']}")
+            fails.append(f"worker {number} of {jobs}: {message['stopped']}")
         elif "done" in message:
             done.add(number)
         elif "again" in message:
@@ -3639,7 +3845,22 @@ def _a_number_of_jobs(text: str) -> int:
     return int(text)
 
 
+def _print_whatever_it_holds() -> None:
+    """Let this process's output take any character.
+
+    What is printed holds what other programs printed: a red command's last lines, a mutation's
+    label, a worker's report. Where the output is a pipe it has the machine's encoding, a code
+    page on the Windows runner, and a character the page lacks raised UnicodeEncodeError at the
+    print: in a red baseline, that was the line that said why. Such a character is written as
+    its escape instead. Nothing else about the stream changes.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+
+
 def main(arguments: list[str]) -> int:
+    _print_whatever_it_holds()
     reader = argparse.ArgumentParser(description="Mutation-check the repo's test suites and the validator's checks.",
                                      epilog="With no argument every section runs. See the top of this file.")
     reader.add_argument("--part", type=_a_part, metavar="I/K",
@@ -3647,10 +3868,12 @@ def main(arguments: list[str]) -> int:
     reader.add_argument("--environment", action="store_true", help="run the baseline and the environment section only")
     reader.add_argument("--jobs", type=_a_number_of_jobs, default=1, metavar="N",
                         help="run the mutations in N processes; 'auto' for one per core")
+    reader.add_argument("--validator", action="store_true",
+                        help="leave out every mutation but the validator's (section [C]); with --part, those of that part")
     reader.add_argument("--list", action="store_true", help="print the registered mutations and run nothing")
     reader.add_argument("--worker", type=_a_part, help=argparse.SUPPRESS)
     options = reader.parse_args(arguments)
-    if options.environment and (options.part or options.list or options.worker):
+    if options.environment and (options.part or options.list or options.worker or options.validator):
         reader.error("--environment runs the baseline and section [D] and takes no other choice of what to run")
 
     labels = [mutation.label for mutation in MUTATIONS]
@@ -3662,6 +3885,11 @@ def main(arguments: list[str]) -> int:
 
     (part, parts) = options.part or (0, 1)
     owned = [mutation for mutation in MUTATIONS if part_of(mutation.index, parts) == part]
+    # --validator: the part is made as it always is, by place, and the other kinds are then left
+    # out of it. `among` goes to the count of what ran, which is held against the same places.
+    among = validator_places(MUTATIONS) if options.validator else None
+    if among is not None:
+        owned = [mutation for mutation in owned if mutation.index in among]
     if options.list:
         for mutation in owned:
             print(f"{mutation.index}\t{part_of(mutation.index, parts)}/{parts}\t{mutation.section}\t{mutation.kind}\t{mutation.label}")
@@ -3673,11 +3901,27 @@ def main(arguments: list[str]) -> int:
     started = time.time()
     print("=" * 74)
     print("MUTATION CHECK" + (f" - part {part} of {parts}" if options.part else "")
+          + (" - validator mutations only" if options.validator else "")
           + (" - environment only" if options.environment else ""))
     print("=" * 74)
     # Which interpreter and how many cores: a verdict that differs between two machines is read
     # against this line first, and the number of processes `--jobs auto` starts is the second.
     print(f"python {sys.version.split()[0]} on {sys.platform}, {os.cpu_count()} core(s) by os.cpu_count()")
+    if among is not None:
+        # How many there are and how many are this run's, said before anything runs, and the two
+        # questions the rule that picked them cannot answer for itself. See restriction_problems.
+        owed = share_of(len(MUTATIONS), part, parts, among)
+        chosen = [MUTATIONS[index].kind for index in among]
+        print(f"validator mutations only: {len(among)} of the {len(MUTATIONS)} registered are the validator's "
+              f"({chosen.count('check')} checks, {chosen.count('notice')} freshness notices), and this run owes {len(owed)} of them; "
+              f"the unit mutations of section [B] are left out")
+        refused = restriction_problems(MUTATIONS, among, owed)
+        if refused:
+            for problem in refused:
+                print(f"  *** RESTRICTION *** {problem}")
+            print("\n" + "=" * 74)
+            print(f"RESULT: {len(refused)} PROBLEM(S), and nothing was run")
+            return 1
     fresh()
     baseline()
     after_baseline = time.time()
@@ -3685,10 +3929,13 @@ def main(arguments: list[str]) -> int:
     if not options.environment:
         if options.jobs > 1:
             print(f"\n{options.jobs} processes, each with its own scratch copy")
-        passed_on = [f"--part={part}/{parts}"] if options.part else []
+        # What a worker must be told to make the same list of its own: the part, and that the
+        # other kinds are left out. One that was not told the second would run every third
+        # mutation of the whole part.
+        passed_on = ([f"--part={part}/{parts}"] if options.part else []) + (["--validator"] if options.validator else [])
         (ran, places) = run_mutations(owned, options.jobs, passed_on)
         # The count, from what ran. See share_problems.
-        for problem in share_problems(len(MUTATIONS), part, parts, places):
+        for problem in share_problems(len(MUTATIONS), part, parts, places, among):
             print(f"  *** SHARE *** {problem}")
             fails.append(problem)
     after_mutations = time.time()
@@ -3710,6 +3957,11 @@ def main(arguments: list[str]) -> int:
     if options.environment:
         print(f"RESULT: the baseline is green and all {run_counts['environment']} environment cases hold "
               f"(no mutation was run: the {len(MUTATIONS)} registered run in parts)")
+    elif among is not None:
+        print(f"RESULT: {f'part {part} of {parts}, ' if options.part else ''}validator mutations only: "
+              f"all {len(ran)} of its mutations caught, of {len(among)} validator mutations among {len(MUTATIONS)} registered "
+              f"({kinds.count('check')} validator checks, {kinds.count('notice')} freshness notices; "
+              + ("the environment section is not run by a part)" if options.part else f"{run_counts['environment']} environment)"))
     elif options.part:
         print(f"RESULT: part {part} of {parts}: all {len(ran)} of its mutations caught, of {len(MUTATIONS)} registered "
               f"({len(kinds) - kinds.count('check') - kinds.count('notice')} unit, {kinds.count('check')} validator checks, "
