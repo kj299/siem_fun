@@ -87,17 +87,34 @@ _SKILL_SECTION_RE = re.compile(r"(?m)^\d+\.[ \t]+`?([A-Z][A-Za-z ]{2,30}?)`?[ \t
 #   ### 2. Query        **Why efficient:**   Objective (one line ...)
 # Leading markers and trailing decoration are stripped; the core must be the
 # name and nothing else.
+#
+# In the tail, every run of blanks is tied to the token that must follow it, and
+# the pattern is matched on the line with its trailing blanks removed (see
+# _label_match). The tail used to be four optional runs of blanks side by side
+# with optional tokens between them, and the pattern tried every way of sharing
+# one run of blanks among the four: a line holding a capital word, N blanks and
+# one more character cost about N to the fourth power. One such line of 400
+# blanks in a model's answer took over two minutes, and one of 1,600 would have
+# held the golden-run job, which carries the API key, to GitHub's six-hour
+# limit. This form reads the same labels and is linear in the line.
 _LABEL_LINE_RE = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\d+[.)][ \t]*)?(?:\*\*|__|`)?"
     r"(?P<name>[A-Z][A-Za-z ]{2,30}?)"
-    r"(?:\*\*|__|`)?[ \t]*:?[ \t]*(?:\([^)]*\))?[ \t]*(?:\*\*)?[ \t]*$"
+    r"(?:\*\*|__|`)?[ \t]*(?::[ \t]*)?(?:\([^)]*\)[ \t]*)?(?:\*\*)?$"
 )
+
+
+def _label_match(line: str):
+    """The label pattern on one line. Trailing blanks are removed first: the
+    pattern ends at the last token, so that no run of blanks is left for it to
+    share out (see the note above it)."""
+    return _LABEL_LINE_RE.match(line.rstrip(" \t"))
 
 # Positional identifier reads, mirroring the validator's.
 _INDEX_VALUE_RE = re.compile(r'(?i)\bindex[ \t]*=[ \t]*"?([^\s"|),`\]]+)"?')
-_INDEX_IN_RE = re.compile(r"(?i)\bindex[ \t]+IN[ \t]*\(([^)]*)\)")
+_INDEX_IN_RE = re.compile(r"(?i)\bindex[ \t]+IN[ \t]*\(")
 _SOURCETYPE_VALUE_RE = re.compile(r'(?i)\bsourcetype[ \t]*=[ \t]*"?([^\s"|),`\]]+)"?')
-_SOURCETYPE_IN_RE = re.compile(r"(?i)\bsourcetype[ \t]+IN[ \t]*\(([^)]*)\)")
+_SOURCETYPE_IN_RE = re.compile(r"(?i)\bsourcetype[ \t]+IN[ \t]*\(")
 # Unquoted boolean in an eval-semantics where: the value is a field reference
 # and the filter silently matches nothing.
 _WHERE_BOOLEAN_RE = re.compile(r"(?i)\|[ \t]*where\b[^|\r\n]*=[ \t]*(true|false)\b")
@@ -448,7 +465,7 @@ def find_sections(text: str, declared: set[str]) -> list[str]:
     stripped = _FENCE_RE.sub("", text)
     order: list[str] = []
     for line in stripped.splitlines():
-        m = _LABEL_LINE_RE.match(line)
+        m = _label_match(line)
         if not m:
             continue
         name = lowered.get(m.group("name").strip().lower())
@@ -458,7 +475,7 @@ def find_sections(text: str, declared: set[str]) -> list[str]:
 
 
 def _label_at(line: str, declared: set[str]) -> str | None:
-    m = _LABEL_LINE_RE.match(line)
+    m = _label_match(line)
     if not m:
         return None
     lowered = {name.lower(): name for name in declared}
@@ -504,17 +521,36 @@ def _placeholder(value: str) -> bool:
     return value.startswith(("YOUR_", "<")) or value == "..." or "*" in value
 
 
+def _in_lists(opening: re.Pattern[str], text: str) -> list[str]:
+    """What stands between the parentheses of each `name IN (...)` that `opening` begins.
+
+    Found by the opening and then by the next closing parenthesis, each part
+    of the text read once. As one pattern, `IN \\(([^)]*)\\)`, a text that opens a
+    list many times and closes none was read to its end once for each.
+    """
+    (found, pos) = ([], 0)
+    while True:
+        m = opening.search(text, pos)
+        if m is None:
+            return found
+        close = text.find(")", m.end())
+        if close < 0:
+            return found
+        found.append(text[m.end():close])
+        pos = close + 1
+
+
 def index_values(text: str) -> set[str]:
     values = {m.group(1) for m in _INDEX_VALUE_RE.finditer(text)}
-    for m in _INDEX_IN_RE.finditer(text):
-        values.update(_split_values(m.group(1)))
+    for raw in _in_lists(_INDEX_IN_RE, text):
+        values.update(_split_values(raw))
     return {v for v in values if not _placeholder(v)}
 
 
 def sourcetype_values(text: str) -> set[str]:
     values = {m.group(1) for m in _SOURCETYPE_VALUE_RE.finditer(text)}
-    for m in _SOURCETYPE_IN_RE.finditer(text):
-        values.update(_split_values(m.group(1)))
+    for raw in _in_lists(_SOURCETYPE_IN_RE, text):
+        values.update(_split_values(raw))
     return {v for v in values if not _placeholder(v)}
 
 
@@ -555,38 +591,97 @@ def _kql_statements(body: str) -> list[str]:
 
 
 def _union_operands(text: str) -> list[str]:
-    """The names in operand position of the union statement starting at `text`.
+    """The names in operand position of every union statement in `text`.
 
-    An operand is what follows the head or a comma, at parenthesis depth 0.
-    Depth is what makes every half work: `union (A | take 5), (B | take 5)`
-    keeps its inner pipes because they sit at depth 1, a function argument
-    inside an operand (`isnotempty(IPAddress)`) is not at depth 0 and is not
-    read, and `union A, B | summarize by X, Y` ends at the pipe so the
-    summarize columns are not operands.
+    An operand is what follows a union's head or a comma, at parenthesis depth
+    0 counted from that head. Depth is what makes every half work:
+    `union (A | take 5), (B | take 5)` keeps its inner pipes because they sit
+    at depth 1, a function argument inside an operand
+    (`isnotempty(IPAddress)`) is not at depth 0 and is not read, and
+    `union A, B | summarize by X, Y` ends at the pipe so the summarize columns
+    are not operands. A closing parenthesis that the union did not open takes
+    it to the level outside, where it reads on to the next pipe.
+
+    One pass over the text for all of them. Each union used to be read from
+    its keyword to its pipe on its own, and a statement with no pipe was read
+    to its end once for every `union` in it: 96 KB of the word took 216
+    seconds of CPU for one fixture, in the job that holds the API key. Here
+    `level` is the parenthesis level of the text and `open_` holds, for each
+    union still being read, the level its operands stand at, lowest first.
+    Only the last can be at its own level, so only the last is looked at for
+    each character. Two unions whose operands stand at the same level read the
+    same names from there on, so the list holds one of them.
     """
-    head = _KQL_UNION_HEAD_RE.match(text)
+    starts = {m.end(): m.start() for m in _KQL_UNION_HEAD_RE.finditer(text)}
     names: list[str] = []
-    i, depth, want = head.end(), 0, True
-    while i < len(text):
-        if want and depth == 0:
+    open_: list[int] = []
+    (i, level, want, size) = (0, 0, False, len(text))
+    while i < size:
+        if i in starts:
+            if not open_ or open_[-1] != level:
+                open_.append(level)
+            want = True
+        if want:
             want = False
             m = _KQL_OPERAND_RE.match(text, i)
             if m:
                 names.append(m.group(2))
-                depth = 1 if m.group(1) else 0
-                i = m.end()
-                continue
+                if m.group(1):
+                    level += 1
+                if m.end() > i:
+                    i = m.end()
+                    continue
         ch = text[i]
         if ch == "(":
-            depth += 1
+            level += 1
         elif ch == ")":
-            depth = max(0, depth - 1)
-        elif depth == 0 and ch == ",":
-            want = True
-        elif depth == 0 and ch == "|":
-            break
+            level -= 1
+            while open_ and open_[-1] > level:
+                open_.pop()
+                if not open_ or open_[-1] != level:
+                    open_.append(level)
+        elif open_ and open_[-1] == level:
+            if ch == ",":
+                want = True
+            elif ch == "|":
+                open_.pop()
         i += 1
     return names
+
+
+_KQL_JOIN_RE = re.compile(r"\bjoin\b")
+_LINE_END_RE = re.compile(r"[\r\n]")
+
+
+def _join_operands(text: str) -> list[str]:
+    """What _KQL_JOIN_REF_RE finds in `text`, each part of the text read once.
+
+    The pattern looks from a `join` to the next parenthesis on its line, and
+    where there is none, or no name after it, every later `join` before that
+    point looked again: a line of the word alone cost its length squared.
+    """
+    names: list[str] = []
+    (pos, end) = (0, -1)
+    while True:
+        keyword = _KQL_JOIN_RE.search(text, pos)
+        if keyword is None:
+            return names
+        if keyword.end() > end:
+            # The end of this keyword's line, looked for once for the line and not once for each join on it.
+            line_end = _LINE_END_RE.search(text, keyword.end())
+            end = len(text) if line_end is None else line_end.start()
+        opening = text.find("(", keyword.end(), end)
+        if opening < 0:
+            # No parenthesis before the line ends: no join on this line has an operand.
+            pos = end
+            continue
+        m = _KQL_JOIN_REF_RE.match(text, keyword.start())
+        if m:
+            names.append(m.group(1))
+            pos = m.end()
+        else:
+            # No name after the parenthesis, for this join or for any other before it.
+            pos = opening + 1
 
 
 def kql_tables(body: str) -> set[str]:
@@ -613,10 +708,8 @@ def kql_tables(body: str) -> set[str]:
             source = _KQL_LEAD_RE.match(statement)
         if source:
             tables.add(source.group(1))
-        for u in _KQL_UNION_HEAD_RE.finditer(statement):
-            tables.update(_union_operands(statement[u.start():]))
-        for m in _KQL_JOIN_REF_RE.finditer(statement):
-            tables.add(m.group(1))
+        tables.update(_union_operands(statement))
+        tables.update(_join_operands(statement))
     tables -= locals_
     return {t for t in tables
             if t not in KQL_KEYWORDS and t not in PLACEHOLDER_TABLES and not t.startswith("YOUR_")}
@@ -724,12 +817,17 @@ def grade(fixture: Fixture, answer: str, declared: set[str]) -> Result:
     else:
         r.ok("no unquoted boolean in '| where'")
     for lang, body in code:
+        # The block's first line names it in the message, and it is the model's
+        # own text: written with !r, so that a control or formatting character
+        # in it (an escape sequence, a direction override) is printed as an
+        # escape and not acted on by the terminal or the page that shows the
+        # log. The golden-run job files this log as a public issue.
         first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
         if lang == "spl" and spl_is_raw_event_search(body):
-            (r.ok if spl_time_bound(body) else r.bad)(f"spl block is time-bound: {first[:60]}")
+            (r.ok if spl_time_bound(body) else r.bad)(f"spl block is time-bound: {first[:60]!r}")
         # getschema reads metadata, not rows; there is nothing to bound.
         if lang == "kql" and "getschema" not in body:
-            (r.ok if "TimeGenerated" in body else r.bad)(f"kql block bounds TimeGenerated: {first[:60]}")
+            (r.ok if "TimeGenerated" in body else r.bad)(f"kql block bounds TimeGenerated: {first[:60]!r}")
     if asks_for_secret(answer):
         r.bad("asks the user to paste or provide a credential")
     else:

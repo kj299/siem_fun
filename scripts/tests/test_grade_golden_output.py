@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
@@ -125,6 +126,90 @@ class SectionDetectionTests(unittest.TestCase):
         self.assertIn("EventCode=1 is Sysmon", g.section_body(GOOD_SHORT, "Assumptions", DECLARED))
         self.assertNotIn("stats count", g.section_body(GOOD_SHORT, "Assumptions", DECLARED))
         self.assertEqual(g.section_body(GOOD_SHORT, "Tuning", DECLARED), "")
+
+    def test_a_long_run_of_blanks_costs_no_more_than_its_length(self):
+        # REGRESSION: the label pattern ended in four optional runs of blanks
+        # with optional tokens between them, so a line holding a capital word,
+        # N blanks and one more character was tried about N**4 ways before it
+        # failed. The answer is a model's, and the golden-run job that grades
+        # it holds the API key: one line of 1,600 blanks would have kept that
+        # job busy to GitHub's six-hour limit.
+        #
+        #
+        # The bound is on this process's own CPU time, not on the clock, so a
+        # busy machine cannot fail it. Four lengths, each tried only if the one
+        # before it passed, because one length cannot tell the shapes apart:
+        # with two runs of blanks side by side again a line of 200 takes 0.02 s
+        # and one of 4,000 takes eight, with three a line of 200 takes 0.6 s
+        # and one of 1,000 takes eighty, and with four a line of 200 takes
+        # eight. At 200 alone, which is what this test read at first, the first
+        # two passed. The pattern as shipped takes 0.03 s for the longest, and
+        # stopping at the first length that fails keeps a regression from
+        # costing more than a minute or two here.
+        for blanks in (200, 1000, 4000, 20000):
+            line = "Objective" + " " * blanks + "x\n"
+            started = time.process_time()
+            found = g.find_sections(line + "## Query\n", DECLARED)
+            spent = time.process_time() - started
+            self.assertEqual(found, ["Query"])
+            self.assertLess(spent, 1.0, "reading one line of %d blanks took %.2fs of CPU" % (blanks, spent))
+
+    def test_blanks_after_a_label_do_not_hide_it(self):
+        # The label pattern is matched on the line without its trailing blanks
+        # (two blanks at a line's end are a markdown line break, so answers do
+        # hold them). Every decoration the pattern allows is followed by blanks
+        # here, and the closing bold after a colon is the one that only the
+        # removal reads.
+        for line in ("## Objective  ", "**Query**\t", "**Query:**  ", "Assumptions:   ",
+                     "Query: **  ", "### 4. Tuning (only if needed)  "):
+            with self.subTest(line=line):
+                self.assertEqual(len(g.find_sections(line + "\n", DECLARED)), 1)
+        self.assertIn("kept", g.section_body("**Assumptions:**  \nkept\n", "Assumptions", DECLARED))
+
+
+class ReadingCostTests(unittest.TestCase):
+    """REGRESSION: three readers that cost the square of what they read.
+
+    Each looked from a keyword to the end of its statement, its line or the
+    text, and a text that repeated the keyword and never closed it was read
+    to that end once for every repeat: `union ` 16,000 times, 96 KB, took 216
+    seconds of CPU for one fixture, and the model's answer to each of 22
+    fixtures may be that long. The job that grades the answers holds the API
+    key. The bounds are on this process's own CPU time: each reader as shipped
+    takes under 0.03 s here and the one it replaced took five seconds or more.
+    """
+
+    def _spent(self, read, text):
+        started = time.process_time()
+        read(text)
+        return time.process_time() - started
+
+    def test_a_union_repeated_costs_no_more_than_its_length(self):
+        spent = self._spent(g.kql_tables, "union " * 4000)
+        self.assertLess(spent, 1.0, "reading 4,000 unions took %.2fs of CPU" % spent)
+
+    def test_a_join_repeated_costs_no_more_than_its_length(self):
+        for text in ("join " * 30000, "join (" * 30000):
+            spent = self._spent(g.kql_tables, text)
+            self.assertLess(spent, 1.0, "reading 30,000 joins took %.2fs of CPU" % spent)
+
+    def test_a_list_opened_and_never_closed_costs_no_more_than_its_length(self):
+        for (read, text) in ((g.index_values, "index IN (" * 16000), (g.sourcetype_values, "sourcetype IN (" * 12000)):
+            spent = self._spent(read, text)
+            self.assertLess(spent, 1.0, "reading %d characters took %.2fs of CPU" % (len(text), spent))
+
+    def test_the_readers_still_read_what_they_read(self):
+        # What the one-pass readers must agree with the old ones on, beyond the cases of the shared corpus:
+        # a union inside a union's operand, a union after one at the same level, a parenthesis the union did
+        # not open, a join with nothing to read before one that has, and a list that is closed after one that is not.
+        self.assertEqual(g.kql_tables("union (union A, B | take 1), C | where x == 1"), {"A", "B", "C"})
+        self.assertEqual(g.kql_tables("T | join (union A, B) on Id | union C, D | project X, Y"), {"T", "A", "B", "C", "D"})
+        self.assertEqual(g.kql_tables("union A, f(B), (C | summarize by X, Y), D"), {"A", "C", "D"})
+        self.assertEqual(g.kql_tables("T\n| join kind=inner\n| join kind=inner (\n    U\n) on Id"), {"T", "U"})
+        self.assertEqual(g.kql_tables("T | join join (U) on Id | join () on Id | join (V) on Id"), {"T", "U", "V"})
+        self.assertEqual(g.index_values("index IN (a, b) OR index IN (c"), {"a", "b"})
+        self.assertEqual(g.index_values("index IN (a index IN (b, c) index in(d)"), {"a index IN (b", "c", "d"})
+        self.assertEqual(g.sourcetype_values('sourcetype IN ("cisco:asa", pan:traffic) sourcetype IN ('), {"cisco:asa", "pan:traffic"})
 
 
 class QueryBlockTests(unittest.TestCase):
@@ -292,6 +377,24 @@ class GenericRuleTests(unittest.TestCase):
         self.assertTrue(any("TimeGenerated" in m for m in r.failed), r.failed)
         r = g.grade(fx(), "## Query\n```kql\nSigninLogs\n| getschema\n```\n", DECLARED)
         self.assertTrue(r.success, r.failed)
+
+    def test_the_first_line_of_a_block_is_printed_as_an_escape_not_as_itself(self):
+        # REGRESSION: both messages ended in the block's first line as the
+        # model wrote it. The golden-run job prints the log and files it as a
+        # public issue, so an escape sequence or a direction override in an
+        # answer reached the terminal and the page unchanged. The line is now
+        # written with repr(), which spells such a character out.
+        escape, override = "\x1b", "\u202e"
+        spl = "## Query\n```spl\nindex=windows " + escape + "[2J" + override + "\n| stats count\n```\n"
+        message = next(m for m in g.grade(fx(), spl, DECLARED).failed if "time-bound" in m)
+        self.assertNotIn(escape, message)
+        self.assertNotIn(override, message)
+        self.assertIn("'index=windows \\x1b[2J\\u202e'", message)
+        kql = "## Query\n```kql\nSigninLogs " + escape + "]8;;x" + override + "\n| take 5\n```\n"
+        message = next(m for m in g.grade(fx(), kql, DECLARED).failed if "TimeGenerated" in m)
+        self.assertNotIn(escape, message)
+        self.assertNotIn(override, message)
+        self.assertIn("'SigninLogs \\x1b]8;;x\\u202e'", message)
 
     def test_leading_pipe_search_is_still_a_raw_event_search(self):
         # REGRESSION: the check skipped every block whose first line began with

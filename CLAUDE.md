@@ -98,6 +98,45 @@ subagents, not a replacement for it.
   has the agent run a script from an agent's folder, run a JavaScript file or
   install a skill, and a committed `node_modules`. It looks for shapes, not
   names or hosts: the reports differ on both from one copy to the next.
+
+  Since 2027-01-01 it works from what may pass, not from what is refused: three
+  reviews found some seventy files and permission entries that a list of bad
+  names let through. A file under a folder whose name starts with a dot, or
+  whose own name starts with a dot, passes only if the check knows that kind
+  of file, it is one of the few names that make nothing run (`.gitignore`,
+  `.env.example`), or the allow file lists its digest. An entry that
+  [.claude/settings.json](.claude/settings.json) pre-approves passes only if
+  the allow file lists it for that file, and some are refused even then: a
+  shell or an interpreter with anything after it, every tool of an MCP server,
+  a `gh` command that can post, a git command that can write, a command with
+  a variable set in front of it or a second command joined to it, and writing
+  outside the repository or in a dot folder.
+  **`git log *` and `git diff *` are of that kind.** Both take
+  `--output=<file>`, that file can be `.git/config`, and the next git command
+  runs what the configuration names. This repository pre-approved both, and
+  `gh issue *`, until that day. Pre-approve the exact command instead
+  (`git log --oneline -20`). A submodule, a symbolic link under any of these
+  names, a key written twice, a plugin manifest key beyond a description, a
+  `CLAUDE.md` or a skill that imports a file from outside the repository or an
+  untracked one under a dot (`@.env`), and a document of a skill that writes
+  out one of the refused commands are refused too; a document that describes
+  an attack is listed under `describes_attacks`.
+
+  Three more kinds of file came out of the third review, and each is a way to
+  replace the check or a command without touching either. **A Python file
+  named as a module of the standard library** (`scripts/argparse.py`) is
+  imported in place of that module by any script started in its folder, which
+  made it this check's own argument reader; the check now takes its folder
+  off the import path before it imports anything, and refuses such a file
+  anywhere, with a compiled `.pyc`. A file named as a command (`python.cmd`)
+  is what a Windows shell runs in place of the command. A folder laid out as
+  a git repository (`HEAD`, `objects`, `refs`) has its `config` read by git.
+  A file the check reads for its text is refused when it is a Git LFS pointer
+  or not UTF-8: with `CLAUDE.md filter=lfs` in `.gitattributes`, a checkout
+  without LFS holds a pointer that says nothing and the same commit with LFS
+  holds the file. **Do not name a file here after a standard module, and do
+  not put these files under LFS.** The script's docstring lists everything
+  refused and, in its last paragraph, what the check does not see.
   Its test runs with the rest of `scripts/tests`, so CI fails on one. If such
   a file is ever meant, list it in
   [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) in the
@@ -118,7 +157,10 @@ subagents, not a replacement for it.
   the job that holds the API key, installs
   [.github/golden-run/requirements.txt](.github/golden-run/requirements.txt):
   one version of each package with the digests of its files, which pip is told
-  to require. The `python` job installs the same file into a scratch
+  to require, and built files only (`--only-binary :all:`): the lock lists the
+  digest of each source archive too, and installing from one runs that
+  package's build script, digest or no digest. The `python` job installs the
+  same file into a scratch
   environment, so an update that cannot be installed fails on its pull request
   and not on a Monday. `powershell-yaml` is installed at one named version, and
   a test holds every place that names it to the same number.
@@ -134,8 +176,9 @@ subagents, not a replacement for it.
   dictionary builder reads credentials from environment variables or CLI
   arguments only. The validator enforces two halves of this: `.gitignore` must
   keep its bare `.env` entry, and no tracked file may contain a high-precision
-  credential shape (AWS key id, GitHub/Slack token, private key block, or a
-  Splunk/Bearer value of 40+ base64 characters). Generic `password=` patterns
+  credential shape (AWS key id, GitHub/Slack token, a fine-grained GitHub
+  token, an Anthropic API key, private key block, or a Splunk/Bearer value of
+  40+ base64 characters). Generic `password=` patterns
   are deliberately not matched -- a check that fires on docs discussing
   credentials gets switched off rather than fixed. A test that needs a literal
   credential shape must split it (`"AKIA" + "..."`) so the file does not trip
@@ -391,6 +434,32 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   `re.match(r"^\w+$", "x\n")` succeeds. Use `fullmatch` with no anchors.
 - `bool("0")` is `True`. Splunk REST returns booleans as strings in places;
   normalize through `parse_bool`.
+- `urllib` sends a header set with `Request.add_header` again to wherever a
+  redirect leads, another host included. The dictionary builder sent its
+  Splunk token that way. A credential goes in `add_unredirected_header`, and
+  the builder now follows no redirect at all: with the header held back it
+  still read the redirect's target and wrote its answer out as Splunk's.
+- `http.client` refuses a header value holding a control character with a
+  `ValueError` whose text is the whole header. For `Authorization` that is the
+  credential, in a traceback. Catch it where the request is made and raise
+  something that does not repeat it, `from None`.
+- `json.loads` reads `NaN`, `Infinity` and `1e999`, and `json.dumps` writes
+  them back as bare words that are not JSON. Read what comes from a network
+  with `parse_float` and `parse_constant` set, and write with
+  `allow_nan=False`. A body of brackets nested deep enough raises
+  `RecursionError`, which is not a `ValueError`.
+- A pattern that looks from a keyword to the end of its line or its text is
+  tried again from every repeat of the keyword: `re.finditer` over `union `
+  written 16,000 times cost the square of its length. Three of the grader's
+  readers were of that kind. Find the keyword, then the end, each once.
+- `json.loads` returns whatever the text holds: a list, a string, a number or
+  `null` as readily as an object. Test `isinstance(value, dict)` where an
+  object is what the code goes on to use; the dictionary builder now does, and
+  turns an answer of another kind into a warning.
+- A name on `sys.path` wins over the standard library. `python script.py`
+  puts the script's folder first, `python -m` the folder it is started in, so
+  a file there named `argparse.py` or `unittest.py` is what gets imported.
+  `scripts/check_agent_startup.py` refuses such a file; do not add one.
 
 **GitHub Actions**
 
@@ -420,6 +489,9 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   request was wrong, not the package. When one of its pull requests fails that
   job, read which digests moved before reading anything else, and rebuild the
   file by hand as its header says.
+- A plain YAML value may not hold a colon followed by a blank: `run: pip
+  install --only-binary :all: -r x` is read as a key inside the value and the
+  whole workflow fails to parse. Write the command in a `run: |` block.
 - A mutation that names a line Dependabot moves fails the pull request that
   moves it. Three in `mutation-check.py` named an action's commit or a
   package's version, so the first update of either (#103, #104) went red in
@@ -468,7 +540,25 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   at a time, fail-fast, those that name the mutated file first, and stops at
   the first red one. That changes the order and the stopping, never the
   verdict: a case is CAUGHT exactly when some module fails, so a test that
-  only an unexpected module catches costs time, not a catch.
+  only an unexpected module catches costs time, not a catch. **One module is
+  left out of that, `test_mutation_setups.py`.** It counts each mutation's
+  text in its file, and a mutation that has just been applied has taken its
+  text out: the module was red on every text mutation, whatever the tests of
+  the mutated file did, so from 2026-12-24 to 2027-01-01 no mutation run by
+  `grader_suite` could be reported MISSED. It runs whole at the baseline; for
+  a mutation of the harness only its `HarnessTests` run, and the one mutation
+  aimed at the count is run by `count_suite`. A second test decided verdicts
+  the same way: `test_export_behaviors.py` holds the committed behavior list
+  to its export, so it was red on 185 of 329 mutations whatever they broke,
+  and for 176 it was where the run stopped. The harness now writes the list
+  again in the scratch copy before it tests a mutated file of
+  `examples/agentic-ai-attacks/`, so a test of that file has to catch the
+  mutation. **A test that is red on every mutation of a kind must never
+  decide one**: when a new test compares a committed file with something
+  generated, ask what it does under every mutation of the source. The scratch
+  copy now stands in a private directory from `mkdtemp`, not at one fixed name
+  under the shared temporary directory, so two runs at once no longer share
+  it.
 - The validator runs only on windows-latest, which checks out CRLF while your
   tree is almost certainly LF. Three checks have now been silently no-ops on CI
   for exactly this reason. The mutation-check script exercises a CRLF checkout,

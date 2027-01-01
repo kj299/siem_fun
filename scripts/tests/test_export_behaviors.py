@@ -51,6 +51,30 @@ def copy_assets(tmp):
     return root
 
 
+# What a spreadsheet does with a CSV cell depends on the cell's first character: one that begins
+# with "=", "+", "-" or "@" is read as a formula, not as text, and a tab or a carriage return in
+# front of one of those is skipped first. The README offers behaviors.csv "for a spreadsheet",
+# and its cells are copied from the pack's files and from a sibling repository's hunts. The
+# exporter writes them as they are, so that a query is the query as written; this is the check
+# that none of them is a formula. The one cell that may begin with "-" or "@" is a Splunk
+# window, and only when the whole cell is a time modifier (-30d@d, @h), which computes nothing.
+TIME_COLUMNS = ("splunk_earliest", "splunk_latest")
+TIME_MODIFIER = re.compile(r"(?:-\d+(?:s|m|h|d|w|mon|q|y))?(?:@(?:s|m|h|d|w[0-7]?|mon|q|y))?")
+
+
+def formula_cells(rows):
+    """(row id, column, start of the cell) for each cell a spreadsheet would read as a formula."""
+    found = []
+    for row in rows:
+        for (column, cell) in row.items():
+            if not cell:
+                continue
+            modifier = column in TIME_COLUMNS and TIME_MODIFIER.fullmatch(cell)
+            if cell[0] in "=+\t\r" or (cell[0] in "-@" and not modifier):
+                found.append((row.get("id", ""), column, cell[:24]))
+    return found
+
+
 class CommittedFilesTests(unittest.TestCase):
     """The files people download are the exporter's output for this checkout."""
 
@@ -76,6 +100,32 @@ class CommittedFilesTests(unittest.TestCase):
         self.assertEqual([(r["id"], r["kind"], r["title"]) for r in rows],
                          [(r["id"], r["kind"], r["title"]) for r in records])
         self.assertEqual(tuple(rows[0].keys()), eb.CSV_COLUMNS)
+
+    def test_no_cell_of_the_csv_reads_as_a_formula(self):
+        rows = list(csv.DictReader(io.StringIO(self.read(eb.OUT_CSV))))
+        self.assertGreater(len(rows), 100)
+        self.assertEqual(formula_cells(rows), [])
+        # Not vacuous: the windows are there, and they are the cells the exception is for.
+        windows = [row[column] for row in rows for column in TIME_COLUMNS if row[column][:1] in ("-", "@")]
+        self.assertGreater(len(windows), 100)
+
+    def test_the_formula_check_sees_the_cells_it_is_for(self):
+        def row(**cells):
+            return dict({"id": "X-1", "title": "a title", "description": "text", "splunk_earliest": "", "splunk_latest": ""}, **cells)
+
+        for cells in ({"description": "=HYPERLINK(\"https://example.invalid\",\"x\")"}, {"title": "+1"}, {"title": "@SUM(1)"},
+                      {"description": "-2+3"}, {"description": "\t=1"}, {"description": "\r=1"},
+                      # A window outside the two window columns, and text in one that is more than a window.
+                      {"description": "-30d@d"}, {"splunk_earliest": "-30d@d+cmd"}, {"splunk_latest": "@SUM(1)"},
+                      {"splunk_earliest": "-1"}, {"splunk_earliest": "=1"}):
+            with self.subTest(cells=cells):
+                self.assertEqual(len(formula_cells([row(**cells)])), 1)
+
+        for cells in ({}, {"splunk_earliest": "-30d@d", "splunk_latest": "@h"}, {"splunk_earliest": "-15m@m", "splunk_latest": "-5m@m"},
+                      {"splunk_earliest": "-7d", "splunk_latest": "now"}, {"splunk_earliest": "-1w@w0"},
+                      {"description": "a-b = c + d @ e"}, {"title": " =1"}, {"description": "| tstats count\n-x"}):
+            with self.subTest(cells=cells):
+                self.assertEqual(formula_cells([row(**cells)]), [])
 
     def test_the_files_are_ascii(self):
         for rel in (eb.OUT_CSV, eb.OUT_JSON):

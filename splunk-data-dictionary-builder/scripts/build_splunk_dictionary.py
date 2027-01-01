@@ -7,6 +7,7 @@ import argparse
 import base64
 import http.client
 import json
+import math
 import os
 import re
 import ssl
@@ -25,6 +26,84 @@ from typing import Any
 _SAFE_IDENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 
 _CREDENTIALS_MESSAGE = "Provide SPLUNK_TOKEN or SPLUNK_USERNAME/SPLUNK_PASSWORD."
+
+# The most that is read of one answer. Splunk's own answers to these calls are
+# far smaller: the largest is the data model list, a few megabytes. The bound is
+# there so that an endpoint that is not Splunk, or a search that returns far
+# more than it was asked for, becomes one warning and not a full memory.
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+# An error's body is kept for the warning it becomes. Splunk's are a few hundred bytes.
+MAX_ERROR_BODY_BYTES = 64 * 1024
+
+# A character no HTTP header and no URL may hold. A token copied out of a file saved with CRLF line ends
+# carries a carriage return, and http.client then raises an error whose text is the header, token and all.
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+# Shorter than this, a password is not looked for in the warnings: it would be found in ordinary words.
+_MIN_SCRUBBED = 4
+_REMOVED = "[credential removed]"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow no redirect: a 3xx becomes the error any other status is.
+
+    The credential was already kept from the target of a redirect. Its answer
+    was still read, though, and written out as Splunk's: a server with a
+    checked certificate could answer 302 to a plain http:// address, and the
+    dictionary then held that address's indexes under `tls_verified: true`.
+    Splunk's management API redirects none of these calls.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102 - the signature is urllib's
+        return None
+
+
+def _open(request: urllib.request.Request, context: ssl.SSLContext, timeout: float):
+    """Send one request and return the response. The one place a connection is made."""
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
+    return opener.open(request, timeout=timeout)
+
+
+def _finite(text: str) -> float | None:
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+def _not_a_number(name: str) -> None:
+    return None
+
+
+def _loads(text: str) -> Any:
+    """json.loads for an answer from the network, with a number that is not finite read as null.
+
+    Python's reader takes NaN, Infinity and a number like 1e999, and its
+    writer writes each back as bare `Infinity` or `NaN`, which is not JSON: a
+    row holding one made the dictionary a file a strict reader refuses whole.
+    """
+    return json.loads(text, parse_float=_finite, parse_constant=_not_a_number)
+
+
+def credential_problem(token: str | None, username: str | None, password: str | None) -> str | None:
+    """Why a credential cannot be sent, or None. No message repeats a value."""
+    for (name, value) in (("SPLUNK_TOKEN", token), ("SPLUNK_USERNAME", username), ("SPLUNK_PASSWORD", password)):
+        if value and _CONTROL_RE.search(value):
+            return (f"{name} holds a line break or another control character, which no HTTP header can carry. "
+                    "A value read from a file often ends in one; remove it.")
+    return None
+
+
+def scrub(text: str, secrets: list[str]) -> str:
+    """`text` with each credential in `secrets` replaced.
+
+    A warning repeats what the server said, and a server that answers with the
+    request it was sent (an error page, a proxy's debug page) said the
+    credential. The warning is written to the output file, which is meant to
+    be passed on.
+    """
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        if len(secret) >= _MIN_SCRUBBED:
+            text = text.replace(secret, _REMOVED)
+    return text
+
 
 _TRUTHY_STRINGS = {"1", "true", "yes", "on"}
 _FALSY_STRINGS = {"0", "false", "no", "off", ""}
@@ -51,6 +130,36 @@ def env_bool(name: str, default: bool) -> bool:
     return parse_bool(value, default)
 
 
+def base_url_problem(base_url: str, allow_http: bool = False) -> str | None:
+    """Why this base URL is refused, or None when it is not.
+
+    Every request carries the token or the password, so where it goes is
+    checked before the first one is made. No message repeats the URL: the URL
+    is the thing that may hold a password.
+    """
+    if "@" in base_url:
+        # Anywhere, not only before the host: a password holding "/" or "#"
+        # moves the "@" into what a URL parser calls the path or the fragment.
+        # Such a URL reached error messages, and through them the output file,
+        # with its password in it.
+        return ("The base URL holds a user name or password (the part before an @). Remove it: "
+                "credentials are read from SPLUNK_TOKEN or SPLUNK_USERNAME/SPLUNK_PASSWORD, "
+                "and the URL is written to the output file.")
+    try:
+        parts = urllib.parse.urlsplit(base_url)
+        parts.port  # noqa: B018 - raises ValueError on a port that is not a number
+    except ValueError:
+        return "The base URL could not be read as a URL. Expected https://host:8089."
+    if parts.scheme not in ("https", "http"):
+        return "The base URL must begin with https:// (for example https://host:8089)."
+    if not parts.hostname:
+        return "The base URL names no host. Expected https://host:8089."
+    if parts.scheme == "http" and not allow_http:
+        return ("Refusing an http:// base URL: the token or password would be sent unencrypted. "
+                "Use https://, or add --allow-http to send them in the clear all the same.")
+    return None
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Build a Splunk data dictionary.")
     parser.add_argument("--base-url", default=os.getenv("SPLUNK_BASE_URL"), help="Splunk management URL, e.g. https://host:8089")
@@ -58,6 +167,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--password", default=os.getenv("SPLUNK_PASSWORD"))
     parser.add_argument("--token", default=os.getenv("SPLUNK_TOKEN"))
     parser.add_argument("--verify-ssl", action=argparse.BooleanOptionalAction, default=env_bool("SPLUNK_VERIFY_SSL", True))
+    parser.add_argument("--allow-http", action="store_true",
+                        help="Accept an http:// base URL. Refused without this: the token or password would be sent unencrypted.")
     parser.add_argument("--index", action="append", dest="indexes", help="Index to inspect. May be repeated.")
     parser.add_argument("--earliest", default="-24h", help="Earliest time for sampling searches.")
     parser.add_argument("--sample-size", type=int, default=20, help="Events to sample per sourcetype.")
@@ -68,7 +179,12 @@ def parse_args() -> argparse.Namespace:
 
 
 class SplunkClient:
-    def __init__(self, base_url: str, token: str | None, username: str | None, password: str | None, verify_ssl: bool) -> None:
+    def __init__(self, base_url: str, token: str | None, username: str | None, password: str | None, verify_ssl: bool,
+                 allow_http: bool = False) -> None:
+        # main() checks the URL up front and exits 2; this guards direct library use.
+        problem = base_url_problem(base_url, allow_http)
+        if problem:
+            raise ValueError(problem)
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.username = username
@@ -82,31 +198,63 @@ class SplunkClient:
             encoded_data = urllib.parse.urlencode(data).encode("utf-8")
         request = urllib.request.Request(url, data=encoded_data)
         request.add_header("Accept", "application/json")
+        # Unredirected, both of them. urllib copies a request's ordinary headers
+        # to wherever a redirect points, on whatever host, and this header is
+        # the credential: one 302 from the server, or from whatever answers in
+        # its place, handed the token or the password to a host of its choosing.
+        # A header added this way goes to the host that was asked and no further.
         if self.token:
-            request.add_header("Authorization", f"Bearer {self.token}")
+            request.add_unredirected_header("Authorization", f"Bearer {self.token}")
         elif self.username and self.password:
             raw = f"{self.username}:{self.password}".encode("utf-8")
-            request.add_header("Authorization", f"Basic {base64.b64encode(raw).decode('ascii')}")
+            request.add_unredirected_header("Authorization", f"Basic {base64.b64encode(raw).decode('ascii')}")
         else:
             # main() validates credentials up front; this guards direct library use.
             raise ValueError(_CREDENTIALS_MESSAGE)
         try:
-            with urllib.request.urlopen(request, context=self.context, timeout=30) as response:
-                raw = response.read()
+            try:
+                response = _open(request, context=self.context, timeout=30)
+            except ValueError:
+                # http.client refuses a header holding a control character
+                # with a ValueError whose text is the whole header, and for the
+                # Authorization header that is the credential. The text is not
+                # repeated, and the error is not chained to this one. Only the
+                # sending is covered: a ValueError from reading the answer is
+                # another matter and has its own handling below.
+                raise RuntimeError(
+                    f"The request for {path} could not be sent: a credential holds a character HTTP does not allow"
+                ) from None
+            with response:
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise RuntimeError(
+                    f"Splunk's answer for {path} is larger than {MAX_RESPONSE_BYTES} bytes and was not read; "
+                    "narrow the request with --index, --earliest or --sample-size"
+                )
             try:
                 body = raw.decode("utf-8")
-                return json.loads(body)
-            except (UnicodeDecodeError, ValueError) as error:
+                payload = _loads(body)
+            except (UnicodeDecodeError, ValueError, RecursionError) as error:
                 preview = raw.decode("utf-8", errors="replace")[:200]
                 raise RuntimeError(
                     f"Splunk returned non-JSON for {path} (is this the management port, usually 8089?): {preview}"
                 ) from error
+            # Every caller reads the answer as a JSON object. A list, a string or
+            # a number is valid JSON too, and each crashed the run at its first
+            # .get(); as a RuntimeError it becomes a warning like any other
+            # failed request.
+            if not isinstance(payload, dict):
+                raise RuntimeError(
+                    f"Splunk returned JSON that is not an object for {path} (a {type(payload).__name__}); "
+                    "is this the management port, usually 8089?"
+                )
+            return payload
         except urllib.error.HTTPError as error:
             # An exception raised inside an except handler is NOT routed to a
             # sibling clause, so this read needs its own guard: a 503 followed by
             # a slow body drain would otherwise escape as a bare OSError.
             try:
-                body = error.read().decode("utf-8", errors="replace")
+                body = error.read(MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace")
             except (OSError, http.client.HTTPException) as read_error:
                 body = f"<error body unreadable: {read_error!r}>"
             raise RuntimeError(f"Splunk API error {error.code} for {path}: {body}") from error
@@ -121,6 +269,14 @@ class SplunkClient:
             # is the common path here. HTTPError and URLError must stay above this
             # clause: both subclass OSError.
             raise RuntimeError(f"Splunk read error for {path}: {error!r}") from error
+
+    def secrets(self) -> list[str]:
+        """Each form in which a credential of this client can be read back out of what a server says."""
+        found = [value for value in (self.token, self.password) if value]
+        if self.username and self.password:
+            raw = f"{self.username}:{self.password}".encode("utf-8")
+            found.append(base64.b64encode(raw).decode("ascii"))
+        return found
 
     def get(self, endpoint: str, params: dict[str, str] | None = None) -> dict[str, Any]:
         query = {"output_mode": "json"}
@@ -142,8 +298,63 @@ class SplunkClient:
         )
 
 
-def entries(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    return payload.get("entry", [])
+def _dict_items(value: Any, context: str, warnings: list[str]) -> list[dict[str, Any]]:
+    """The JSON objects in a list the server sent.
+
+    The shape of an answer is the server's to choose, and not everything that
+    answers on this port is Splunk. A value that is not a list, and an item
+    that is not an object, are each reported once and left out, so a malformed
+    answer costs its own rows and not the run: every one of these crashed it.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        warnings.append(f"Expected a list for {context}, got a {type(value).__name__}; skipped")
+        return []
+    kept = [item for item in value if isinstance(item, dict)]
+    if len(kept) != len(value):
+        warnings.append(f"Skipped {len(value) - len(kept)} item(s) of {context} that were not JSON objects")
+    return kept
+
+
+def _text_field(row: dict[str, Any], key: str, context: str, warnings: list[str]) -> str | None:
+    """row[key] when it is text and not empty. Anything else is None, with a
+    warning when a value of another type stands there: names go into searches
+    and dictionary keys, where a number or a list raised."""
+    value = row.get(key)
+    if isinstance(value, str):
+        return value or None
+    if value is not None:
+        warnings.append(f"Skipped {context}: its {key!r} is a {type(value).__name__}, not text")
+    return None
+
+
+def _dict_field(row: dict[str, Any], key: str, context: str, warnings: list[str]) -> dict[str, Any]:
+    """row[key] when it is a JSON object, else an empty one, with a warning when something else stands there."""
+    value = row.get(key)
+    if isinstance(value, dict):
+        return value
+    if value is not None:
+        warnings.append(f"Ignored the {key!r} of {context}: a {type(value).__name__}, not a JSON object")
+    return {}
+
+
+def _not_an_object(payload: Any, context: str, warnings: list[str]) -> bool:
+    """True, with a warning, when an answer is not a JSON object.
+
+    request() refuses such an answer itself. This is the same rule where the
+    answer is used, so that it holds for a client that is not SplunkClient too.
+    """
+    if isinstance(payload, dict):
+        return False
+    warnings.append(f"Expected a JSON object for {context}, got a {type(payload).__name__}; skipped")
+    return True
+
+
+def entries(payload: Any, context: str, warnings: list[str]) -> list[dict[str, Any]]:
+    if _not_an_object(payload, context, warnings):
+        return []
+    return _dict_items(payload.get("entry"), context, warnings)
 
 
 def spl_quote(value: str) -> str:
@@ -188,8 +399,15 @@ def _content_flag(value: Any) -> bool:
 
 def _collect_search_messages(payload: dict[str, Any], context: str, warnings: list[str]) -> None:
     """Surface ERROR/FATAL messages that Splunk returns inside an HTTP 200 search response."""
-    for message in payload.get("messages", []):
-        if isinstance(message, dict) and message.get("type") in {"ERROR", "FATAL"}:
+    messages = payload.get("messages")
+    if messages is None:
+        return
+    if not isinstance(messages, list):
+        warnings.append(f"Ignored the search messages for {context}: a {type(messages).__name__}, not a list")
+        return
+    for message in messages:
+        # A tuple, not a set: a "type" that is a list cannot be looked up in a set.
+        if isinstance(message, dict) and message.get("type") in ("ERROR", "FATAL"):
             warnings.append(f"Splunk search message for {context}: {message.get('text', 'unknown error')}")
 
 
@@ -199,6 +417,8 @@ def _run_search(client: SplunkClient, search: str, earliest: str, context: str, 
         payload = client.search_oneshot(search, earliest)
     except RuntimeError as error:
         warnings.append(str(error))
+        return None
+    if _not_an_object(payload, context, warnings):
         return None
     _collect_search_messages(payload, context, warnings)
     return payload
@@ -262,7 +482,12 @@ def parse_json_attribute(value: Any, warnings: list[str] | None = None, context:
             # blank unset content attributes, burying the real warnings.
             return {}
         try:
-            value = json.loads(value)
+            value = _loads(value)
+        except RecursionError:
+            # A definition nested a hundred thousand brackets deep is not one. It ended the run with nothing written.
+            if warnings is not None:
+                warnings.append(f"Could not parse JSON for {context!r}: it is nested too deeply to read; skipping")
+            return {}
         except ValueError as error:
             # Report rather than swallow: an unparsable definition makes a data
             # model look like it has no root datasets, which reads identically to
@@ -284,22 +509,21 @@ def discover_datamodels(client: SplunkClient, warnings: list[str]) -> list[dict[
         warnings.append(str(error))
         return []
     models = []
-    for entry in entries(payload):
-        name = entry.get("name")
+    for entry in entries(payload, "the data model list", warnings):
+        name = _text_field(entry, "name", "a data model", warnings)
         if not name:
             continue
-        content = entry.get("content", {})
+        content = _dict_field(entry, "content", f"data model {name!r}", warnings)
         acceleration = parse_json_attribute(content.get("acceleration"), warnings=warnings, context="acceleration")
         # The model definition (objects, fields) is carried in the
         # "description" content attribute as a JSON document.
         definition = parse_json_attribute(content.get("description"), warnings=warnings, context="description")
-        root_datasets = [
-            obj["objectName"]
-            for obj in definition.get("objects", [])
-            if isinstance(obj, dict)
-            and obj.get("objectName")
-            and obj.get("parentName") in BASE_DATASET_PARENTS
-        ]
+        root_datasets = []
+        for obj in _dict_items(definition.get("objects"), f"the objects of data model {name!r}", warnings):
+            object_name = _text_field(obj, "objectName", f"a dataset of data model {name!r}", warnings)
+            parent = _text_field(obj, "parentName", f"a dataset of data model {name!r}", warnings)
+            if object_name and parent in BASE_DATASET_PARENTS:
+                root_datasets.append(object_name)
         models.append(
             {
                 "name": name,
@@ -325,13 +549,15 @@ def discover_cim_coverage(client: SplunkClient, datamodels: list[dict[str, Any]]
             if payload is None:
                 continue
             sourcetypes: dict[str, int] = {}
-            for row in payload.get("results", []):
-                name = row.get("sourcetype")
+            context = f"cim_coverage {model_name}.{root_name}"
+            for row in _dict_items(payload.get("results"), f"the results of {context}", warnings):
+                name = _text_field(row, "sourcetype", f"a row of {context}", warnings)
                 if not name:
                     continue
                 try:
                     sourcetypes[name] = int(row.get("count", 0))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
+                    # TypeError: _loads reads a number that is not finite as null.
                     sourcetypes[name] = 0
             coverage.append(
                 {
@@ -352,10 +578,12 @@ def discover_indexes(client: SplunkClient, requested: list[str] | None, warnings
         warnings.append(str(error))
         return []
     names = []
-    for entry in entries(payload):
-        name = entry.get("name")
-        content = entry.get("content", {})
-        if name and not _content_flag(content.get("disabled", False)):
+    for entry in entries(payload, "the index list", warnings):
+        name = _text_field(entry, "name", "an index", warnings)
+        if not name:
+            continue
+        content = _dict_field(entry, "content", f"index {name!r}", warnings)
+        if not _content_flag(content.get("disabled", False)):
             names.append(name)
     return sorted(set(names))
 
@@ -371,7 +599,7 @@ def discover_sourcetypes(client: SplunkClient, indexes: list[str], earliest: str
     payload = _run_search(client, search, earliest, "sourcetype discovery", warnings)
     if payload is None:
         return []
-    return payload.get("results", [])
+    return _dict_items(payload.get("results"), "the results of sourcetype discovery", warnings)
 
 
 def sample_fields(client: SplunkClient, index: str, sourcetype: str, earliest: str, sample_size: int, warnings: list[str]) -> dict[str, Any]:
@@ -381,7 +609,7 @@ def sample_fields(client: SplunkClient, index: str, sourcetype: str, earliest: s
         return {"index": index, "sourcetype": sourcetype, "fields": {}, "sample_count": 0}
 
     fields: dict[str, dict[str, Any]] = {}
-    results = payload.get("results", [])
+    results = _dict_items(payload.get("results"), f"the results of field sampling {index}/{sourcetype}", warnings)
     for event in results:
         for key, value in event.items():
             if key.startswith("_") and key not in {"_time", "_raw"}:
@@ -405,8 +633,22 @@ def main() -> int:
     if not args.base_url:
         print("Missing --base-url or SPLUNK_BASE_URL.", file=sys.stderr)
         return 2
+    # White space around a value is not part of it: a URL or a token read from a file ends in a line
+    # break. A password keeps its blanks, which may be meant, and loses only the line ends.
+    args.base_url = args.base_url.strip()
+    args.token = args.token.strip() if args.token else args.token
+    args.username = args.username.strip() if args.username else args.username
+    args.password = args.password.strip("\r\n") if args.password else args.password
+    problem = base_url_problem(args.base_url, args.allow_http)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
     if not args.token and not (args.username and args.password):
         print(_CREDENTIALS_MESSAGE, file=sys.stderr)
+        return 2
+    problem = credential_problem(args.token, args.username, args.password)
+    if problem:
+        print(problem, file=sys.stderr)
         return 2
     if args.sample_size < 1:
         print("--sample-size must be at least 1.", file=sys.stderr)
@@ -416,7 +658,19 @@ def main() -> int:
         return 2
 
     warnings: list[str] = []
-    client = SplunkClient(args.base_url, args.token, args.username, args.password, args.verify_ssl)
+    # Said on stderr when it happens and kept in the output, where whoever reads
+    # the dictionary later finds it: with no verified TLS, nothing proves that
+    # the answers came from the server the URL names, and whoever did answer
+    # was sent the credentials.
+    tls_verified = args.verify_ssl and urllib.parse.urlsplit(args.base_url).scheme == "https"
+    if not tls_verified:
+        how = ("TLS certificate verification is off (--no-verify-ssl or SPLUNK_VERIFY_SSL)" if not args.verify_ssl
+               else "the base URL is http:// (--allow-http)")
+        print(f"WARNING: {how}: the server is not authenticated, and whoever answers receives the credentials.",
+              file=sys.stderr)
+        warnings.append(f"The connection was not verified: {how}. Nothing proves that this dictionary "
+                        "came from the server named in splunk_base_url.")
+    client = SplunkClient(args.base_url, args.token, args.username, args.password, args.verify_ssl, args.allow_http)
 
     indexes = discover_indexes(client, args.indexes, warnings)
     sourcetypes = discover_sourcetypes(client, indexes, args.earliest, warnings)
@@ -425,25 +679,26 @@ def main() -> int:
     samples = []
     for row in sourcetypes:
         sourcetype = row.get("sourcetype")
-        if sourcetype:
+        if isinstance(sourcetype, str) and sourcetype:
             hints = cim_hints_for_sourcetype(sourcetype)
             if hints:
                 row["cim_datamodel_hints"] = hints
     for row in sourcetypes[: args.max_sourcetypes]:
-        index = row.get("index")
-        sourcetype = row.get("sourcetype")
+        index = _text_field(row, "index", "a sourcetype row", warnings)
+        sourcetype = _text_field(row, "sourcetype", "a sourcetype row", warnings)
         if index and sourcetype:
             samples.append(sample_fields(client, index, sourcetype, args.earliest, args.sample_size, warnings))
 
     output = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "splunk_base_url": _redact_url_credentials(args.base_url),
+        "tls_verified": tls_verified,
         "indexes": indexes,
         "sourcetypes": sourcetypes,
         "cim_datamodels": datamodels,
         "cim_coverage": cim_coverage,
         "field_samples": samples,
-        "warnings": warnings,
+        "warnings": [scrub(warning, client.secrets()) for warning in warnings],
         "permission_notes": [
             "Missing indexes, sourcetypes, or fields may reflect role permissions rather than true absence."
         ],
@@ -451,7 +706,9 @@ def main() -> int:
 
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(output, indent=2), encoding="utf-8")
+    # allow_nan=False: every number here came through _loads, so none is NaN or infinite, and if one
+    # ever is the run says so and does not write a file that is not JSON.
+    output_path.write_text(json.dumps(output, indent=2, allow_nan=False), encoding="utf-8")
     print(f"Wrote {output_path}")
     return 0
 

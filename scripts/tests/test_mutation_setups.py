@@ -14,10 +14,22 @@ job, and it reached a pull request twice in two days:
 This reads the harness without running it and makes the same count for every such mutation, in a
 fraction of a second, where the `python` job and a local run both see it. It proves nothing about
 whether a mutation is caught: only the harness does that.
+
+Which is why the harness must not count this module among the tests that catch a mutation. A
+mutation that has been applied has taken its own text out of its file, so the count here is wrong on
+every one of them: from 2026-12-24 to 2027-01-01 the harness ran this module with the rest, and no
+mutation it ran that way could be missed. HarnessTests holds that, and where the harness keeps its
+scratch copy, again by reading the harness and not by running it.
 """
+import __future__
 import ast
+import os
 import pathlib
 import re
+import shutil
+import stat
+import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -131,6 +143,177 @@ class MutationSetupTests(unittest.TestCase):
                               "same: replaces its text with the same text",
                               "no such line: its text stands 0 times in lock.txt, not once",
                               "elsewhere: no file missing.txt"])
+
+
+class HarnessTests(unittest.TestCase):
+    """Two things about the harness itself, read from its source."""
+
+    def setUp(self):
+        self.tree = ast.parse(HARNESS.read_text())
+        self.assigned = {node.targets[0].id: node.value for node in self.tree.body
+                         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)}
+
+    def _suite(self):
+        """The harness's grader_suite and what it reads, lifted out of the file and run over stand-ins:
+        three modules that all pass. Returns the function and the list of modules it ran."""
+        names = ("SETUP_MODULE", "HARNESS_FILE", "LIST_EXPORTER", "EXPORTED_FROM", "EXPORTED_TO")
+        wanted = [node for node in self.tree.body
+                  if (isinstance(node, ast.FunctionDef) and node.name in ("grader_suite", "_modules_for"))
+                  or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in names)]
+        self.assertEqual(len(wanted), 7, "the harness no longer has these seven under these names")
+        (ran, modules) = ([], ["test_a.py", pathlib.Path(__file__).name, "test_b.py"])
+
+        class Passed:
+            stderr = "OK"
+
+        def sh(command):
+            # A run of one test module is recorded by the module's name, with what it was narrowed
+            # to if it was; any other command is recorded whole.
+            module = re.search(r'-p "([^"]+)"', command)
+            only = re.search(r" -k (\S+)", command)
+            ran.append(command if module is None else module.group(1) + (" -k " + only.group(1) if only else ""))
+            return Passed
+
+        scope = {"os": os, "sh": sh, "PY_EXE": "python", "SCRIPT_TEST_MODULES": modules,
+                 "_MODULE_TEXT": dict.fromkeys(modules, ""), "unittest_green": lambda stderr: stderr == "OK"}
+        exec(compile(ast.Module(wanted, type_ignores=[]), "harness", "exec",  # noqa: S102 - this repository's own code
+                     flags=__future__.annotations.compiler_flag), scope)
+        return scope["grader_suite"], ran
+
+    def test_this_module_is_not_among_the_tests_that_catch_a_mutation(self):
+        """REGRESSION: the harness ran this module for every mutation, and this module is red on every
+        applied mutation by construction, so 'CAUGHT' was printed whatever the other tests did."""
+        (suite, ran) = self._suite()
+        # A mutation of one file, and one made by a function, which names no file.
+        for path in ("scripts/grade_golden_output.py", None):
+            del ran[:]
+            self.assertEqual(suite(path), "OK")
+            self.assertEqual(ran, ["test_a.py", "test_b.py"], path)
+        # It still runs whole at the baseline.
+        del ran[:]
+        suite(None, baseline=True)
+        self.assertEqual(ran, ["test_a.py", pathlib.Path(__file__).name, "test_b.py"])
+
+    def test_a_mutation_of_the_harness_is_judged_by_the_tests_of_the_harness(self):
+        """REGRESSION: for a mutation of the harness the whole module still ran, and its count of
+        mutation texts is red on such a mutation as on any other: all five read CAUGHT by a test that
+        could not have passed."""
+        (suite, ran) = self._suite()
+        suite("scripts/tests/mutation-check.py")
+        self.assertIn(pathlib.Path(__file__).name + " -k " + type(self).__name__, ran)
+        self.assertNotIn(pathlib.Path(__file__).name, ran)
+
+    def test_the_behavior_list_is_written_again_under_a_mutated_query(self):
+        """REGRESSION: a mutation of a hunt or a rule left the committed behavior list stale, and the
+        test that compares the two was red on 185 of 329 mutations whatever they broke. For 176 it was
+        the module at which the run stopped."""
+        (suite, ran) = self._suite()
+        write = "python scripts/export_behaviors.py --write"
+        for path in ("examples/agentic-ai-attacks/hunting.kql", "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf"):
+            del ran[:]
+            suite(path)
+            self.assertEqual(ran[0], write, path)
+            self.assertEqual(ran.count(write), 1, path)
+        # Not for the list itself or the exporter, where the comparison is the test, and not for a file
+        # the list is not written from.
+        for path in ("examples/agentic-ai-attacks/behaviors.csv", "examples/agentic-ai-attacks/behaviors.json",
+                     "scripts/export_behaviors.py", "scripts/grade_golden_output.py", None):
+            del ran[:]
+            suite(path)
+            self.assertNotIn(write, ran, path)
+
+    def test_the_harness_names_what_the_exporter_reads_and_writes(self):
+        sys.path.insert(0, str(HARNESS.parents[1]))
+        try:
+            import export_behaviors
+        finally:
+            sys.path.pop(0)
+        folder = ast.literal_eval(self.assigned["EXPORTED_FROM"])
+        self.assertEqual(sorted(ast.literal_eval(self.assigned["EXPORTED_TO"])),
+                         sorted([export_behaviors.OUT_CSV, export_behaviors.OUT_JSON]))
+        self.assertEqual(ast.literal_eval(self.assigned["LIST_EXPORTER"]), "scripts/export_behaviors.py")
+        read = [export_behaviors.SENTINEL_RULES, export_behaviors.SPLUNK_RULES, export_behaviors.MORPHEUS_RULES,
+                export_behaviors.WAF_README, export_behaviors.MORPHEUS_SNAPSHOT,
+                export_behaviors.hunts_export.KQL_FILE, export_behaviors.hunts_export.SPL_FILE]
+        read += [name for names in export_behaviors.WAF_FILES.values() for name in names]
+        for name in read:
+            self.assertTrue(name.startswith(folder), name)
+
+    def test_the_baseline_runs_the_count_of_mutation_texts(self):
+        """The one place the whole module runs. Without it a mutation whose text is gone is found when
+        its turn comes, half an hour in, and the `python` job alone says so sooner."""
+        calls = [node for node in ast.walk(self.tree)
+                 if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "grader_suite"]
+        at_baseline = [call for call in calls
+                       if any(word.arg == "baseline" and isinstance(word.value, ast.Constant) and word.value.value is True
+                              for word in call.keywords)]
+        self.assertEqual(len(at_baseline), 1)
+        self.assertEqual(at_baseline[0].args, [])
+
+    def test_the_scratch_copy_stands_where_nobody_else_can_put_anything(self):
+        """REGRESSION: the copy stood at one fixed name under the shared temporary directory. Anyone on the
+        machine could put a link there first, and the harness, unable to remove a link, changed the mode
+        of what it pointed to. The copy now stands inside a directory that mkdtemp made."""
+        calls = {ast.unparse(node.func) for node in ast.walk(self.tree) if isinstance(node, ast.Call)}
+        self.assertNotIn("tempfile.gettempdir", calls)
+        made = {name for (name, value) in self.assigned.items()
+                if any(isinstance(node, ast.Call) and ast.unparse(node.func) == "tempfile.mkdtemp" for node in ast.walk(value))}
+        self.assertIn("WORK", self.assigned)
+        built_from = {node.id for node in ast.walk(self.assigned["WORK"]) if isinstance(node, ast.Name)}
+        self.assertTrue("WORK" in made or built_from & made, "WORK is not made by mkdtemp nor inside what it made")
+        # And it is removed when the run ends, however it ends.
+        self.assertIn("atexit.register", calls)
+
+    def _removers(self):
+        """The harness's _rmtree and its error hook, lifted out of the file."""
+        wanted = [node for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name in ("_rmtree", "_force_writable")]
+        self.assertEqual(len(wanted), 2)
+        scope = {"os": os, "shutil": shutil, "stat": stat, "sys": sys}
+        exec(compile(ast.Module(wanted, type_ignores=[]), "harness", "exec",  # noqa: S102 - this repository's own code
+                     flags=__future__.annotations.compiler_flag), scope)
+        return scope["_rmtree"], scope["_force_writable"]
+
+    def _a_link_to_a_directory(self):
+        """(the link, the directory it points to), or a skip where this user may not make links."""
+        folder = tempfile.mkdtemp(prefix="harness-link-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        (target, link) = (os.path.join(folder, "someone-elses"), os.path.join(folder, "scratch"))
+        os.mkdir(target)
+        with open(os.path.join(target, "keep.txt"), "w") as handle:
+            handle.write("kept\n")
+        os.chmod(target, 0o755)
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest("cannot make a symbolic link here: %s" % error)
+        return link, target
+
+    def test_a_link_at_the_scratch_path_is_removed_and_not_followed(self):
+        """REGRESSION: rmtree refuses a link, the harness's error hook then made "it" writable, and chmod
+        follows a link: the directory the link pointed to went from mode 755 to 200, and the run stopped."""
+        (remove, _) = self._removers()
+        (link, target) = self._a_link_to_a_directory()
+        before = stat.S_IMODE(os.stat(target).st_mode)
+        remove(link)
+        self.assertFalse(os.path.lexists(link))
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), before)
+        self.assertEqual(os.listdir(target), ["keep.txt"])
+
+    def test_the_error_hook_leaves_what_a_link_points_to_alone(self):
+        (_, hook) = self._removers()
+        (link, target) = self._a_link_to_a_directory()
+        before = stat.S_IMODE(os.stat(target).st_mode)
+        retried = []
+        hook(retried.append, link, None)
+        self.assertEqual(retried, [link])
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), before)
+        # A file that is not a link is still made writable, which is what the hook is for.
+        plain = os.path.join(os.path.dirname(link), "read-only.txt")
+        with open(plain, "w") as handle:
+            handle.write("x\n")
+        os.chmod(plain, stat.S_IREAD)
+        hook(os.unlink, plain, None)
+        self.assertFalse(os.path.exists(plain))
 
 
 if __name__ == "__main__":

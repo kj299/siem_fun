@@ -13,8 +13,11 @@ watched set is a rule, so a new reference file is watched without anyone
 editing a list.
 
 WorkflowTests reads the workflows as text: every action pinned to a commit, the
-locked packages, the one PowerShell module version, Dependabot's waiting period
-and no push to `main`.
+locked packages installed from built files only, the one PowerShell module
+version, Dependabot's waiting period, no push to `main`, a read-only token for
+the validate workflow and a time limit on the job that holds the API key. One
+step is also run: the one that files a failed run's log as an issue, with a log
+written to break out of the code block it is filed in.
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -404,6 +408,9 @@ class WorkflowTests(unittest.TestCase):
             for line in self.INSTALLS.findall(self._code(text)):
                 pip.append(line)
                 self.assertIn("--require-hashes -r .github/golden-run/requirements.txt", line, name)
+                # Built files only. The lock file holds the digest of each source archive as well, and
+                # installing from one runs the package's build script, in the job that holds the API key.
+                self.assertIn(" --only-binary :all: ", line, name)
 
             for line in self.MODULE.findall(self._code(text)):
                 modules.append(line)
@@ -485,6 +492,179 @@ class WorkflowTests(unittest.TestCase):
         # One file is staged by name. `git add -A` or `git commit -a` would carry whatever else the run left
         # in the checkout into the proposal.
         self.assertIsNone(re.search(r"git\s+add\s+(?:-A|--all|\.)(?:\s|$)|git\s+commit\s+-\w*a", text))
+
+    def test_the_validate_workflow_is_handed_a_token_that_can_only_read(self):
+        # REGRESSION: validate.yml named no permissions, so each job's token had the repository's default, which
+        # can be write access to everything, while the jobs run a pull request's own tests and install its lock
+        # file. They check the repository out and write nowhere.
+        code = self._code(self._texts()["validate.yml"])
+        block = re.search(r"(?m)^permissions:[ \t]*\n((?:[ \t]+\S[^\n]*\n)+)", code)
+        self.assertIsNotNone(block, "validate.yml names no permissions for its token")
+        granted = dict(re.fullmatch(r"[ \t]+([\w-]+):[ \t]*([\w-]+)[ \t]*", line).groups()
+                       for line in block.group(1).rstrip("\n").split("\n"))
+        self.assertEqual(granted, {"contents": "read"})
+        # A job may name its own, which replace the ones above for that job.
+        self.assertIsNone(re.search(r"(?m)^[ \t]+[\w-]+:[ \t]*write\b", code))
+        self.assertEqual(len(re.findall(r"(?m)^[ \t]*permissions:", code)), 1)
+
+    def test_the_job_that_holds_the_api_key_has_a_time_limit(self):
+        # REGRESSION: with none, a step that never ended held the runner and the key for GitHub's six hours,
+        # and one line of a model's answer could keep the grader busy that long (see the grader's own test).
+        code = self._code(self._texts()["golden-run.yml"])
+        self.assertIn("ANTHROPIC_API_KEY", code)
+        limits = re.findall(r"(?m)^    timeout-minutes:[ \t]*(\d+)[ \t]*$", code)
+        self.assertEqual(len(limits), 1, "golden-run.yml has one job and it must name its limit")
+        self.assertLessEqual(int(limits[0]), 60)
+
+    KEY_LINE = re.compile(r"(?:- )?[\w.-]+:(?:[ \t]+(.*))?")
+    BLOCK_HEADER = re.compile(r"[|>][+-]?[0-9]?[ \t]*(?:#.*)?")
+
+    def _colons_in_plain_values(self, text):
+        """(line number, line) for each `key: value` line whose value is written plain, neither quoted
+        nor as a block, and holds a colon followed by a blank or ending the value. YAML reads that
+        colon as a second key and refuses the whole file. Nothing else here parses a workflow, there
+        being no YAML reader in the standard library, so a file GitHub cannot read passes every test
+        that reads it as text. The body of a block (`run: |`) is the shell's, not YAML's, and is
+        skipped."""
+        (found, block) = ([], None)
+
+        for (number, line) in enumerate(text.split("\n"), 1):
+            stripped = line.strip()
+            indent = len(line) - len(line.lstrip())
+
+            if (block is not None):
+                if (not stripped or indent > block):
+                    continue
+                block = None
+
+            key = self.KEY_LINE.fullmatch(stripped)
+
+            if (stripped.startswith("#") or not key):
+                continue
+
+            value = (key.group(1) or "").split(" #")[0]
+
+            if (self.BLOCK_HEADER.fullmatch(value)):
+                block = indent
+            elif (value[:1] not in ("\"", "'", "[", "{") and re.search(r":(?:[ \t]|$)", value)):
+                found.append((number, stripped))
+
+        return found
+
+    def test_no_plain_value_holds_a_colon_yaml_would_read_as_a_key(self):
+        # Written when `run: pip install ... --only-binary :all: --require-hashes ...` on one line made
+        # golden-run.yml unreadable and every test stayed green.
+        files = dict(self._texts(), **{"dependabot.yml": (self.ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")})
+
+        for (name, text) in files.items():
+            self.assertEqual(self._colons_in_plain_values(text), [], name)
+
+        seen = self._colons_in_plain_values(
+            "jobs:\n  a:\n    steps:\n      - name: one\n        run: pip install --only-binary :all: -r x\n"
+            "      - run: |\n          echo key: value\n          pip install --only-binary :all: -r x\n"
+            "      - run: echo \"key: value\"\n      - name: ends with a colon:\n      - uses: a/b@0123 # v1: the release\n"
+            "        with:\n          ref: ${{ a.b }}\n          when: 07:41\n          said: \"key: value\"\n")
+        # Line 9 as well: quotes inside a plain value do not quote, only a value that begins with one is quoted.
+        self.assertEqual(seen, [(5, "run: pip install --only-binary :all: -r x"), (9, "- run: echo \"key: value\""),
+                                (10, "- name: ends with a colon:")])
+
+    ISSUE_STEP = "Open an issue naming the failure"
+    FENCE = re.compile(r"^fence=\$\(python3 -c '([^'\n]+)' golden-run-issue\.log\)$", re.M)
+
+    def _step_script(self, text, name):
+        """The `run: |` block of one step, as the runner hands it to the shell."""
+        lines = text.split("\n")
+        start = lines.index("      - name: " + name)
+        at = next(number for number in range(start + 1, len(lines)) if lines[number].strip() == "run: |")
+        self.assertFalse(any(line.lstrip().startswith("- name:") for line in lines[start + 1:at]), "another step's script")
+        indent = len(lines[at]) - len(lines[at].lstrip()) + 2
+        body = []
+
+        for line in lines[at + 1:]:
+            if (line.strip() and len(line) - len(line.lstrip()) < indent):
+                break
+            body.append(line[indent:])
+
+        return "\n".join(body).rstrip("\n") + "\n"
+
+    def test_the_issue_fence_is_longer_than_any_run_of_tildes_in_the_log(self):
+        # REGRESSION: the log of a failed run went into the issue as markdown. It holds lines of a model's
+        # answers and the issue is public, so a line could notify a user it named or show a link or an image.
+        # It now stands in a code block, and a block is closed only by a line of at least as many of the
+        # fence's character as opened it: the fence is made one tilde longer than any run in the log. The
+        # program that makes it is taken from the workflow and run here, so this holds on every platform.
+        script = self._step_script(self._texts()["golden-run.yml"], self.ISSUE_STEP)
+        program = self.FENCE.search(script)
+        self.assertIsNotNone(program, script)
+        # The log is written once, between two copies of the fence, each on a line of its own.
+        self.assertIn("\\n\\n%s\\n%s\\n%s\\n' \"$fence\" \"$(cat golden-run-issue.log)\" \"$fence\")\"", script)
+        # The log itself is read once, to make the copy without NUL bytes that everything else reads.
+        self.assertEqual(script.count("golden-run-output.log"), 1, "read once, into the copy")
+        self.assertEqual(script.count("golden-run-issue.log"), 4, "written, then the tail for the title, the fence and the body")
+
+        for (log, longest) in ((b"3 of 22 fixture(s) passed\n", 0),
+                               (b"    FAIL  x: '~~~'\n~~~\n   ~~~~\n@someone\n", 4),
+                               (b"~~ ~~~~~~ ~\n", 6),
+                               (b"```\n" + b"~" * 500 + b"\n", 500),
+                               (b"\xff\xfe not text ~~\n", 2),
+                               (b"", 0)):
+            with self.subTest(log=log[:24]), tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "golden-run-output.log")
+                with open(path, "wb") as handle:
+                    handle.write(log)
+                done = subprocess.run([sys.executable, "-c", program.group(1), path], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                fence = done.stdout.rstrip("\n")
+                self.assertIsNotNone(re.fullmatch(r"~{3,}", fence), fence)
+                self.assertGreater(len(fence), longest)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "runs the step's shell script")
+    def test_no_line_of_the_log_closes_the_block_the_issue_files_it_in(self):
+        # The whole step, run by bash as the runner runs it, with a `gh` that only records what it was given.
+        script = self._step_script(self._texts()["golden-run.yml"], self.ISSUE_STEP)
+        #
+        # REGRESSION: the line of four tildes with NUL bytes among them. The fence was counted in the log as
+        # it stood, where that line is runs of two and one, and the shell drops a NUL from what it
+        # substitutes, so the issue held a line of seven after a fence of eight at most by luck: with nothing
+        # longer in the log the block was opened with three and closed by that line, and the lines after it
+        # were markdown again.
+        log = ("[FAIL] fixture 3: One\n    FAIL  spl block is time-bound: '~~~'\n~~~\n   ~~~~~~\n```\n\n"
+               "@octocat <img src=//x.invalid/p> [click](https://example.invalid)\n~~~~~~~ text\n"
+               "~~\x00~~\x00~~\x00~\x00~~\n@octocat after it\n"
+               "\n1 of 2 fixture(s) passed; answers in out/golden\n")
+
+        with tempfile.TemporaryDirectory() as folder:
+            tools = os.path.join(folder, "bin")
+            os.mkdir(tools)
+            with open(os.path.join(folder, "gh.py"), "w", encoding="utf-8") as handle:
+                handle.write("import json, os, sys\njson.dump(sys.argv[1:], open(os.environ['GH_GIVEN'], 'w'))\n")
+            for (tool, arguments) in (("gh", '"%s" ' % os.path.join(folder, "gh.py")), ("python3", "")):
+                with open(os.path.join(tools, tool), "w", encoding="utf-8") as handle:
+                    handle.write('#!/bin/sh\nexec "%s" %s"$@"\n' % (sys.executable, arguments))
+                os.chmod(os.path.join(tools, tool), 0o755)
+            for (name, content) in (("golden-run-output.log", log), ("step.sh", script)):
+                with open(os.path.join(folder, name), "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(content)
+            given = os.path.join(folder, "given.json")
+            environment = {"PATH": tools + os.pathsep + os.environ.get("PATH", ""), "GH_GIVEN": given}
+            done = subprocess.run(["bash", "-e", "step.sh"], cwd=folder, env=environment, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with open(given, encoding="utf-8") as handle:
+                arguments = json.load(handle)
+
+        self.assertEqual(arguments[:2], ["issue", "create"])
+        self.assertEqual(arguments[arguments.index("--title") + 1],
+                         "Golden-run check (CI): 1 of 2 fixture(s) passed; answers in out/golden")
+        lines = arguments[arguments.index("--body") + 1].split("\n")
+        opening = next(number for (number, line) in enumerate(lines) if re.fullmatch(r"~{3,}", line))
+        # What GitHub reads as the end of the block: up to three blanks, then at least as many tildes, then blanks.
+        closing = re.compile(r" {0,3}~{%d,}[ \t]*" % len(lines[opening]))
+        closes = [number for number in range(opening + 1, len(lines)) if closing.fullmatch(lines[number])]
+        self.assertEqual(closes, [len(lines) - 1], "a line of the log closes the block, or nothing does")
+        self.assertEqual(lines[opening + 1:-1], log.replace("\x00", "").rstrip("\n").split("\n"))
+        self.assertGreater(len(lines[opening]), 9, "the line of nine tildes that the NUL bytes were hiding")
+        self.assertEqual(lines[opening], lines[-1])
+        self.assertNotIn("@", "\n".join(lines[:opening]))
 
 
 if __name__ == "__main__":

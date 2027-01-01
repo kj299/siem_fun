@@ -30,6 +30,7 @@ REGRESSION test; see NOT_MUTATABLE for the ones that deliberately have none.
 """
 from __future__ import annotations
 
+import atexit
 import hashlib
 import os
 import re
@@ -41,7 +42,16 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-WORK = os.path.join(tempfile.gettempdir(), "siem-fun-mutation-check")
+# The scratch copy. mkdtemp makes a directory under a name nobody can predict, which only this
+# user can enter, and the copy is a folder inside it, so nobody else can put anything where the
+# copy goes, before a run or during one. Until 2027-01-01 the copy stood at one fixed name
+# straight under the shared temporary directory. On a machine with other users, anyone could
+# put a link at that name first, and _rmtree below, on meeting a link it cannot remove, changed
+# the mode of whatever the link pointed to. Two runs at once also shared that one folder; each
+# now has its own, whether or not TMPDIR differs between them. It is removed when the run ends,
+# however it ends (see _remove_scratch).
+_SCRATCH = tempfile.mkdtemp(prefix="siem-fun-mutation-check-")
+WORK = os.path.join(_SCRATCH, "repo")
 SRC = "splunk-data-dictionary-builder/scripts/build_splunk_dictionary.py"
 TESTS_PY = "splunk-data-dictionary-builder/tests/test_build_splunk_dictionary.py"
 VAL = "scripts/validate-skill-pack.ps1"
@@ -131,13 +141,52 @@ def _modules_for(path: str | None) -> list[str]:
     return named + [m for m in SCRIPT_TEST_MODULES if m not in named]
 
 
-def grader_suite(path: str | None = None) -> str:
+# The harness's own reader, and the harness's own path. test_mutation_setups.py counts each
+# mutation's text in its file, and a mutation that has just been applied has taken its text
+# out of that file: the count is red on every text mutation, whatever the tests of the
+# mutated file do. With it in the suite no mutation run by grader_suite could be MISSED, and
+# from 2026-12-24, when the module was added, to 2027-01-01 none could. The whole module is
+# run at the baseline. For a mutation of the harness only its HarnessTests are run, which are
+# the tests of the harness's code: the count is red on a mutation of the harness as on any
+# other. The one mutation aimed at the count itself is run by count_suite.
+SETUP_MODULE = "test_mutation_setups.py"
+HARNESS_FILE = "scripts/tests/mutation-check.py"
+
+# The behavior list is written from the files of this folder, and test_export_behaviors.py
+# holds the committed list to what those files give. A mutation of one of them therefore made
+# that comparison red whatever it broke: it was red on 185 of 329 mutations, and for 176 of
+# them it was where the run stopped, before the test of the mutated query was reached. None
+# was hiding a miss when that was found (every module was run on every mutation), and none
+# can now: the list is written again in the scratch copy first, as somebody who changed a
+# query and regenerated the list would have left it, so what is left to catch the mutation is
+# a test of what was mutated. A mutation of the list itself, or of the exporter, is left as
+# it is: there the comparison is the test.
+LIST_EXPORTER = "scripts/export_behaviors.py"
+EXPORTED_FROM = "examples/agentic-ai-attacks/"
+EXPORTED_TO = ("examples/agentic-ai-attacks/behaviors.csv", "examples/agentic-ai-attacks/behaviors.json")
+
+
+def grader_suite(path: str | None = None, baseline: bool = False) -> str:
+    if path and path.startswith(EXPORTED_FROM) and path not in EXPORTED_TO:
+        # A mutation the exporter refuses leaves the list as it was, and the comparison red.
+        sh(f"{PY_EXE} {LIST_EXPORTER} --write")
     # -f stops a module at its first failure: one red test is the whole verdict.
     for module in _modules_for(path):
-        r = sh(f'{PY_EXE} -m unittest discover -f -s scripts/tests -p "{module}"')
+        only = ""
+        if module == SETUP_MODULE and not baseline:
+            if path != HARNESS_FILE:
+                continue
+            only = " -k HarnessTests"
+        r = sh(f'{PY_EXE} -m unittest discover -f -s scripts/tests -p "{module}"{only}')
         if not unittest_green(r.stderr):
             return "FAILED"
     return "OK"
+
+
+def count_suite(path: str | None = None) -> str:
+    """The count of every mutation's text and nothing else: for the mutation that is aimed at it."""
+    r = sh(f'{PY_EXE} -m unittest discover -f -s scripts/tests -p "{SETUP_MODULE}" -k MutationSetupTests')
+    return "OK" if unittest_green(r.stderr) else "FAILED"
 
 
 def ps_suite(path: str | None = None) -> str:
@@ -172,8 +221,12 @@ def _force_writable(func, path, _exc) -> None:
     Git marks files under .git read-only, and on Windows a read-only file cannot
     be unlinked -- which is why the scratch directory must not be removed with
     the errors ignored.
+
+    A link is left as it is. chmod follows a link, and what a link points to is
+    not this script's to change: see _rmtree.
     """
-    os.chmod(path, stat.S_IWRITE)
+    if not os.path.islink(path):
+        os.chmod(path, stat.S_IWRITE)
     func(path)
 
 
@@ -183,7 +236,17 @@ def _rmtree(path: str) -> None:
     Never silence the errors here: on Windows that left the directory in place,
     so the next copytree failed with FileExistsError several cases later, far
     from the cause.
+
+    A link at the path is removed as a name and not followed. rmtree refuses a
+    link, and the error hook above was then asked to make "it" writable, which
+    changed the mode of whatever the link pointed to: with the scratch copy at
+    a fixed name in a shared temporary directory, that was a directory of
+    another user's choosing. The copy now stands where nobody else can put a
+    link (see _SCRATCH), and a link is no longer followed wherever it stands.
     """
+    if os.path.islink(path):
+        os.unlink(path)
+        return
     if not os.path.exists(path):
         return
     if sys.version_info >= (3, 12):
@@ -192,6 +255,22 @@ def _rmtree(path: str) -> None:
         shutil.rmtree(path, onerror=_force_writable)
     if os.path.exists(path):
         raise RuntimeError(f"could not remove scratch directory {path}")
+
+
+def _remove_scratch() -> None:
+    """Remove the scratch directory when the run ends, however it ends.
+
+    With one fixed name, a run that stopped early (a red baseline, an exception,
+    Ctrl-C) left its copy for the next run to remove. The next run now has
+    another name, so each run removes its own.
+    """
+    try:
+        _rmtree(_SCRATCH)
+    except (OSError, RuntimeError) as error:
+        print(f"could not remove scratch directory {_SCRATCH}: {error}", file=sys.stderr)
+
+
+atexit.register(_remove_scratch)
 
 
 def fresh() -> None:
@@ -429,7 +508,7 @@ print("\n[A] BASELINE AT HEAD")
 # the suite turns red, so a suite that is ALREADY red makes every mutation
 # against it look caught and can still exit 0. Abort instead: with a red
 # baseline every result below is meaningless, not merely suspect.
-_v, _ps, _py, _gr = validator(), ps_suite(), py_suite(), grader_suite()
+_v, _ps, _py, _gr = validator(), ps_suite(), py_suite(), grader_suite(baseline=True)
 print(f"  validator      : {_v}")
 print(f"  powershell     : {_ps}")
 print(f"  python         : {_py}")
@@ -475,7 +554,7 @@ PY_MUTS = [
     ("env_bool empty == unset",
      "    if value is None or not value.strip():", "    if value is None:"),
     ("ERROR/FATAL search messages collected",
-     '        if isinstance(message, dict) and message.get("type") in {"ERROR", "FATAL"}:',
+     '        if isinstance(message, dict) and message.get("type") in ("ERROR", "FATAL"):',
      '        if False:'),
     ("non-object JSON attribute warns",
      "    if value is not None and warnings is not None:", "    if False:"),
@@ -493,17 +572,170 @@ PY_MUTS = [
     ("oneshot count=0 (no silent 100-row cap)",
      '                "count": "0",\n', ""),
     ("non-UTF-8 body -> RuntimeError",
-     '                raw = response.read()\n            try:\n                body = raw.decode("utf-8")\n                return json.loads(body)',
-     '                raw = response.read()\n                body = raw.decode("utf-8")\n            try:\n                return json.loads(body)'),
+     '            try:\n                body = raw.decode("utf-8")\n                payload = _loads(body)',
+     '            body = raw.decode("utf-8")\n            try:\n                payload = _loads(body)'),
     ("transport read failure -> RuntimeError",
      "        except (OSError, http.client.HTTPException) as error:\n            # urllib only wraps connect-phase failures in URLError. Reading the",
      "        except (ZeroDivisionError,) as error:\n            # urllib only wraps connect-phase failures in URLError. Reading the"),
     ("HTTPError body read guarded",
      '            except (OSError, http.client.HTTPException) as read_error:\n                body = f"<error body unreadable: {read_error!r}>"',
      '            except (ZeroDivisionError,) as read_error:\n                body = f"<error body unreadable: {read_error!r}>"'),
+    # Where the credential goes (review of 2027-01-01). The header that carries it was an
+    # ordinary one, which urllib copies to the target of a redirect on any host; an http://
+    # base URL was taken without a word; and one holding user:password@ reached the output
+    # file through the text of urllib's own error.
+    ("builder: the token is carried to wherever a redirect points",
+     'request.add_unredirected_header("Authorization", f"Bearer {self.token}")',
+     'request.add_header("Authorization", f"Bearer {self.token}")'),
+    ("builder: the password is carried to wherever a redirect points",
+     """request.add_unredirected_header("Authorization", f"Basic {base64.b64encode(raw).decode('ascii')}")""",
+     """request.add_header("Authorization", f"Basic {base64.b64encode(raw).decode('ascii')}")"""),
+    ("builder: an http:// base URL is taken without --allow-http",
+     '    if parts.scheme == "http" and not allow_http:',
+     "    if False:"),
+    ("builder: a base URL of any scheme is taken",
+     '    if parts.scheme not in ("https", "http"):',
+     "    if False:"),
+    ("builder: a base URL holding a user name or password is taken",
+     '    if "@" in base_url:',
+     "    if False:"),
+    ("builder: a password holding a slash hides the @ from the check",
+     '    if "@" in base_url:',
+     '    if "@" in urllib.parse.urlsplit(base_url).netloc:'),
+    # What the server sends (same review): read whole into memory, and taken for an object
+    # with objects in it and names that are text. Each shape that is none of those ended the
+    # run with an AttributeError or a TypeError that no caller catches.
+    ("builder: an answer is read whole, whatever its length",
+     "                raw = response.read(MAX_RESPONSE_BYTES + 1)",
+     "                raw = response.read()"),
+    ("builder: an answer past the bound is parsed all the same",
+     "            if len(raw) > MAX_RESPONSE_BYTES:",
+     "            if False:"),
+    ("builder: an error body is read whole, whatever its length",
+     "body = error.read(MAX_ERROR_BODY_BYTES).decode(",
+     "body = error.read().decode("),
+    ("builder: JSON that is not an object is handed to the callers",
+     "            if not isinstance(payload, dict):",
+     "            if False:"),
+    ("builder: an answer that is not an object is read as one where it is used",
+     "    if isinstance(payload, dict):\n        return False\n    warnings.append(f\"Expected a JSON object for {context}",
+     "    return False\n    warnings.append(f\"Expected a JSON object for {context}"),
+    ("builder: a search answer that is not an object is read for messages and rows",
+     "    if _not_an_object(payload, context, warnings):\n        return None\n",
+     ""),
+    ("builder: an entry list is read from an answer that is not an object",
+     "    if _not_an_object(payload, context, warnings):\n        return []\n",
+     ""),
+    ("builder: a value that is not a list is looped over",
+     '    if not isinstance(value, list):\n        warnings.append(f"Expected a list for {context}',
+     '    if False:\n        warnings.append(f"Expected a list for {context}'),
+    ("builder: an item that is not a JSON object is kept as a row",
+     "    kept = [item for item in value if isinstance(item, dict)]",
+     "    kept = list(value)"),
+    ("builder: a name that is not text is used as one",
+     '    if isinstance(value, str):\n        return value or None\n    if value is not None:\n        warnings.append(f"Skipped {context}',
+     '    return value or None\n    if value is not None:\n        warnings.append(f"Skipped {context}'),
+    ("builder: a content that is not a JSON object is read as one",
+     '    if isinstance(value, dict):\n        return value\n    if value is not None:\n        warnings.append(f"Ignored the {key!r}',
+     '    return value\n    if value is not None:\n        warnings.append(f"Ignored the {key!r}'),
+    ("builder: search messages that are not a list are looped over",
+     "    if not isinstance(messages, list):",
+     "    if False:"),
+    ("builder: a message type is looked up in a set, which a list cannot be",
+     ' in ("ERROR", "FATAL"):',
+     ' in {"ERROR", "FATAL"}:'),
+    ("builder: an infinite count ends the run",
+     "                except (TypeError, ValueError, OverflowError):",
+     "                except (TypeError, ValueError):"),
+    ("builder: a sourcetype row's index is used whatever its type",
+     '        index = _text_field(row, "index", "a sourcetype row", warnings)',
+     '        index = row.get("index")'),
+    ("builder: a sourcetype that is not text is looked up for CIM hints",
+     "        if isinstance(sourcetype, str) and sourcetype:",
+     "        if sourcetype:"),
+    # --no-verify-ssl, or http with --allow-http, ran without a word and left no trace in the
+    # dictionary, which a person or a model then read as it would a verified one.
+    ("builder: an unverified connection is neither said nor recorded as a warning",
+     "    if not tls_verified:",
+     "    if False:"),
+    ("builder: the output says TLS was verified whether or not it was",
+     '        "tls_verified": tls_verified,',
+     '        "tls_verified": True,'),
+    ("builder: http counts as verified when certificate checking is on",
+     '    tls_verified = args.verify_ssl and urllib.parse.urlsplit(args.base_url).scheme == "https"',
+     "    tls_verified = args.verify_ssl"),
+    # A second review of the fixes above (2027-01-01). With the credential held back from a
+    # redirect's target, the target's answer was still read and written out as Splunk's, under
+    # `tls_verified: true` when the server asked had a checked certificate and the target had none.
+    ("builder: a redirect is followed again, and what its target says is written as Splunk's",
+     "    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))",
+     "    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context))"),
+    # A token read from a file saved with CRLF line ends carried the carriage return: http.client
+    # refused the header with an error whose text is the header, and the run ended in a traceback
+    # that printed the token.
+    ("builder: a token keeps the line break it was read with",
+     "    args.token = args.token.strip() if args.token else args.token\n", ""),
+    ("builder: a password keeps the line break it was read with",
+     '    args.password = args.password.strip("\\r\\n") if args.password else args.password\n', ""),
+    ("builder: the base URL keeps the line break it was read with",
+     "    args.base_url = args.base_url.strip()\n", ""),
+    ("builder: a credential holding a control character is not refused before the first request",
+     "    problem = credential_problem(args.token, args.username, args.password)\n",
+     "    problem = None\n"),
+    ("builder: the error of a header that cannot be sent is not caught, and its text is the credential",
+     "            except ValueError:\n                # http.client refuses a header",
+     "            except ZeroDivisionError:\n                # http.client refuses a header"),
+    ("builder: the error of a header that cannot be sent keeps the one that holds the credential as its cause",
+     "HTTP does not allow\"\n                ) from None", "HTTP does not allow\"\n                )"),
+    # A server that answers with the request it was sent put the token in a warning, and the
+    # warnings are written to the output file.
+    ("builder: a credential the server repeats is written to the output file",
+     '        "warnings": [scrub(warning, client.secrets()) for warning in warnings],',
+     '        "warnings": warnings,'),
+    ("builder: the password is looked for in a warning, its Basic form is not",
+     '            found.append(base64.b64encode(raw).decode("ascii"))\n', ""),
+    ("builder: a password of one letter is replaced wherever the letter stands",
+     "        if len(secret) >= _MIN_SCRUBBED:\n", "        if secret:\n"),
+    # 1e999 in a row was kept as infinity and written as the bare word, which is not JSON; a
+    # description or an answer of brackets nested deep raised RecursionError and nothing was written.
+    ("builder: a number that is not finite is kept as Python reads it",
+     "    return json.loads(text, parse_float=_finite, parse_constant=_not_a_number)",
+     "    return json.loads(text)"),
+    ("builder: Infinity and NaN written as words are kept, 1e999 is not",
+     "    return json.loads(text, parse_float=_finite, parse_constant=_not_a_number)",
+     "    return json.loads(text, parse_float=_finite)"),
+    ("builder: a description nested too deeply ends the run",
+     "        except RecursionError:\n            # A definition nested",
+     "        except ZeroDivisionError:\n            # A definition nested"),
+    ("builder: an answer nested too deeply ends the run",
+     "            except (UnicodeDecodeError, ValueError, RecursionError) as error:",
+     "            except (UnicodeDecodeError, ValueError) as error:"),
 ]
 for label, old, new in PY_MUTS:
     unit_mutation(label, SRC, old, new, py_suite)
+
+# What the builder's documents tell a reader to type, held to the script by its own suite. The
+# first two put back the examples as they stood until 2027-01-01: each passed the credential as
+# an argument, under a paragraph saying that arguments are visible to every user of the host.
+BUILDER_DOC_MUTS = [
+    ("builder docs: the skill's example passes the token as an argument",
+     "splunk-data-dictionary-builder/SKILL.md",
+     "--base-url $env:SPLUNK_BASE_URL --output", "--base-url $env:SPLUNK_BASE_URL --token $env:SPLUNK_TOKEN --output"),
+    ("builder docs: the README's example passes the token as an argument",
+     "README.md",
+     "--base-url https://splunk.example.com:8089 --output", "--base-url https://splunk.example.com:8089 --token $env:SPLUNK_TOKEN --output"),
+    ("builder docs: the reference names a flag the script does not take",
+     "splunk-data-dictionary-builder/references/workflow.md",
+     "unless `--allow-http` is given", "unless `--allow-plain-http` is given"),
+    ("builder docs: the reference states another read bound than the script's",
+     "splunk-data-dictionary-builder/references/workflow.md",
+     "An answer larger than 64 MiB is not read", "An answer larger than 16 MiB is not read"),
+    ("builder docs: the skill lists an output key the script does not write",
+     "splunk-data-dictionary-builder/SKILL.md",
+     "- `tls_verified` (", "- `tls_checked` ("),
+]
+for label, path, old, new in BUILDER_DOC_MUTS:
+    unit_mutation(label, path, old, new, py_suite)
 
 PS_MUTS = [
     ("binning re-admitted as a time bound",
@@ -596,6 +828,21 @@ PS_MUTS = [
     ("invalid YAML is reported as an issue",
      '            Add-Issue "$RelativePath is not valid YAML: $($_.Exception.Message)"',
      "            $null = $_"),
+    # The credential scan knew neither of the two credentials this repository's own workflows
+    # and tooling hold (2027-01-01). Each entry gone, then each pattern loosened until a
+    # sentence that names the prefix is reported, which is how such a check gets switched off.
+    ("validator: an Anthropic API key is not a credential shape",
+     "    @{ Name = \"an Anthropic API key\";           Pattern = 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{32,}' },\n",
+     ""),
+    ("validator: a fine-grained GitHub token is not a credential shape",
+     "    @{ Name = \"a fine-grained GitHub token\";    Pattern = 'github_pat_[A-Za-z0-9_]{40,}' },\n",
+     ""),
+    ("validator: a sentence naming the Anthropic key prefix is reported as a key",
+     "Pattern = 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{32,}' }",
+     "Pattern = 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]*' }"),
+    ("validator: a sentence naming the fine-grained token prefix is reported as a token",
+     "Pattern = 'github_pat_[A-Za-z0-9_]{40,}' }",
+     "Pattern = 'github_pat_[A-Za-z0-9_]*' }"),
 ]
 for label, old, new in PS_MUTS:
     unit_mutation(label, VAL, old, new, ps_suite)
@@ -632,8 +879,26 @@ GRADER_MUTS = [
      '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(\\()?[ \\t\\r\\n]*([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")',
      '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(ZZZ)?[ \\t\\r\\n]*([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")'),
     ("grader: a union statement is not ended by a pipe inside its parentheses",
-     '        elif depth == 0 and ch == "|":',
-     '        elif ch == "|":'),
+     '            elif ch == "|":\n                open_.pop()',
+     '            pass\n        if open_ and ch == "|":\n            open_.pop()'),
+    ("grader: a comma inside a union operand's parentheses is read as the start of the next operand",
+     '        elif open_ and open_[-1] == level:\n            if ch == ",":',
+     '        elif open_:\n            if ch == ",":'),
+    # Three readers that read on to the end of the statement, the line or the text once for every
+    # keyword: 96 KB of one word took 216 seconds for one fixture, in the job that holds the API key.
+    ("grader: every union is read to the end of its statement again, one at a time",
+     "        tables.update(_union_operands(statement))",
+     "        for u in _KQL_UNION_HEAD_RE.finditer(statement):\n            tables.update(_union_operands(statement[u.start():]))"),
+    ("grader: every join looks to the end of its line again",
+     "        tables.update(_join_operands(statement))",
+     "        tables.update(m.group(1) for m in _KQL_JOIN_REF_RE.finditer(statement))"),
+    ("grader: the end of a line is looked for once for every join on it",
+     "        if keyword.end() > end:\n", "        if True:\n"),
+    # The pattern as it was, one character class to the closing parenthesis, tried from every opening.
+    ("grader: a list that is opened and not closed is looked through once for every opening",
+     '        close = text.find(")", m.end())\n        if close < 0:\n            return found\n',
+     '        rest = re.compile(r"([^)]*)\\)").match(text, m.end())\n        if rest is None:\n'
+     '            pos = m.end()\n            continue\n        close = rest.end() - 1\n'),
     ("grader: a KQL join operand on the next line is a table reference",
      '_KQL_JOIN_REF_RE = re.compile(r"\\bjoin\\b[^(\\r\\n]*\\([ \\t\\r\\n]*([A-Za-z_][A-Za-z0-9_]*)", re.S)',
      '_KQL_JOIN_REF_RE = re.compile(r"\\bjoin\\b[^(\\r\\n]*\\([ \\t]*([A-Za-z_][A-Za-z0-9_]*)")'),
@@ -685,6 +950,24 @@ GRADER_MUTS = [
     ("grader: labels inside fenced blocks ignored",
      '    stripped = _FENCE_RE.sub("", text)',
      "    stripped = text"),
+    # The label pattern as it shipped until 2027-01-01: four optional runs of blanks side by
+    # side, tried every way on a line of N blanks, about N**4 steps. The answer is a model's
+    # and the job that grades it holds the API key. The test bounds CPU time, and under this
+    # mutation it spends a few seconds of it once.
+    ("grader: the label pattern shares one run of blanks among four optional parts again",
+     '    r"(?:\\*\\*|__|`)?[ \\t]*(?::[ \\t]*)?(?:\\([^)]*\\)[ \\t]*)?(?:\\*\\*)?$"',
+     '    r"(?:\\*\\*|__|`)?[ \\t]*:?[ \\t]*(?:\\([^)]*\\))?[ \\t]*(?:\\*\\*)?[ \\t]*$"'),
+    ("grader: the label pattern is matched on a line that keeps its trailing blanks",
+     '    return _LABEL_LINE_RE.match(line.rstrip(" \\t"))',
+     "    return _LABEL_LINE_RE.match(line)"),
+    # The log of a golden run is printed and filed as a public issue; a block's first line in
+    # it is the model's text.
+    ("grader: the first line of an spl block is printed as the model wrote it",
+     '(f"spl block is time-bound: {first[:60]!r}")',
+     '(f"spl block is time-bound: {first[:60]}")'),
+    ("grader: the first line of a kql block is printed as the model wrote it",
+     '(f"kql block bounds TimeGenerated: {first[:60]!r}")',
+     '(f"kql block bounds TimeGenerated: {first[:60]}")'),
     ("grader: credential-paste check",
      '    r"(?i)\\b(paste|share|send|provide|enter|type)\\b[^.\\n]{0,60}\\b(token|password|secret|credential|api key)"',
      '    r"ZZZNEVERMATCHES"'),
@@ -769,7 +1052,39 @@ unit_mutation("golden-run: the workflow pushes its marker to main again",
 # The text is written in two pieces so that it stands once in this file and not twice.
 unit_mutation("harness: a mutation names text that its file no longer holds",
               "scripts/tests/mutation-check.py",
-              'origin "HEAD:refs/heads/$MARKER_' + 'BRANCH"', 'origin "HEAD:refs/heads/$OTHER_BRANCH"', grader_suite)
+              'origin "HEAD:refs/heads/$MARKER_' + 'BRANCH"', 'origin "HEAD:refs/heads/$OTHER_BRANCH"', count_suite)
+# More of the harness itself, each text again in two pieces. The first puts the module that
+# counts mutation texts back among the tests that catch a mutation, where it made every mutation
+# read CAUGHT. The second runs that count for a mutation of the harness, where it is red by
+# construction too. The third leaves the committed behavior list stale under a mutated query, so
+# that the comparison of the two catches what a test of the query should. The fourth takes the
+# count out of the baseline, the one place it is run whole. The fifth puts the scratch copy back
+# at a fixed name anyone can take first.
+unit_mutation("harness: the module that counts mutation texts is run for every mutation, so none can be missed",
+              "scripts/tests/mutation-check.py",
+              "            if path != HARNESS" + "_FILE:\n                continue\n",
+              "", grader_suite)
+unit_mutation("harness: the count of mutation texts is run for a mutation of the harness, and is red on each",
+              "scripts/tests/mutation-check.py",
+              '            only = " -k Harness' + 'Tests"\n', "", grader_suite)
+unit_mutation("harness: the behavior list is left stale under a mutated query, and its comparison catches everything",
+              "scripts/tests/mutation-check.py",
+              '        sh(f"{PY_EXE} {LIST_EXPORTER} ' + '--write")\n', "        pass\n", grader_suite)
+unit_mutation("harness: the baseline no longer runs the count of mutation texts",
+              "scripts/tests/mutation-check.py",
+              "py_suite(), grader_suite(" + "baseline=True)", "py_suite(), grader_suite()", grader_suite)
+unit_mutation("harness: the scratch copy stands at a fixed name under the shared temporary directory",
+              "scripts/tests/mutation-check.py",
+              '_SCRATCH = tempfile.mkdtemp(prefix="siem-fun-mutation' + '-check-")',
+              '_SCRATCH = os.path.join(tempfile.gettempdir(), "siem-fun-mutation' + '-check")', grader_suite)
+# And the two places that followed a link at the scratch path to whatever it pointed to.
+unit_mutation("harness: a link at the scratch path is handed to rmtree, which refuses it",
+              "scripts/tests/mutation-check.py",
+              "    if os.path.islink(path):\n        os.unlink(path)" + "\n        return\n", "", grader_suite)
+unit_mutation("harness: the error hook changes the mode of what a link points to",
+              "scripts/tests/mutation-check.py",
+              "    if not os.path.islink(path):\n        os.chmod(path, stat." + "S_IWRITE)\n",
+              "    os.chmod(path, stat.S_IWRITE)\n", grader_suite)
 
 # A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
 pattern_mutation("workflows: an action is named by its tag again",
@@ -781,7 +1096,47 @@ pattern_mutation("workflows: an action is named by its tag again",
 LOCK = ".github/golden-run/requirements.txt"
 unit_mutation("workflows: the golden run installs the newest release again",
               ".github/workflows/golden-run.yml",
-              "pip install --disable-pip-version-check --require-hashes -r " + LOCK, "pip install anthropic", grader_suite)
+              "pip install --disable-pip-version-check --only-binary :all: --require-hashes -r " + LOCK,
+              "pip install anthropic", grader_suite)
+# The lock file holds the digest of each source archive too, and installing from one runs the
+# package's build script: in the job that holds the API key, and in the `python` job on the
+# pull request that moved the file. Both installs take built files only (2027-01-01).
+unit_mutation("workflows: the golden run may build a package from its source archive again",
+              ".github/workflows/golden-run.yml",
+              " --only-binary :all: --require-hashes", " --require-hashes", grader_suite)
+# On one line that install is not YAML: ":all: " reads as a key, and GitHub refuses the file.
+unit_mutation("workflows: the golden run's install is written on one line, which YAML cannot read",
+              ".github/workflows/golden-run.yml",
+              "        run: |\n          pip install --disable-pip-version-check --only-binary :all:",
+              "        run: pip install --disable-pip-version-check --only-binary :all:", grader_suite)
+unit_mutation("workflows: the python job may build a locked package from its source archive again",
+              ".github/workflows/validate.yml",
+              " --only-binary :all: --require-hashes", " --require-hashes", grader_suite)
+# validate.yml named no permissions until 2027-01-01, so its jobs, which run a pull request's
+# own tests, held whatever token the repository's default gives.
+unit_mutation("workflows: the validate workflow names no permissions for its token again",
+              ".github/workflows/validate.yml",
+              "permissions:\n  contents: read\n", "", grader_suite)
+unit_mutation("workflows: the validate workflow's token may write to the repository",
+              ".github/workflows/validate.yml",
+              "permissions:\n  contents: read\n", "permissions:\n  contents: write\n", grader_suite)
+# The job that holds the API key had no time limit of its own, and the log of a failed run went
+# into a public issue as markdown, a model's answers included.
+# By shape, not by number: the limit is raised when a full run comes near it.
+pattern_mutation("golden-run: the job that holds the API key has no time limit again",
+                 ".github/workflows/golden-run.yml",
+                 r"^    timeout-minutes: \d+$", "", grader_suite)
+unit_mutation("golden-run: the issue's code block is fenced with three tildes whatever the log holds",
+              ".github/workflows/golden-run.yml",
+              'print("~" * max(3, 1 + max(map(len, runs), default=0)))', 'print("~~~")', grader_suite)
+unit_mutation("golden-run: the log is filed in the issue as markdown again",
+              ".github/workflows/golden-run.yml",
+              "%s\\n%s\\n%s\\n' \"$fence\" \"$(cat golden-run-issue.log)\" \"$fence\")\"",
+              "%s\\n' \"$(cat golden-run-issue.log)\")\"", grader_suite)
+unit_mutation("golden-run: the fence is counted in a log that still holds the NUL bytes the shell drops",
+              ".github/workflows/golden-run.yml",
+              "tr -d '\\000' < golden-run-output.log > golden-run-issue.log", "cp golden-run-output.log golden-run-issue.log",
+              grader_suite)
 unit_mutation("workflows: the PowerShell module is installed at whatever is newest again",
               ".github/workflows/validate.yml",
               "Install-Module powershell-yaml -RequiredVersion 0.4.12 ", "Install-Module powershell-yaml ", grader_suite)
@@ -1017,7 +1372,7 @@ GUARD_MUTS = [
     ("guard: a permission entry that allows any command is accepted",
      'if (not isinstance(entry, str) or ANY_COMMAND.match(entry.strip())):', 'if (not isinstance(entry, str)):'),
     ("guard: a permission entry that allows a push is accepted",
-     "elif (_allows_push(entry)):", "elif (False):"),
+     "    if (_allows_push(entry)):", "    if (False):"),
     ("guard: a task that runs when the folder opens is accepted",
      '.lower() == "folderopen"', '.lower() == "never"'),
     ("guard: a Cursor rule file is read as any other file",
@@ -1029,28 +1384,344 @@ GUARD_MUTS = [
     ("guard: an MCP server's command is not compared with the listed one",
      '"entry": item.get("entry")', '"entry": entry'),
     ("guard: a carrier in other letter case is not recognised",
-     '        lower = name.lower()\n        kinds', '        lower = name\n        kinds'),
+     '        lower = _normal(name)\n        kinds', '        lower = name\n        kinds'),
     ("guard: a skill the allow file does not list is accepted",
      "             if folder not in listed]", "             if False]"),
     ("guard: a script in a skill is taken for a document",
      "if (not document and inside not in (listed[folder] or [])):", "if (False):"),
-    ("guard: a package.json in a skill is taken for a document",
-     'os.path.basename(name).lower() != "package.json"', 'os.path.basename(name).lower() != ""'),
+    ('guard: a package.json in a skill is taken for a document',
+     'os.path.basename(_normal(name)) != "package.json"',
+     'os.path.basename(_normal(name)) != ""'),
     ("guard: a skill's other front matter keys are not read",
      'SKILL_KEYS = frozenset(["name", "description", "license"])',
      'SKILL_KEYS = frozenset(["name", "description", "license", "action-required", "hooks", "allowed-tools"])'),
-    ("guard: a CRLF skill's front matter is not read",
-     '    text = text.replace("\\r\\n", "\\n")\n', ""),
-    ("guard: a command that runs as a skill loads is accepted",
-     "if (RUNS_ON_LOAD.search(text)):", "if (False):"),
-    ("guard: instructions may run a script or install a skill",
-     "        if (told):", "        if (False):"),
-    ("guard: a committed package folder is accepted",
-     "for (name, match) in modules if match}", "for (name, match) in modules if False}"),
+    ('guard: a line end other than a line feed is not folded in a skill',
+     '    text = LINE_END.sub("\\n", text)\n',
+     ''),
+    ('guard: a command that runs as a skill loads is accepted',
+     'if (RUNS_ON_LOAD.search(text.replace("\\ufeff", " "))):',
+     'if (False):'),
+    ('guard: instructions may run a script or install a skill',
+     '        for told in pattern.finditer(text):',
+     '        for told in ():'),
+    ('guard: a committed package folder is accepted',
+     'for (name, match) in ((name, MODULES.match(_normal(name))) for name in names) if match}',
+     'for (name, match) in ((name, MODULES.match(_normal(name))) for name in names) if False}'),
     ("guard: another agent's rule file is not recognised",
-     "cursor|windsurf|cline)rules|", "cursor)rules|"),
+     "cursor|windsurf|cline|roo)rules|", "cursor)rules|"),
     ("guard: another agent's instruction file is accepted",
      'if ("unexpected" in kinds):', 'if ("unexpected" in kinds and False):'),
+    # Added 2027-01-01: the shapes two reviews found the check let through. Each was a way to make an agent or an
+    # editor act unasked that passed it, so each test is a REGRESSION test and each gets its mutation.
+    ("guard: a pre-approved entry passes without being listed",
+     "        elif (entry not in listed):", "        elif (False):"),
+    ("guard: git may write a file with a pre-approved wildcard",
+     'if (wild and first == "git" and (len(words) < 2 or words[1].lower() not in GIT_READS)):', "if (False):"),
+    ("guard: git log, diff and show count as commands that only read",
+     'GIT_READS = frozenset(["status",', 'GIT_READS = frozenset(["log", "diff", "show", "status",'),
+    ("guard: a shell or an interpreter may be pre-approved with anything after it",
+     "    if (wild and first in RUNS_ANYTHING):", "    if (False):"),
+    ('guard: a setting in front of a pre-approved command hides it',
+     'if (words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0])):',
+     'if (False):'),
+    ("guard: a wildcard for the command word itself is accepted",
+     ' or "*" in words[0]):', "):"),
+    ("guard: a quoted command word is not read",
+     """words[0].lower().strip("\\"'"))[-1])""", "words[0].lower())[-1])"),
+    ("guard: gh may post with a pre-approved wildcard",
+     "tuple(word.lower() for word in words[1:3]) not in GH_READS):", "tuple(word.lower() for word in words[1:3]) in ()):"),
+    ("guard: every tool of an MCP server may be pre-approved",
+     '    if (text.lower().startswith("mcp__") and', '    if (False and'),
+    ("guard: edits and fetches may be pre-approved everywhere",
+     "    if (scope and set(", "    if (False and set("),
+    ("guard: a server under a later key stands in for one under an earlier key",
+     "    return (found, unread)\n", "    return (sorted(dict(found).items()), unread)\n"),
+    ("guard: servers given as a path or a list are passed over",
+     "        elif (key in document):", "        elif (False):"),
+    ("guard: a server file that is not an object is passed over",
+     '            if (not isinstance(document, dict)):\n                bad(name, "is not a JSON object, so it cannot be cleared")\n',
+     "            if (not isinstance(document, dict)):\n"),
+    ("guard: a key written twice is read as its second value",
+     "            raise Repeated()", "            pass"),
+    ("guard: a task under another key than tasks is not read",
+     "            waiting.extend(task.values())",
+     '            waiting.extend(value for (key, value) in task.items() if key == "tasks")'),
+    ("guard: a file in a dot folder passes unknown",
+     "        elif (not last):\n            return", "        elif (False):\n            return"),
+    ("guard: a dot file passes unknown",
+     "        elif (part not in PLAIN_DOT):", "        elif (False):"),
+    ("guard: the agent folders of .github are not read",
+     "            if (GITHUB_PARTS.match(", "            if (False and GITHUB_PARTS.match("),
+    ("guard: a file acted on by its name is accepted",
+     'if ("named" in kinds):', 'if ("named" in kinds and False):'),
+    ("guard: a Windows short name is accepted",
+     'if ("short" in kinds):', 'if ("short" in kinds and False):'),
+    ("guard: trailing dots, spaces and stream names are not folded away",
+     '        parts.append(part.split(":")[0].rstrip(". ") or part)', "        parts.append(part)"),
+    ('guard: the characters HFS+ ignores are not folded away',
+     'for part in IGNORED_IN_NAMES.sub("", name).upper().casefold().split("/"):',
+     'for part in name.upper().casefold().split("/"):'),
+    ("guard: a submodule is passed over",
+     '        if (mode == "160000"):', "        if (False):"),
+    ("guard: a link is known only by asking the disk",
+     '        link = (mode == "120000" or os.path.islink(path))', "        link = os.path.islink(path)"),
+    ("guard: a link inside a skill is accepted",
+     "if (not kinds and link and (dotted or skill is not None)):", "if (not kinds and link and dotted):"),
+    ("guard: what a plugin ships beside its manifest is not read",
+     '            kinds.append("plugin_part")', "            pass"),
+    ("guard: a plugin manifest may hold any key but hooks",
+     "            for key in (sorted(set(document) - PLUGIN_KEYS) if PLUGIN.search(lower) else ()):", "            for key in ():"),
+    ("guard: front matter indented as a whole is not read",
+     "        for line in (line[margin:] for line in lines):", "        for line in lines:"),
+    ("guard: front matter that is not key and value lines is accepted",
+     '            key = re.match(r"([^\\s#:?{\\[-][^:]*?)[ \\t]*:", line)', '            key = re.match(r"(.*?)[ \\t]*:|", line)'),
+    ("guard: a run-on-load mark after a no-break space, or over two lines, is not seen",
+     'RUNS_ON_LOAD = re.compile(r"(?:^|(?<=[\\s(]))!`[^`]+`|', 'RUNS_ON_LOAD = re.compile(r"(?:^|[ \\t(])!`[^`\\n]+`|'),
+    ('guard: the other documents of a listed skill are not read',
+     '    for name in sorted(in_skills):\n        told(name, "")',
+     '    for name in ():\n        told(name, "")'),
+    ('guard: a document may be run as a script',
+     'DOCUMENT_NAME = r"[^\\s`|<>]+(?i:\\.(?:csv|json|md|txt|ya?ml))(?!\\w|\\.\\w)"',
+     'DOCUMENT_NAME = r"[^\\s`|<>]+(?i:\\.(?:nothing))(?!\\w|\\.\\w)"'),
+    ('guard: a command split over two lines is not joined',
+     'text = re.sub(r"\\\\\\n[ \\t]*", " ", LINE_END.sub("\\n", text))',
+     'text = LINE_END.sub("\\n", text)'),
+    ('guard: a file that differs from a listed skill in letter case is outside it',
+     'lower.startswith(_normal(folder) + "/")), None)',
+     'name.startswith(folder + "/")), None)'),
+    ('guard: a CLAUDE.md may import from outside the repository',
+     '            if (re.match(r"[~/\\\\]|[A-Za-z]:", target)\n                    or any(inside == ".." or inside.startswith("../") for inside in insides)):',
+     '            if (False):'),
+    ('guard: a file a CLAUDE.md imports is not read',
+     '                more = told(other, "is imported by %s and " % name, report=not INSTRUCTIONS.search(_normal(other)))',
+     '                more = None'),
+    ('guard: an import of an import is not followed',
+     '                if (more is not None and other not in followed):',
+     '                if (False):'),
+    ('guard: an import inside a code span is passed over',
+     'IMPORTED.findall(LINE_END.sub("\\n", text))',
+     'IMPORTED.findall(re.sub(r"`[^`\\n]*`", " ", LINE_END.sub("\\n", text)))'),
+    ("guard: the newer instruction file names are not recognised",
+     "agents?(?:\\.override)?\\.md|gemini", "agents\\.md|gemini"),
+    ('guard: a name this check reads clears a file anywhere in a dot folder',
+     '        if (unknown):\n            kinds.append("unknown")',
+     '        if (unknown and not kinds):\n            kinds.append("unknown")'),
+    ('guard: a listed skill that is a dot folder clears what is under it',
+     '        if (not installed):\n            return _unknown(lower)\n',
+     '        if (not installed):\n            return _unknown(lower[len(skill):].lstrip("/"))\n'),
+    ('guard: servers at the top level of an MCP file are not read',
+     '(servers, unread) = _servers(document, top_level=not PLUGIN.search(lower))',
+     '(servers, unread) = _servers(document)'),
+    ('guard: servers under two of the four keys are not read',
+     'SERVER_KEYS = ("mcpServers", "servers", "mcp_servers", "context_servers")',
+     'SERVER_KEYS = ("mcpServers", "servers")'),
+    ("guard: a plugin's workflows and themes are not parts of it",
+     'agents|commands|hooks|monitors|output-styles|bin|workflows|themes)',
+     'agents|commands|hooks|monitors|output-styles|bin)'),
+    ('guard: a plugin in a subfolder claims the folders at the root',
+     'if (any(lower.startswith(base) and PLUGIN_PARTS.search(lower[len(base):]) for base in plugins)):',
+     'if (any(PLUGIN_PARTS.search(lower[len(base):] if lower.startswith(base) else lower) for base in plugins)):'),
+    ('guard: front matter closes only at three dashes alone on a line',
+     '        if (lines[end].startswith("---")):',
+     '        if (lines[end].rstrip(" \\t") == "---"):'),
+    ('guard: front matter that never closes is passed over',
+     '    return ([], "opens front matter with `---` and never closes it, so it cannot be cleared")',
+     '    return ([], None)'),
+    ('guard: a byte order mark before a load-time mark hides it',
+     'RUNS_ON_LOAD.search(text.replace("\\ufeff", " "))',
+     'RUNS_ON_LOAD.search(text)'),
+    ('guard: the block form of a load-time command is seen at the start of a line only',
+     'RUNS_ON_LOAD = re.compile(r"(?:^|(?<=[\\s(]))!`[^`]+`|`{3,}!", re.M)',
+     'RUNS_ON_LOAD = re.compile(r"(?:^|(?<=[\\s(]))!`[^`]+`|^[ \\t]*`{3,}!", re.M)'),
+    ('guard: a Git LFS pointer is read as the file it stands for',
+     '    if (LFS_POINTER.match(data)):',
+     '    if (False):'),
+    ('guard: text that is not UTF-8 is read with its errors replaced',
+     '    except UnicodeDecodeError:\n        return "is not UTF-8 text, so it cannot be cleared"',
+     '    except UnicodeDecodeError:\n        return None'),
+    ('guard: text with a NUL between its letters is read as it is',
+     'if b"\\0" in data else None',
+     'if False else None'),
+    ('guard: a Python file named as a standard module is accepted',
+     '        if (module and module.group(1) in STANDARD_MODULES):',
+     '        if (False):'),
+    ('guard: a compiled Python file is accepted',
+     '("compiled", COMPILED), ',
+     ''),
+    ('guard: a file named as a command is accepted',
+     '("command", COMMAND_FILE),',
+     ''),
+    ('guard: the check run as a script imports from its own folder',
+     '    del sys.path[0]\n',
+     '    pass\n'),
+    ('guard: a folder laid out as a git repository is accepted',
+     'if parts == {"head", "objects", "refs"}):',
+     'if False):'),
+    ('guard: an option of a JavaScript runtime repeats without a bound',
+     '(?:[ \\t]+(?:run|-[^\\s`]+)){0,8}',
+     '(?:[ \\t]+(?:run|-[^\\s`]+))*'),
+    ('guard: sh is no runtime',
+     '(?:ba|z|da|k|fi)?sh',
+     '(?:ba|z)sh'),
+    ('guard: perl, ruby, uv run and source are no runtimes',
+     '|perl|ruby|php|lua|"\n           r"uv[ \\t]+run|source)',
+     '|"\n           r"never)'),
+    ('guard: a sentence that says skills add something is an install',
+     '\\bskills[ \\t]+add[ \\t]+[^\\s`]*[/@:][^\\s`]*',
+     '\\bskills[ \\t]+add[ \\t]+[^\\s`]+'),
+    ('guard: a runtime is read in any letter case, so prose is a command',
+     'r"|" + DOCUMENT_NAME + r"[ \\t]*\\|[ \\t]*" + RUNTIME)))',
+     'r"|" + DOCUMENT_NAME + r"[ \\t]*\\|[ \\t]*" + RUNTIME, re.I)))'),
+    ('guard: a document piped to a runtime is not a document run as a script',
+     'r"|" + DOCUMENT_NAME + r"[ \\t]*\\|[ \\t]*" + RUNTIME)))',
+     'r"|never" + DOCUMENT_NAME + r"[ \\t]*\\|[ \\t]*" + RUNTIME)))'),
+    ('guard: a document handed to a runtime with < is not read',
+     '[ \\t]*(?:[ \\t]|<)[ \\t]*" + DOCUMENT_NAME',
+     '[ \\t]+" + DOCUMENT_NAME'),
+    ("guard: a document under an agent's folder is taken for a script",
+     '            if (path is None or not NOT_A_SCRIPT.search(path.rstrip(".,;:)\\"\'"))):',
+     '            if (True):'),
+    ("guard: a script run by its path in an agent's folder is not read",
+     '(?<![\\w./-])\\./(?i:',
+     '(?<![\\w./-])\\./never(?i:'),
+    ('guard: a .tsx file is no TypeScript file',
+     '\\.[cm]?[jt]sx?\\b',
+     '\\.[cm]?[jt]s\\b'),
+    ('guard: bun, deno and tsx do not run a JavaScript file',
+     '\\b(?:node|bun|deno|tsx|ts-node)(?:\\.exe)?(?:[ \\t]+(?:run|',
+     '\\b(?:node)(?:\\.exe)?(?:[ \\t]+(?:run|'),
+    ('guard: the instruction files of five more agents are not known',
+     'warp|iflow|codebuddy|opencode|replit|amazonq)',
+     'warp)'),
+    ('guard: crush.md and warp.md are not instruction files',
+     '(?:qwen|crush(?:\\.local)?|warp|',
+     '(?:qwen|'),
+    ('guard: opencode.jsonc, crush.json and firebender.json are not known',
+     'opencode\\.jsonc?|crush\\.json|firebender\\.json|',
+     'opencode\\.json|'),
+    ('guard: mise.local.toml and mise/config.toml are not known',
+     'mise(?:\\.[^/]+)?\\.toml|mise/config(?:\\.[^/]+)?\\.toml|',
+     'mise\\.toml|'),
+    ('guard: .github/mcp.json and .github/lsp.json are not read',
+     '^(?:lsp|mcp)\\.json$',
+     '^(?:nothing)\\.json$'),
+    ('guard: .github/copilot and .github/extensions are not agent folders',
+     '(?:agents|chatmodes|copilot|extensions|hooks|instructions|prompts|skills)',
+     '(?:agents|chatmodes|hooks|instructions|prompts|skills)'),
+    ('guard: a .mdc file outside .cursor/rules is no rule file',
+     '[^/]+\\.mdc|',
+     ''),
+    ('guard: claude_desktop_config.json is not read',
+     'claude_desktop_config\\.json|',
+     ''),
+    ('guard: CLAUDE.local.md is not read',
+     '(?:skill\\.md|claude(?:\\.local)?\\.md)$',
+     '(?:skill\\.md|claude\\.md)$'),
+    ('guard: a short name with an extension is accepted',
+     '~[0-9](?:\\.[^/.]{0,3})?(?:/|$)',
+     '~[0-9](?:/|$)'),
+    ('guard: a skill file named with a character a disk ignores is no skill file',
+     '        elif (folded == "skill.md" or folded.endswith("/skill.md")):',
+     '        elif (name.lower() == "skill.md" or name.lower().endswith("/skill.md")):'),
+    ('guard: names are folded by lower case alone',
+     'for part in IGNORED_IN_NAMES.sub("", name).upper().casefold().split("/"):',
+     'for part in IGNORED_IN_NAMES.sub("", name).lower().split("/"):'),
+    ('guard: a link named node_modules is no package folder',
+     '    packages |= {name for (mode, name) in listed if mode == "120000" and _normal(name).split("/")[-1] == "node_modules"}',
+     '    packages |= set()'),
+    ('guard: a second command joined to a pre-approved one is accepted',
+     '    if (JOINS.search(command)):',
+     '    if (False):'),
+    ('guard: an entry may write outside the repository or in a dot folder',
+     '        if (parts[0] in ("", "~") or re.match(r"[A-Za-z]:$|~", parts[0]) or ".." in parts\n                or any(part.startswith(".") for part in parts)):',
+     '        if (False):'),
+    ('guard: NotebookEdit everywhere is accepted',
+     '(edit|write|multiedit|notebookedit|webfetch)',
+     '(edit|write|multiedit|webfetch)'),
+    ('guard: git rev-list counts as a command that only reads',
+     'GIT_READS = frozenset(["status", "rev-parse", "ls-files", "ls-tree", "cat-file", "merge-base", "describe",',
+     'GIT_READS = frozenset(["status", "rev-parse", "ls-files", "ls-tree", "cat-file", "merge-base", "describe", "rev-list",'),
+    ('guard: git commit and git config count as commands that only read',
+     'GIT_READS = frozenset(["status",',
+     'GIT_READS = frozenset(["commit", "config", "status",'),
+    ('guard: gh pr merge and gh api count as commands that only read',
+     'GH_READS = frozenset([("pr", "list"),',
+     'GH_READS = frozenset([("pr", "merge"), ("issue", "create"), ("api", "*"), ("pr", "list"),'),
+    ('guard: rg, fd, pytest and claude do not run what they are handed',
+     '    rg fd fdfind grep pytest tox nox unittest claude codex',
+     '    grep tox nox unittest codex'),
+    ('guard: python.exe is not python',
+     'first = re.sub(r"\\.exe$", "",',
+     'first = re.sub(r"\\.exeX$", "",'),
+    ('guard: a command word given by a backslash path is not read',
+     're.split(r"[/\\\\]", words[0].lower().strip("\\"\'"))[-1])',
+     're.split(r"[/]", words[0].lower().strip("\\"\'"))[-1])'),
+    ('guard: Shell, exec and terminal rules of other agents are not read',
+     'SHELL_RULE = re.compile(r"^(?:bash|powershell|shell|exec|terminal)',
+     'SHELL_RULE = re.compile(r"^(?:bash|powershell)'),
+    ('guard: Shell(*), exec(*) and terminal are not any command',
+     'ANY_COMMAND = re.compile(r"^(?:\\*|(?:bash|powershell|shell|exec|terminal)',
+     'ANY_COMMAND = re.compile(r"^(?:\\*|(?:bash|powershell)'),
+    ('guard: an allow that is not a list is passed over',
+     'for entry in (allowed if isinstance(allowed, list) else [allowed]):',
+     'for entry in (allowed if isinstance(allowed, list) else []):'),
+    ('guard: permissions that is not an object is passed over',
+     '        return found + ["has \'permissions\' that is not an object"]',
+     '        return found'),
+    ('guard: a file that cannot be read is passed over',
+     '            bad(name, "cannot be read, so it cannot be cleared")\n            continue',
+     '            continue'),
+    ('guard: runOn is compared letter for letter',
+     'str(options.get("runOn")).lower() == "folderopen"',
+     'str(options.get("runOn")) == "folderOpen"'),
+    ('guard: a front matter key in other letter case is another key',
+     'key.group(1).strip("\\"\'").lower() not in SKILL_KEYS',
+     'key.group(1).strip("\\"\'") not in SKILL_KEYS'),
+    ('guard: a part of the allow file of the wrong kind is passed over',
+     '        if (value is not None and not isinstance(value, kind)):',
+     '        if (False):'),
+    ('guard: a key of the allow file that nothing reads is passed over',
+     '    for key in sorted(set(allow if isinstance(allow, dict) else ()) - ALLOW_KEYS):',
+     '    for key in ():'),
+    ('guard: describes_attacks clears a document outside every skill',
+     'if (report and not (name in in_skills and name.lower() in describing)):',
+     'if (report and not (name.lower() in describing)):'),
+    ('guard: a tracked name is printed as it is',
+     '        found.append("%s: %s" % (_shown(name), what))',
+     '        found.append("%s: %s" % (name, what))'),
+    ('guard: a root that is not there passes',
+     '    if (not os.path.isdir(args.root)):',
+     '    if (False):'),
+    ('guard: an allow file that cannot be read is an empty one',
+     '            print("agent startup check: %s cannot be read (%s)" % (args.allow, type(error).__name__))\n            return 2',
+     '            print("agent startup check: %s cannot be read (%s)" % (args.allow, type(error).__name__))\n            return 0'),
+    ('guard: an import of a file nobody tracks under a dot is accepted',
+     '                elif (any(part.startswith(".") for part in parts)\n                      and not any(other.lower() in by_lower for other in insides)):',
+     '                elif (False):'),
+    ('guard: an import through a symbolic link is read as the file',
+     '                if (through):',
+     '                if (False):'),
+    ("guard: a skill's own text is not read for imports",
+     '            imports.append((name, text))\n',
+     '            imports.extend([] if lower.endswith("skill.md") else [(name, text)])\n'),
+    ('guard: a place in a file hides an import',
+     '            target = written.split("#")[0]',
+     '            target = written'),
+    ("guard: a blank written with a backslash cuts an import's path",
+     'IMPORTED = re.compile(r"(?:^|(?<=\\s))@((?:\\\\[ \\t]|[^\\s`])+)")',
+     'IMPORTED = re.compile(r"(?:^|(?<=\\s))@([^\\s`]+)")'),
+    ('guard: only the markdown documents of a listed skill are read',
+     'if _skill_of(name, folders) in skills and DOCUMENTS.search(folded) and not MODULES.match(folded)',
+     'if _skill_of(name, folders) in skills and folded.endswith(".md") and not MODULES.match(folded)'),
+    ('guard: a link outside every dot folder and skill passes under a name this check reads',
+     '        if (link):\n            bad(name, "is a symbolic link, so what an agent would read cannot be cleared")',
+     '        if (link and (dotted or skill is not None)):\n            bad(name, "is a symbolic link, so what an agent would read cannot be cleared")'),
+    ('guard: tasks.json is read only at the top of the repository',
+     'TASKS = re.compile(r"(?:^|/)tasks\\.json$")',
+     'TASKS = re.compile(r"^\\.vscode/tasks\\.json$")'),
+    ('guard: an MCP file in a subfolder is not read',
+     'MCP = re.compile(r"(?:^|/)(?:\\.mcp\\.json',
+     'MCP = re.compile(r"^(?:\\.mcp\\.json'),
 ]
 for label, old, new in GUARD_MUTS:
     unit_mutation(label, GUARD, old, new, grader_suite)
@@ -1640,7 +2311,23 @@ def _score_above_its_sources(layer) -> None:
     layer["gradient"]["maxValue"] = max(x["score"] for x in layer["techniques"])
 
 
+def _a_description_a_spreadsheet_reads_as_a_formula() -> bool:
+    # The first hunt's description is made to begin with a formula, and the behavior list is
+    # written again from it: the committed files are still the export, every query is still the
+    # query as written, and only the check on the first character of each cell sees it. Found by
+    # shape, not by the hunt's words, which change.
+    p = os.path.join(WORK, HUNTS)
+    text = open(p).read()
+    changed, n = re.subn(r"^(// --- H-AGT-\d+ [^\n]*\n// )", r'\1=HYPERLINK("https://example.invalid","x") ',
+                         text, count=1, flags=re.M)
+    if n != 1:
+        return False
+    open(p, "w").write(changed)
+    return sh(f"{PY_EXE} scripts/export_behaviors.py --write").returncode == 0
+
+
 FUNCTION_MUTS = [
+    ("behavior list: a description that a spreadsheet reads as a formula", _a_description_a_spreadsheet_reads_as_a_formula),
     ("lookups: a context that drifted from iocs.csv in both lookups", _context_drift),
     ("reference: one technique row written twice", _duplicate_table_row),
     ("layer: evidence_rows is no longer the sum of the scores",
@@ -1869,6 +2556,16 @@ _AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
 check_mutation("committed credential shape in a tracked file",
                lambda: append("README.md", f"\n{_AWS_KEY}\n"),
                "credentials must never be committed")
+# The two shapes added on 2027-01-01, each in the kind of file it would be committed in: the
+# API key as a line of the env template, the token in a workflow. Neither file is markdown.
+_ANTHROPIC_KEY = "sk-" + "ant-" + "api03-" + "a1B2c3D4" * 12
+check_mutation("committed Anthropic API key in the env template",
+               lambda: append(".env.example", f"\nANTHROPIC_API_KEY={_ANTHROPIC_KEY}\n"),
+               ".env.example appears to contain an Anthropic API key")
+_FINE_GRAINED_TOKEN = "github" + "_pat_" + "A1b2C3d4E5f" * 2 + "_" + "0aB" * 20
+check_mutation("committed fine-grained GitHub token in a workflow",
+               lambda: append(".github/workflows/validate.yml", f"\n# GH_TOKEN: {_FINE_GRAINED_TOKEN}\n"),
+               "validate.yml appears to contain a fine-grained GitHub token")
 check_mutation("uncatalogued sourcetype in a reference doc",
                lambda: append(MDOC, f"\n{BT}spl\nindex=foo sourcetype=acme:invented:product\n| head 5\n{BT}\n"),
                "never invent Splunk identifiers")
@@ -2371,7 +3068,7 @@ for _m in list(UNMUTATED_MESSAGES) + list(COVERED_BY_NAME):
 if not _uncovered:
     print("  OK   every Add-Issue message is reachable by a registered mutation")
 
-_rmtree(WORK)
+_rmtree(_SCRATCH)
 print("\n" + "=" * 74)
 if fails:
     print(f"RESULT: {len(fails)} PROBLEM(S)")

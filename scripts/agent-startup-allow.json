@@ -1,6 +1,23 @@
 {
   "files": {},
   "mcp_servers": [],
+  "permissions": {
+    ".claude/settings.json": [
+      "PowerShell(git status *)",
+      "PowerShell(git rev-parse *)",
+      "PowerShell(git diff)",
+      "PowerShell(git diff --stat)",
+      "PowerShell(git diff --cached)",
+      "PowerShell(git log --oneline -20)",
+      "PowerShell(gh issue list *)",
+      "PowerShell(gh issue view *)",
+      "PowerShell(gh pr list *)",
+      "PowerShell(pwsh -NoProfile -File .\\scripts\\validate-skill-pack.ps1)"
+    ]
+  },
+  "describes_attacks": [
+    "splunk-sentinel-query-builder/references/agentic-ai-attacks.md"
+  ],
   "skills": {
     "splunk-data-dictionary-builder": [
       "scripts/build_splunk_dictionary.py",

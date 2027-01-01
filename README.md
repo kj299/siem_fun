@@ -286,7 +286,10 @@ read followed by egress). The same list comes in two formats:
 
 - [behaviors.csv](examples/agentic-ai-attacks/behaviors.csv): one row per
   behavior, for a spreadsheet, a ticket queue or a detection backlog. A
-  query cell keeps its line breaks, so read it with a CSV parser.
+  query cell keeps its line breaks, so read it with a CSV parser. In a
+  spreadsheet, import every column as text: a cell that begins with `-`,
+  `@`, `=` or `+` is otherwise read as a formula, and the start of every
+  Splunk window here (`-30d@d`) is such a cell.
 - [behaviors.json](examples/agentic-ai-attacks/behaviors.json): the same
   records with each platform's details nested, plus the five baseline
   searches the Splunk rules depend on, for a script or an agent.
@@ -715,8 +718,10 @@ If you use the Splunk data dictionary helper script, copy [.env.example](.env.ex
 Build a local Splunk data dictionary with:
 
 ```powershell
-python .\splunk-data-dictionary-builder\scripts\build_splunk_dictionary.py --base-url https://splunk.example.com:8089 --token $env:SPLUNK_TOKEN --output .\out\splunk-data-dictionary.json
+python .\splunk-data-dictionary-builder\scripts\build_splunk_dictionary.py --base-url https://splunk.example.com:8089 --output .\out\splunk-data-dictionary.json
 ```
+
+The script takes the token from `SPLUNK_TOKEN`, or the user name and password from `SPLUNK_USERNAME` and `SPLUNK_PASSWORD`, in the environment. Keep them off the command line: an argument, even one the shell fills in from a variable, can be read by every other user of the host while the script runs. The base URL must begin `https://` and hold no user name or password. An `http://` URL is refused unless you add `--allow-http`, and `--no-verify-ssl` turns certificate checking off; each prints a warning and is recorded in the file. A redirect is not followed, so nothing in the file comes from a server other than the one named. A line break at the end of a credential or of the URL is removed, a credential holding any other control character is refused, and a credential the server repeats in an error is replaced in the warning before the file is written.
 
 The script writes one JSON file describing the instance:
 
@@ -725,6 +730,7 @@ The script writes one JSON file describing the instance:
 - `cim_coverage`: which sourcetypes actually feed each data model, queried live from the instance as ground truth that supersedes the static hints
 - `field_samples`: sampled fields, observed types, and example values per index/sourcetype
 - `warnings` and `permission_notes`: gaps that may reflect role permissions rather than true absence
+- `tls_verified`: `true` when the connection was HTTPS with the certificate checked; when it is `false`, nothing proves the file describes the server it names
 
 The coverage pass runs extra `tstats` searches; add `--no-cim-coverage` to skip it on large or slow instances. Pass the JSON, or a relevant excerpt, to the query builder as the internal data dictionary.
 
@@ -870,8 +876,8 @@ the validator's. The first run passed all ten of the fixtures that existed then,
 correction, and that one real
 finding was in a fixture, not a skill: it asserted `index IN (firewall,
 proxy)` and failed an answer that had correctly followed the skill's rule to
-filter per index when the sourcetypes' schemas differ. By 2026-12-30,
-thirty-six runs had found sixteen fixture defects and three gaps in what the
+filter per index when the sourcetypes' schemas differ. By 2027-01-01,
+thirty-seven runs had found sixteen fixture defects and three gaps in what the
 skills say. Details are in
 [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md).
 
@@ -904,7 +910,9 @@ A repository can carry files that an AI agent or an editor acts on as soon as th
 python3 scripts/check_agent_startup.py
 ```
 
-It also refuses a permission to run any command, or to `git push`, without asking. If you add a skill, or a script to one, list it in [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) in the same pull request, or the check fails.
+It works from what may pass, not from a list of bad names. A file in a folder whose name starts with a dot, or whose own name does, must be a kind the check knows (agent settings, a task file, an MCP file), one of the few names that make nothing run (`.gitignore`, `.env.example`), or listed by digest in [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json). A command that agent settings pre-approve must be listed there too, and some are refused even when listed: a shell or an interpreter with anything after it, a `git push`, a `gh` command that can post, every tool of an MCP server, and a git command that can write a file. `git log *` and `git diff *` are of that last kind: both take `--output=<file>`, and written to `.git/config` that file names a command the next `git status` runs. Pre-approve the exact command instead. If you add a skill, or a script to one, list it in the same file in the same pull request, or the check fails.
+
+It also refuses a few kinds of file that replace a command or the check itself without touching either: a Python file named as a module of the standard library (`scripts/argparse.py` would be imported in place of the module by any script started in that folder), a compiled `.pyc`, a file named as a command (`python.cmd`), a folder laid out as a git repository, and a `CLAUDE.md` or skill file that is a Git LFS pointer or not UTF-8, since what an agent reads could then differ from what was checked. A `CLAUDE.md` or a skill may not import (`@path`) a file from outside the repository, through a link, or an untracked one under a dot such as `.env`. The script's opening comment lists everything refused and what the check does not see.
 
 The check reads the tree it is run on; it does not stop a push. A branch rule does that: `main` here takes changes only through a pull request that passes `validate`, `python` and `waf-engines`. A copy of this repository needs its own rule.
 
