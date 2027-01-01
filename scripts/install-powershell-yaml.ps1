@@ -1,8 +1,8 @@
-# Installs the one PowerShell module the validator needs, for the CI jobs that
-# run the validator: the Windows job, every part of the mutation run and every
-# Windows leg of the validator mutations (see
-# .github/workflows/validate.yml). One file, so that the version and the
-# retries are written once however many jobs there are.
+# Installs the one PowerShell module the validator needs, for every job of
+# .github/workflows/validate.yml that runs the validator: windows,
+# linux-environment, mutations and windows-powershell-mutations. One file, so
+# that the version and the retries are written once however many jobs there
+# are.
 #
 #   pwsh -NoProfile -File ./scripts/install-powershell-yaml.ps1
 #

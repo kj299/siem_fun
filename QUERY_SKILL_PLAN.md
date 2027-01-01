@@ -540,9 +540,8 @@ naming any file changed since. A notice, not a failure, on purpose: the fix is
 a model run a pull request's CI cannot perform, and a check that blocks every content edit
 until someone finds a credential gets routed around rather than obeyed.
 
-Hashes are of LF-normalised bytes, because the validator runs on a CRLF
-checkout; without that every file would read as changed on the only platform
-that runs it.
+Hashes are of LF-normalised bytes, because the validator also runs on a CRLF
+checkout; without that every file would read as changed on Windows.
 
 Two review findings on the shipped version, both about a check that accepted
 too much. The recorder wrote a marker for any non-empty `--result`, so a
@@ -1711,7 +1710,7 @@ harness, which ran its 699 mutations one after another on windows-latest in
 minutes 41 seconds, every mutation caught), so most of the time was the
 platform: 2.8 times as long for the same list.
 
-The mutations now run on ubuntu-latest, in three jobs. `mutation-check.py
+The mutations now run on ubuntu-latest, in three jobs (four since later that day). `mutation-check.py
 --part I/K` runs the mutations whose place in the order they are written in,
 counted from 0, leaves I when divided by K, and `--jobs N` runs a part in N
 processes, each with its own scratch copy. The three parts, two processes
@@ -1751,17 +1750,19 @@ failure. The test of the mutations job had read the command from the words
 had no time limit of its own, and has ten minutes now.
 
 The first draft of the split had every mutation on Linux, and two reviews
-named the one thing that lost: the validator runs in CI on Windows only,
-three of its checks have been silent there, and nothing showed any longer
-that each check fires under Windows. A third job restores exactly that.
-`windows-validator-mutations` runs the validator mutations alone
-(`--validator`: the 67 checks and 4 freshness notices, about a tenth of the
-list) on windows-latest, in the same three parts by the same rule, so that a
-mutation is in the same part on both platforms, and `validate` needs it. A
-restricted part counts what it ran against the validator mutations its places
-give it, says how many there are and how many it owes, and fails if it owes
-none; a test reads `--list` and shows that the restricted parts own every
-check and notice once and nothing else, for several numbers of parts.
+named the one thing that lost: three of the validator's checks have been
+silent on Windows while Linux was green, and nothing showed any longer
+that each check fires under Windows. A third job restored exactly that. It
+was named `windows-validator-mutations` then and ran the validator mutations
+alone (a choice called `--validator` then: the 67 checks and 4 freshness
+notices, about a tenth of the list) on windows-latest, in the same three
+parts by the same rule, so that a mutation is in the same part on both
+platforms, and `validate` needs it. A restricted part counts what it ran
+against the mutations its places give it, says how many there are and how
+many it owes, and fails if it owes none; a test reads `--list` and shows that
+the restricted parts own every check and notice once and nothing else, for
+several numbers of parts. (The job, the choice and the number of parts all
+changed later the same day: see the end of this section.)
 
 None of it could be run on Windows first, so every line a restricted run
 executes was read for what differs there. Found and changed: the pipe from a
@@ -1802,11 +1803,11 @@ stayed caught. Three mutations now stand behind it (a checkout with options
 of its own, and a setting of git's for line ends handed to the legs and to
 the `windows` job), each caught by that assertion and by nothing else.
 
-What is still not shown: that each unit mutation is caught by a test that
-runs on Windows. Those include the mutations of the validator's own code that
-its PowerShell suite judges (29, and the shared corpus emptied for the
+What that left not shown: that each unit mutation is caught by a test that
+runs on Windows. Those included the mutations of the validator's own code
+that its PowerShell suite judges (29, and the shared corpus emptied for the
 PowerShell reader), which ran on Windows with everything else until
-2027-01-01: `--validator` takes the mutations the validator must report, not
+2027-01-01: the choice took the mutations the validator must report, not
 the mutations of the validator. The tests themselves pass there at baseline. The validator
 mutations run under both line endings on every platform. The first serial
 run made here, on a fresh clone, stopped at its baseline with the validator
@@ -1816,6 +1817,78 @@ second program at work on the machine had copied a folder of its own into
 that clone for about a minute while the baseline ran. It is why a red
 baseline now prints what the red command printed, and why the baseline is run
 again after the mutations.
+
+Later on 2027-01-01 the owner asked for those 30 back on Windows, and for
+whatever the Linux jobs lacked in the same way. Three things changed.
+
+The Windows legs run every mutation that is judged by running PowerShell, and
+the choice is a rule. What judges a mutation is recorded on it where it is
+registered: the validator for a check and a notice, and for a unit mutation
+the suite its registration names, from a table of the four suites that says
+of each whether it runs PowerShell (a suite missing from the table raises
+where it is named). `--powershell` takes the mutations whose judge does, and
+`--list` prints the judge. Read from the registry, that is 101 of the 823
+there are now: the 71 the validator must report and the 30 its suite must catch, and no others; no
+test of `scripts/tests` starts PowerShell. One text mutation of the
+validator's own file is not among them, because a Python test judges it (the
+version in the install hint). The old name, `--validator`, is refused, and
+the job is `windows-powershell-mutations`. The guards hold for the wider set:
+a restricted run says how many mutations of each group are registered and
+how many it owes, and is refused before it runs when it owes none, when a
+group that is registered has none in the choice, when the choice is not
+exactly the groups it names, or when the validator's are not the ones written
+under section `[C]`; a restricted part fails on a mutation not run, run twice
+or not its own; and a test reads `--list` and shows, for 1, 2, 3, 5 and 4
+parts, that the restricted parts own each of the 101 once and nothing else,
+with each group found by a second road.
+
+The harness's environment section runs on Linux too, in a job of its own,
+`linux-environment`, which `validate` needs. Worked out first, as a table of
+what the harness does against the platform CI ran it on: the baseline, every
+kind of mutation and the coverage section all ran on Linux already, and the
+environment section was the one thing that ran on Windows alone. A job and
+not a step of the `mutations` legs, where it would run once in every leg and
+lengthen the jobs the workflow waits longest for. No macOS job was added:
+nobody asked for a third platform. It would take that job's steps on a macOS
+runner and one more name in the gate, and would show a third combination and
+no new condition: a file system that does not tell two cases of a name apart,
+as on Windows, with the line feeds and the POSIX shell of Linux.
+
+The parts went from three to four, in both jobs. The Windows legs had run by
+then (pull request 122): 5 min 24 s, 5 min 57 s and 7 min 8 s, against an
+estimate of 4, and 7 min 43 s for the workflow. Their logs show why the
+estimate was low: four processes there ran the validator mutations at 7.5 to
+9.8 s each, which is what one process takes, and the baseline again in the
+four at once took 78 to 109 s. The `windows` job ran the PowerShell suite in
+under 2 s as a step, so a suite mutation (the suite once and three commands
+of git) is put at 3 to 5 s of that runner's work, and ten more a leg at 30 to
+50 s: the slowest leg of three would have been 7 min 40 s to 8 minutes, and
+the slowest job of the workflow. In four parts a Windows leg owes 17 or 18 of
+the validator's and 7 or 8 of the suite's, and a Linux leg 205 or 206
+mutations where it had 262. On the first run the Windows legs took 4 min 44 s
+to 6 min 20 s, the Linux legs 4 min 34 s to 5 min 34 s, and the workflow
+6 min 24 s.
+
+Nothing of it could be run on Windows first. What a suite mutation executes
+was read instead: the 30 and their list are byte for byte what ran on
+Windows in one process on the last push of pull request 119, where that
+job's log shows all 30 caught, and the suite already runs four at once there
+in each leg's second baseline. What is new is a unit mutation in a worker,
+which puts the tree back with git between mutations. One thing was changed:
+only the lines of `git status` were read there, and a status that could not
+be asked prints none, as a clean tree does, so a git command that failed now
+rebuilds the copy. A review then found three things no test held: that a
+worker process obeys the choice (the rewritten test asked only a part whose
+two mutations are both PowerShell's), that a run in several processes is
+refused, counted and held to section `[E]` as one in a single process is, and
+that the Linux jobs check out the commit their run was started for. A third
+review found four more ways for a job to test another tree, none of them new:
+a `run:` step that calls git, a step written in braces, which the tests'
+readers do not see, git settings in a job's `env:`, and the trigger
+`pull_request_target`, which checks out the base branch. Each has a test and
+a mutation now. The harness has 18 more mutations of itself and 20 more of
+the workflow for all of this, 823 where it had 785; the 12 whose labels named
+the old choice stand under new labels, each putting back the defect it did.
 
 ## For your own environment
 

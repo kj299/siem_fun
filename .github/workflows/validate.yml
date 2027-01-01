@@ -26,15 +26,16 @@ permissions:
 #
 # The branch rule on main requires the checks named `validate`, `python` and
 # `waf-engines`. `validate` is the gate below: it runs nothing itself and
-# fails unless the Windows job, every part of the mutation run and every
-# Windows leg of the validator mutations succeeded.
+# fails unless the Windows job, the Linux run of the environment section,
+# every part of the mutation run and every Windows leg of the mutations that
+# PowerShell judges succeeded.
 jobs:
   # What only Windows shows: the checkout with CRLF line ends, the validator
   # and its unit tests under Windows PowerShell paths and encodings, and the
   # Python suites started from a Windows shell. Until 2027-01-01 this job also
   # ran every mutation, one after another, and took 97 minutes doing it; the
-  # mutations run in the `mutations` job now, on Linux, in parts, and the
-  # validator's own run once more on Windows in `windows-validator-mutations`.
+  # mutations run in the `mutations` job now, on Linux, in parts, and the ones
+  # PowerShell judges run once more on Windows in `windows-powershell-mutations`.
   windows:
     runs-on: windows-latest
     # Minutes of work. A step that never ends should not hold a runner for the
@@ -70,6 +71,33 @@ jobs:
         shell: pwsh
         run: python scripts/tests/mutation-check.py --environment
 
+  # The same environment section on Linux. Until 2027-01-01 it ran in CI on
+  # Windows only, and every other thing the harness does ran on Linux: the
+  # cases make their own line ends, byte order mark, file name and relative
+  # root, so what they show of the validator on Linux was shown by nothing
+  # but a local run. A job of its own and not a step of the `mutations` legs:
+  # there it would run once in every leg, and add its minute to the jobs the
+  # workflow already waits longest for. Set up as those legs are.
+  linux-environment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # As the other jobs install it.
+      - name: Install powershell-yaml
+        shell: pwsh
+        run: ./scripts/install-powershell-yaml.ps1
+
+      - name: Run every suite at baseline and the harness's environment section, on Linux
+        run: python scripts/tests/mutation-check.py --environment
+
   # Proves the REGRESSION tests actually catch their bugs and that every
   # validator check fires. Without this the harness would sit in the repo
   # unrun, which is the failure mode it exists to prevent.
@@ -79,8 +107,10 @@ jobs:
   # list, counted from 0, leaves when divided by the number of parts; each part
   # counts what it ran against that rule and fails on a difference, and a test
   # in scripts/tests holds the list below to the number in the command, and
-  # both to the Windows legs of the validator mutations further down. To change
-  # the number of parts, change the list and the command in both jobs.
+  # both to the Windows legs further down. To change the number of parts,
+  # change the list and the command in both jobs. Four since 2027-01-01, when
+  # the Windows legs took on the 30 mutations the PowerShell suite judges and
+  # three parts would have put the slowest of them at about eight minutes.
   #
   # fail-fast is off so that one red part does not cancel the others: each
   # part's log then says which of its own mutations were missed.
@@ -90,7 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
+        part: [0, 1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,32 +137,37 @@ jobs:
       # --jobs auto: one process for each core the runner reports, which the
       # run prints. Each has its own scratch copy of the repository.
       - name: Mutation-check the suites and the validator's checks, one part
-        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/3 --jobs auto
+        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/4 --jobs auto
 
-  # The validator runs in CI on Windows and nowhere else, and three of its
-  # checks have been silent there while every run on Linux was green. With
-  # every mutation on Linux, nothing showed any longer that each check fires
-  # under Windows. These legs show it again: the validator mutations alone
-  # (--validator: the checks and the freshness notices of section [C], about a
-  # tenth of the list), in the same parts as the `mutations` job and by the
-  # same rule, so that the part a mutation is in does not depend on the
-  # platform. Each leg says how many validator mutations there are and how
-  # many are its own, counts what ran against that, and fails if it owes none.
-  # A test in scripts/tests holds this list of parts to the number in the
-  # command and that number to the one the `mutations` job names.
+  # The validator and its own test suite are PowerShell. Both platforms run
+  # them here, but three of the validator's checks have been silent on Windows
+  # while every run on Linux was green. With every mutation on Linux,
+  # nothing showed any longer that each check fires under Windows, or that the
+  # suite's tests catch there what they are for. These legs show both: the
+  # mutations that are judged by running PowerShell and no others
+  # (--powershell: the checks and the freshness notices of section [C], which
+  # the validator must report, and the mutations of the validator's own code
+  # that its suite must catch, about an eighth of the list), in the same parts
+  # as the `mutations` job and by the same rule, so that the part a mutation is
+  # in does not depend on the platform. What judges a mutation is recorded on
+  # it where it is registered. Each leg says how many there are of each group
+  # and how many are its own, counts what ran against that, and fails if it
+  # owes none or if a group is missing from the choice altogether. A test in
+  # scripts/tests holds this list of parts to the number in the command and
+  # that number to the one the `mutations` job names.
   #
   # Set up as the `windows` job is: the runner's own Python, the module by the
   # same script, and the checkout as git makes it on Windows (CRLF line ends;
-  # neither job sets an option of git). The unit mutations are not run here,
-  # those of the validator's own code that its PowerShell suite judges among
-  # them: that a test which catches one also runs on Windows is not shown by CI.
-  windows-validator-mutations:
+  # neither job sets an option of git). The other unit mutations are not run
+  # here: that a Python test which catches one also runs on Windows is not
+  # shown by CI.
+  windows-powershell-mutations:
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
+        part: [0, 1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -142,9 +177,9 @@ jobs:
         shell: pwsh
         run: ./scripts/install-powershell-yaml.ps1
 
-      - name: Mutation-check the validator's checks under Windows, one part
+      - name: Mutation-check what PowerShell judges under Windows, one part
         shell: pwsh
-        run: python scripts/tests/mutation-check.py --validator --part ${{ matrix.part }}/3 --jobs auto
+        run: python scripts/tests/mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto
 
   # The check the branch rule asks for. always(), because a job that needs
   # another and has no `if` is skipped when that one fails, and by GitHub's
@@ -157,7 +192,7 @@ jobs:
   # `needs`; a test in scripts/tests fails on one that is in neither this list
   # nor the branch rule.
   validate:
-    needs: [windows, mutations, windows-validator-mutations]
+    needs: [windows, linux-environment, mutations, windows-powershell-mutations]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

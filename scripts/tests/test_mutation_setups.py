@@ -28,11 +28,15 @@ baseline stops a part, the coverage section is held over everything registered, 
 dies or says less than it was asked fails the run that started it. Those tests list the registry
 (`--list`, which runs nothing) or lift a function out of the file and run it over stand-ins.
 
-It can also leave out every mutation that is not one of the validator's (--validator), which is how CI
-runs the parts a second time on Windows, where the validator itself runs. The same tests hold that the
-restricted parts own every validator mutation once and nothing else, that a restricted run counts what
-it ran against that, that one which owes nothing fails, and what a run in several processes needs
-where the machine's encoding is not UTF-8 and a file another program holds cannot be removed.
+It can also leave out every mutation that is not judged by running PowerShell (--powershell), which is
+how CI runs the parts a second time on Windows, where checks of the validator have been silent while
+Linux was green. What judges a
+mutation is recorded on it when it is registered. The same tests hold that record, that the restricted
+parts own every mutation the validator or its suite judges once and nothing else, that a restricted run
+says how many of each group there are and counts what it ran against its share, that one which owes
+nothing or whose choice lacks a whole group fails, that the choice's old name (--validator) is refused,
+and what a run in several processes needs where the machine's encoding is not UTF-8 and a file another
+program holds cannot be removed.
 """
 import __future__
 import argparse
@@ -57,6 +61,11 @@ from unittest import mock
 
 ROOT =pathlib.Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "scripts" / "tests" / "mutation-check.py"
+
+
+def a_judge(name="scripts-tests", powershell=False):
+    """A stand-in for the harness's Judge: what a mutation records of what judges it."""
+    return argparse.Namespace(name=name, powershell=powershell)
 
 
 def read_mutations(source):
@@ -417,17 +426,18 @@ class HarnessTests(unittest.TestCase):
         return scope
 
     def _listed(self, *arguments):
-        """What `--list` prints, as (place, part, section, kind, label). It runs no mutation."""
+        """What `--list` prints, as (place, part, section, kind, judge, label). It runs no mutation."""
         done = subprocess.run([sys.executable, str(HARNESS), "--list", *arguments], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr[-400:])
         rows = [line.split("\t") for line in done.stdout.splitlines()]
-        return [(int(place), part, section, kind, label) for (place, part, section, kind, label) in rows]
+        self.assertEqual({len(row) for row in rows}, {6}, "a line of --list is place, part, section, kind, judge and label")
+        return [(int(place), part, section, kind, judge, label) for (place, part, section, kind, judge, label) in rows]
 
     def _parts_in_ci(self):
         """The number of parts CI runs the mutations in: once whole, on Linux, and once more with the
-        validator mutations alone, on Windows. Both name the same number."""
-        found = re.findall(r"mutation-check\.py( --validator)? --part \S+ \S+ \S+/(\d+) ", (ROOT / ".github" / "workflows" / "validate.yml").read_text())
-        self.assertEqual(sorted(restricted for (restricted, _) in found), ["", " --validator"],
+        mutations PowerShell judges alone, on Windows. Both name the same number."""
+        found = re.findall(r"mutation-check\.py( --\w+)? --part \S+ \S+ \S+/(\d+) ", (ROOT / ".github" / "workflows" / "validate.yml").read_text())
+        self.assertEqual(sorted(restricted for (restricted, _) in found), ["", " --powershell"],
                          "validate.yml runs the harness in parts in two places, one of them restricted")
         self.assertEqual(len({parts for (_, parts) in found}), 1, found)
         return int(found[0][1])
@@ -438,13 +448,13 @@ class HarnessTests(unittest.TestCase):
         places = [row[0] for row in whole]
         self.assertEqual(places, list(range(len(whole))))
         self.assertGreater(len(whole), 690)
-        labels = [row[4] for row in whole]
+        labels = [row[5] for row in whole]
         self.assertEqual(len(labels), len(set(labels)), "a label is how a result is told from another across parts")
         self.assertEqual({row[2] for row in whole}, {"B", "C"})
         # The list the harness would run and the list this module reads out of its source agree on every
         # text mutation: neither reads a harness the other does not.
         (read, _) = read_mutations(HARNESS.read_text())
-        self.assertEqual(sorted(mutation[1] for mutation in read), sorted(row[4] for row in whole if row[3] in ("text", "pattern")))
+        self.assertEqual(sorted(mutation[1] for mutation in read), sorted(row[5] for row in whole if row[3] in ("text", "pattern")))
         self.assertGreater(len([row for row in whole if row[3] == "check"]), 60)
 
         for parts in sorted({2, 3, 5, self._parts_in_ci()}):
@@ -495,14 +505,17 @@ class HarnessTests(unittest.TestCase):
     LISTS = ("PY_MUTS", "PS_MUTS", "GRADER_MUTS", "RECORDER_MUTS", "RUNNER_MUTS", "EXPORT_MUTS", "WAF_MUTS",
              "DETECTION_MUTS", "SWEEP_MUTS", "GUARD_MUTS", "ASSET_MUTS", "FUNCTION_MUTS")
 
-    def _main(self, arguments, run=None, total=7, labels=None, kinds=None, sections=None):
+    def _main(self, arguments, run=None, total=7, labels=None, kinds=None, sections=None, judges=None):
         """The harness's main() over stand-ins for everything that takes time: `total` mutations that are
         never run, a baseline, a run of the mutations (`run`, handed the ones main() chose, returns what
         it says ran) and the two sections after it. Returns (exit code, what was called in order, what was
         printed, the failures).
 
         Every mutation is a text mutation of section [B] unless `kinds` gives its place another kind; a
-        check or a notice is then of section [C], as in the harness, unless `sections` says otherwise."""
+        check or a notice is then of section [C], as in the harness, unless `sections` says otherwise.
+        What judges it is recorded as the harness records it: the validator for a check and a notice, which
+        is PowerShell, and a suite of scripts/tests for the rest, which is not. `judges` gives a place
+        another judge: "powershell-suite", which is PowerShell too, or (name, whether it is PowerShell)."""
         calls = []
         scope = dict.fromkeys(self.LISTS, [])
         scope.update({"argparse": argparse, "os": os, "re": re, "sys": sys, "time": time,
@@ -512,12 +525,18 @@ class HarnessTests(unittest.TestCase):
                       "coverage_section": lambda owned, ran: calls.append(("coverage", [m.index for m in owned], sorted(ran))),
                       "worker": lambda owned, number, of: calls.append(("worker", [m.index for m in owned], number, of))})
         self._lifted(("main", "part_of", "share_of", "share_problems", "_a_part", "_a_number_of_jobs", "Mutation",
-                      "validator_places", "restriction_problems", "VALIDATOR_KINDS", "VALIDATOR_SECTION"), scope)
+                      "powershell_places", "restriction_problems", "restriction_statement", "POWERSHELL_GROUPS",
+                      "VALIDATOR_SECTION"), scope)
         # What main() does to its output first is tested by itself, over a stream that can refuse.
         scope["_print_whatever_it_holds"] = lambda: None
-        (kinds, sections) = (kinds or {}, sections or {})
+        (kinds, sections, judges) = (kinds or {}, sections or {}, judges or {})
+
+        def judge(place):
+            said = judges.get(place, "validator" if kinds.get(place) in ("check", "notice") else "scripts-tests")
+            return a_judge(*(said if isinstance(said, tuple) else (said, said in ("validator", "powershell-suite"))))
+
         scope["MUTATIONS"] = [scope["Mutation"](place, sections.get(place, "C" if kinds.get(place) in ("check", "notice") else "B"),
-                                                kinds.get(place, "text"), (labels or {}).get(place, "m%d" % place), None)
+                                                kinds.get(place, "text"), judge(place), (labels or {}).get(place, "m%d" % place), None)
                               for place in range(total)]
 
         def run_mutations(owned, jobs, passed_on):
@@ -541,14 +560,22 @@ class HarnessTests(unittest.TestCase):
 
         # REGRESSION in waiting: a run that ran less than its share. Here the run hands back one fewer than
         # it was given, then nothing, then one twice, then one that is another part's.
+        # In one process and in several: every leg in CI runs in several (--jobs auto), and until a review
+        # on 2027-01-01 each of these was asked of one process only, so a count that was left out where
+        # there are workers passed every test.
         for run in (lambda owned: [m.index for m in owned][:-1], lambda owned: [],
                     lambda owned: [m.index for m in owned] * 2, lambda owned: [m.index for m in owned] + [0]):
-            (code, _, printed, fails) = self._main(["--part", "1/3"], run)
-            self.assertEqual(code, 1, printed)
-            self.assertEqual(len(fails), 1, fails)
-            self.assertIn("part 1 of 3 ", fails[0])
-            self.assertIn("*** SHARE ***", printed)
-            self.assertNotIn("caught", printed)
+            for processes in self.PROCESSES:
+                (code, _, printed, fails) = self._main(["--part", "1/3"] + processes, run)
+                self.assertEqual(code, 1, printed)
+                self.assertEqual(len(fails), 1, fails)
+                self.assertIn("part 1 of 3 ", fails[0])
+                self.assertIn("*** SHARE ***", printed)
+                self.assertNotIn("caught", printed)
+
+    # A run in one process, and in several as every leg in CI is run. What main() does before and after
+    # the mutations must not depend on which.
+    PROCESSES = ([], ["--jobs", "3"])
 
     def test_every_section_runs_with_no_argument_and_the_environment_section_alone_when_asked(self):
         (code, calls, printed, _) = self._main([])
@@ -565,14 +592,17 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(calls, ["fresh", "baseline", "environment"])
         self.assertIn("no mutation was run", printed)
         # It is not a way to run a part without saying so.
-        for extra in (["--part", "0/2"], ["--list"], ["--validator"]):
+        for extra in (["--part", "0/2"], ["--list"], ["--powershell"]):
             with self.assertRaises(SystemExit):
                 self._main(["--environment"] + extra)
 
     def test_the_number_of_processes_is_the_one_asked_for_or_one_for_each_core(self):
         for (given, jobs) in ((["--jobs", "3"], 3), (["--jobs", "auto"], os.cpu_count() or 1), ([], 1)):
-            (_, calls, _, _) = self._main(["--part", "0/2"] + given)
-            self.assertEqual(calls[2], ("mutations", [0, 2, 4, 6], jobs, ["--part=0/2"]))
+            (code, calls, printed, _) = self._main(["--part", "0/2"] + given)
+            # Everything a part is made of, however many processes run its mutations: the baseline before
+            # them and section [E] after. Only the run of the mutations was read here until 2027-01-01.
+            self.assertEqual((code, calls), (0, ["fresh", "baseline", ("mutations", [0, 2, 4, 6], jobs, ["--part=0/2"]),
+                                                 ("coverage", [0, 2, 4, 6], [0, 2, 4, 6])]), printed)
         for given in ("0", "-2", "many", ""):
             with self.assertRaises(SystemExit):
                 self._main(["--jobs", given])
@@ -684,8 +714,10 @@ class HarnessTests(unittest.TestCase):
             scope = {"re": re, "os": os, "REPO": folder, "VAL": "v.ps1", "fails": [], "COVERED_BY_NAME": {}, "UNMUTATED_MESSAGES": {}}
             self._lifted(("coverage_problems", "coverage_section", "Mutation"), scope)
             Mutation = scope["Mutation"]
-            scope["MUTATIONS"] = [Mutation(0, "C", "check", "a", None, "alpha is missing"), Mutation(1, "B", "text", "t", None),
-                                  Mutation(2, "C", "check", "b", None, "beta names the helper"), Mutation(3, "C", "notice", "n", None)]
+            (validator, suite) = (a_judge("validator", True), a_judge())
+            scope["MUTATIONS"] = [Mutation(0, "C", "check", validator, "a", None, "alpha is missing"), Mutation(1, "B", "text", suite, "t", None),
+                                  Mutation(2, "C", "check", validator, "b", None, "beta names the helper"),
+                                  Mutation(3, "C", "notice", validator, "n", None)]
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
                 # A part that owns one of the two checks, and a part that owns neither.
@@ -712,7 +744,7 @@ class HarnessTests(unittest.TestCase):
                 ran.append(place)
                 print("  CAUGHT  m%d" % place)
                 return "CAUGHT"
-            return scope["Mutation"](place, "B", "text", "m%d" % place, run)
+            return scope["Mutation"](place, "B", "text", a_judge(), "m%d" % place, run)
 
         mutations = [mutation(place) for place in range(5)]
         scope["SCRIPT"] = ["\n[B] FIRST"] + mutations[:3] + ["  a note", "\n[C] SECOND"] + mutations[3:]
@@ -860,7 +892,7 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
                 if verdict != "CAUGHT":
                     scope["fails"].append("m%d" % place)
                 return verdict
-            return scope["Mutation"](place, "B", "text", "m%d" % place, run)
+            return scope["Mutation"](place, "B", "text", a_judge(), "m%d" % place, run)
 
         def again():
             print("  validator      : FAILED")
@@ -957,19 +989,34 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
         # A breaker that changed nothing.
         self.assertEqual(verdict(named, named, changes=False), ("SETUP-FAIL", ["setup: label"]))
 
-    def test_each_kind_of_mutation_is_put_on_the_list_once_and_runs_what_it_names(self):
-        ran = []
+    def _registry(self, ran):
+        """The harness's registering functions, lifted out of it over stand-ins for the four suites and for
+        what running a mutation does. Returns the scope, whose MUTATIONS and SCRIPT start empty."""
         scope = {"MUTATIONS": [], "SCRIPT": [], "_current_section": ["B"], "CORPUS": "corpus.json",
+                 "_empty_the_corpus": lambda: ran.append("emptied the corpus"),
                  "edit": lambda path, old, new: ran.append(("edit", path, old, new)) or True,
                  "edit_pattern": lambda path, pattern, new: ran.append(("pattern", path, pattern, new)) or True,
                  "_suite_mutation": lambda label, breaker, suite, path: (breaker(), ran.append(("suite", label, suite, path)), "CAUGHT")[2],
                  "_validator_mutation": lambda label, breaker, expect_text, must_pass:
                      (ran.append(("validator", label, breaker, expect_text, must_pass)), "CAUGHT")[1]}
-        self._lifted(("Mutation", "section", "note", "_register", "unit_mutation", "pattern_mutation", "function_mutation",
-                      "check_mutation", "check_notice"), scope)
-        scope["unit_mutation"]("a", "f.py", "old", "new", "suite-a")
-        scope["pattern_mutation"]("b", "g.yml", "pat", "new", "suite-b")
-        scope["function_mutation"]("c", lambda: ran.append("broke c") or True, "suite-c")
+        # The suites, by the names the harness gives them: what a registration names is one of these.
+        scope.update({name: (lambda path=None, name=name: name) for name in self.SUITES})
+        return self._lifted(("Mutation", "section", "note", "_register", "unit_mutation", "pattern_mutation", "function_mutation",
+                             "corpus_mutation", "check_mutation", "check_notice", "Judge", "VALIDATOR_JUDGE", "SUITE_JUDGES",
+                             "judged_by"), scope)
+
+    # The four suites a unit mutation may name, with what each is recorded as and whether running it runs
+    # PowerShell. Written here and not read from the harness: the harness's table is what is under test.
+    SUITES = {"ps_suite": ("powershell-suite", True), "py_suite": ("builder-suite", False),
+              "grader_suite": ("scripts-tests", False), "count_suite": ("text-count", False)}
+
+    def test_each_kind_of_mutation_is_put_on_the_list_once_and_runs_what_it_names(self):
+        ran = []
+        scope = self._registry(ran)
+        (suite_a, suite_b, suite_c) = (scope["grader_suite"], scope["py_suite"], scope["ps_suite"])
+        scope["unit_mutation"]("a", "f.py", "old", "new", suite_a)
+        scope["pattern_mutation"]("b", "g.yml", "pat", "new", suite_b)
+        scope["function_mutation"]("c", lambda: ran.append("broke c") or True, suite_c)
         scope["section"]("C", "[C] CHECKS")
         scope["note"]("  a note")
         scope["check_mutation"]("d", "breaker-d", "d is missing")
@@ -982,11 +1029,56 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
         # Nothing ran where it was written.
         self.assertEqual(ran, [])
         self.assertEqual([m.run() for m in listed], ["CAUGHT"] * 5)
-        self.assertEqual(ran, [("edit", "f.py", "old", "new"), ("suite", "a", "suite-a", "f.py"),
-                               ("pattern", "g.yml", "pat", "new"), ("suite", "b", "suite-b", "g.yml"),
-                               "broke c", ("suite", "c", "suite-c", None),
+        self.assertEqual(ran, [("edit", "f.py", "old", "new"), ("suite", "a", suite_a, "f.py"),
+                               ("pattern", "g.yml", "pat", "new"), ("suite", "b", suite_b, "g.yml"),
+                               "broke c", ("suite", "c", suite_c, None),
                                ("validator", "d", "breaker-d", "d is missing", False),
                                ("validator", "e", "breaker-e", "e is stale", True)])
+
+    def test_what_judges_a_mutation_is_recorded_when_it_is_registered(self):
+        """Which mutations run a second time on Windows is decided by what judges each: the validator and
+        its own suite are PowerShell, and can go quiet on Windows alone. That is recorded on the mutation by the
+        function that registers it, from the suite it was handed, and not worked out from a label or from
+        the list the mutation stands in: a label can be reworded and a list renamed."""
+        ran = []
+        scope = self._registry(ran)
+        # Every way of registering, with each suite it can be handed.
+        for (name, (judge, powershell)) in self.SUITES.items():
+            before = len(scope["MUTATIONS"])
+            scope["unit_mutation"]("text by " + name, "f.py", "old", "new", scope[name])
+            scope["pattern_mutation"]("pattern by " + name, "f.py", "pat", "new", scope[name])
+            scope["function_mutation"]("function by " + name, lambda: True, scope[name])
+            scope["corpus_mutation"]("corpus by " + name, scope[name])
+            added = scope["MUTATIONS"][before:]
+            self.assertEqual([(m.kind, m.judge, m.powershell) for m in added],
+                             [(kind, judge, powershell) for kind in ("text", "pattern", "function", "function")], name)
+            # And the suite that is recorded is the one that is run.
+            self.assertEqual([m.run() for m in added], ["CAUGHT"] * 4)
+            self.assertEqual([entry[2] for entry in ran if isinstance(entry, tuple) and entry[0] == "suite"][-4:], [scope[name]] * 4)
+        # The validator judges a check and a notice, and it is PowerShell.
+        scope["check_mutation"]("a check", "breaker", "x is missing")
+        scope["check_notice"]("a notice", "breaker", "x is stale")
+        self.assertEqual([(m.kind, m.judge, m.powershell) for m in scope["MUTATIONS"][-2:]],
+                         [("check", "validator", True), ("notice", "validator", True)])
+        # The names are told apart, and only the two that are PowerShell are marked so.
+        judges = {m.judge: m.powershell for m in scope["MUTATIONS"]}
+        self.assertEqual(judges, {"validator": True, "powershell-suite": True, "builder-suite": False,
+                                  "scripts-tests": False, "text-count": False})
+        # A suite the harness has not been told about registers nothing: the line that names it raises,
+        # where the old way would have left its mutations out of the Windows legs without a word.
+        count = len(scope["MUTATIONS"])
+        for register in (lambda suite: scope["unit_mutation"]("u", "f.py", "old", "new", suite),
+                         lambda suite: scope["pattern_mutation"]("p", "f.py", "pat", "new", suite),
+                         lambda suite: scope["function_mutation"]("f", lambda: True, suite),
+                         lambda suite: scope["corpus_mutation"]("c", suite)):
+            with self.assertRaises(KeyError):
+                register(lambda path=None: "FAILED")
+        self.assertEqual(len(scope["MUTATIONS"]), count)
+        # The harness's own table names the four suites it defines, each once, and nothing else.
+        table = self.assigned["SUITE_JUDGES"]
+        self.assertEqual(sorted(key.id for key in table.keys), sorted(self.SUITES))
+        defined = {node.name for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name.endswith("_suite")}
+        self.assertEqual(defined, set(self.SUITES), "a suite the harness defines and its table of judges does not name")
 
     def _environment(self, validator, clock=time):
         """The harness's environment section over a folder of two documents and a stand-in validator, which
@@ -1045,131 +1137,256 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
         (fails, counted, _) = self._environment(careful, Slow)
         self.assertEqual((fails, counted), (["validator runtime regression"], 7))
 
-    # ---- The validator mutations alone (--validator), which is how the parts run a second time on
-    # Windows, and what a run in several processes needs there. The validator runs in CI on Windows only,
-    # and until these legs nothing showed any longer that each of its checks fires there. ----
+    # ---- The mutations PowerShell judges, alone (--powershell), which is how the parts run a second time
+    # on Windows, and what a run in several processes needs there. The validator and its own suite pass on
+    # Windows at baseline; until these legs nothing showed any longer that each check fires there, and until
+    # they took on the suite's mutations nothing showed that the suite's tests catch there what they are for. ----
 
-    # Written here and not read from the harness: what the restriction must pick is said from outside it.
+    # Written here and not read from the harness: what the choice must pick is said from outside it.
     VALIDATORS = ("check", "notice")
+    POWERSHELL = ("validator", "powershell-suite")
+    EVERY_JUDGE = ("validator", "powershell-suite", "builder-suite", "scripts-tests", "text-count")
+    SUITE_LIST = "PS_MUTS"
+    CORPUS_FOR_POWERSHELL = "corpus: gutted case lists fail the powershell reader"
 
-    def test_the_validator_mutations_alone_are_every_check_and_notice_once_over_the_parts(self):
-        """The restricted parts between them own every mutation of kind check or notice exactly once and
-        nothing else. A restriction that picked nothing, or the checks without the notices, would leave a
-        Windows leg green with those mutations run nowhere on Windows."""
+    def test_the_mutations_powershell_judges_are_owned_once_over_the_restricted_parts_and_nothing_else_is(self):
+        """The restricted parts between them own every mutation that the validator or its PowerShell suite
+        judges exactly once and nothing else. A choice that picked nothing, the checks without the notices,
+        or the validator's without the suite's, would leave a Windows leg green with those mutations run
+        nowhere on Windows."""
         whole = self._listed()
-        wanted = [row for row in whole if row[3] in self.VALIDATORS]
-        self.assertGreater(len(wanted), 60)
+        self.assertEqual({row[4] for row in whole}, set(self.EVERY_JUDGE), "a judge this test has not been told about")
+        by_validator = [row for row in whole if row[4] == "validator"]
+        by_suite = [row for row in whole if row[4] == "powershell-suite"]
+        wanted = [row for row in whole if row[4] in self.POWERSHELL]
+        self.assertGreater(len(by_validator), 60)
+        self.assertGreaterEqual(len(by_suite), 30)
+        self.assertEqual(len(wanted), len(by_validator) + len(by_suite))
         self.assertGreater(len(whole) - len(wanted), 600)
-        # The same mutations by another road: they are the ones written under section [C].
-        self.assertEqual(wanted, [row for row in whole if row[2] == "C"])
-        self.assertEqual({row[3] for row in wanted}, set(self.VALIDATORS))
+        # The validator's by two other roads: they are the ones written under section [C], and the ones of
+        # kind check or notice.
+        self.assertEqual(by_validator, [row for row in whole if row[2] == "C"])
+        self.assertEqual(by_validator, [row for row in whole if row[3] in self.VALIDATORS])
+        self.assertEqual({row[3] for row in by_validator}, set(self.VALIDATORS))
+        # The suite's by another road: the labels in the harness's list of the mutations of the validator's
+        # own code, read out of its source, and the shared corpus emptied for the PowerShell reader. (One
+        # text mutation of the validator's file is not in that list and is not the suite's: the version in
+        # its install hint, which a test of scripts/tests reads.)
+        of_the_validator = [ast.literal_eval(entry.elts[0]) for entry in self.assigned[self.SUITE_LIST].elts]
+        self.assertGreaterEqual(len(of_the_validator), 29)
+        self.assertEqual(sorted(row[5] for row in by_suite), sorted(of_the_validator + [self.CORPUS_FOR_POWERSHELL]))
+        self.assertEqual({row[2] for row in by_suite}, {"B"})
 
         def without_part(rows):
             return [(row[0],) + row[2:] for row in rows]
 
-        self.assertEqual(without_part(self._listed("--validator")), without_part(wanted))
+        self.assertEqual(without_part(self._listed("--powershell")), without_part(wanted))
         places = [row[0] for row in wanted]
         for parts in sorted({1, 2, 3, 5, self._parts_in_ci()}):
             seen = []
             for part in range(parts):
-                rows = self._listed("--validator", "--part", "%d/%d" % (part, parts))
+                rows = self._listed("--powershell", "--part", "%d/%d" % (part, parts))
                 # The rule is the whole list's: place modulo the number of parts. So a restricted part is the
-                # part of the whole run with the other kinds left out, which the test of the parts above
+                # part of the whole run with the other mutations left out, which the test of the parts above
                 # holds to the same rule.
                 self.assertEqual([row[0] for row in rows], [place for place in places if place % parts == part], (part, parts))
                 self.assertEqual(without_part(rows), [(row[0],) + row[2:] for row in wanted if row[0] % parts == part])
                 for row in rows:
                     self.assertEqual(row[1], "%d/%d" % (part, parts))
-                # No part of the number CI uses is empty: an empty one is refused when it runs (below).
+                # No part of the number CI uses is without either group: a leg that owes nothing is refused
+                # when it runs (below), and one with none of a group would show nothing of it on its runner.
                 if parts == self._parts_in_ci():
-                    self.assertGreater(len(rows), 0, (part, parts))
+                    self.assertEqual({row[4] for row in rows}, set(self.POWERSHELL), (part, parts))
                 seen += [row[0] for row in rows]
             self.assertEqual(sorted(seen), places, "%d parts" % parts)
             self.assertEqual(len(seen), len(set(seen)), "%d parts" % parts)
 
-    # Seven stand-in mutations: three unit mutations, then what section [C] holds.
+    def test_the_old_name_of_the_choice_is_refused(self):
+        """Until 2027-01-01 the choice was the validator's mutations alone and was called --validator. A leg
+        or a command still written with that name must stop, and not run under the old meaning or the new."""
+        done = subprocess.run([sys.executable, str(HARNESS), "--list", "--validator"], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr[-300:])
+        self.assertIn("--validator", done.stderr)
+        for given in (["--validator"], ["--validator", "--part", "0/3"], ["--powershell", "--validator"]):
+            with self.assertRaises(SystemExit) as stopped:
+                self._main(given, kinds=self.SEVEN)
+            self.assertEqual(stopped.exception.code, 2, given)
+        # Nor is the name taken as the start of another, which the reader of the arguments would allow.
+        main = [node for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"][0]
+        flags = [argument.value for node in ast.walk(main) if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "add_argument"
+                 for argument in node.args if isinstance(argument, ast.Constant)]
+        self.assertEqual(sorted(flags), ["--environment", "--jobs", "--list", "--part", "--powershell", "--worker"])
+
+    # Seven stand-in mutations: three unit mutations, then what section [C] holds. The second unit mutation
+    # is one the PowerShell suite judges (see SUITE below).
     SEVEN = {3: "check", 4: "check", 5: "notice", 6: "check"}
+    SUITE = {1: "powershell-suite"}
 
-    def test_a_run_of_the_validator_mutations_alone_runs_its_part_of_them_and_counts_what_ran(self):
-        (code, calls, printed, fails) = self._main(["--validator", "--part", "1/3"], kinds=self.SEVEN)
+    def test_a_run_of_the_powershell_judged_mutations_alone_runs_its_part_of_them_and_counts_what_ran(self):
+        (code, calls, printed, fails) = self._main(["--powershell", "--part", "1/3"], kinds=self.SEVEN, judges=self.SUITE)
         self.assertEqual(code, 0, printed)
-        # Places 1 and 4 are part 1 of 3, and 4 is the validator's. The baseline first, the workers told both
-        # the part and the restriction, and section [E] after, as in any part.
-        self.assertEqual(calls, ["fresh", "baseline", ("mutations", [4], 1, ["--part=1/3", "--validator"]), ("coverage", [4], [4])])
-        # It says how many there are and how many are its own, before it runs anything.
-        self.assertIn("validator mutations only: 4 of the 7 registered are the validator's (3 checks, 1 freshness notices), "
-                      "and this run owes 1 of them", printed)
-        self.assertIn("RESULT: part 1 of 3, validator mutations only: all 1 of its mutations caught, "
-                      "of 4 validator mutations among 7 registered", printed)
-        # The three parts hold each validator mutation once, and no other.
-        shares = [self._main(["--validator", "--part", "%d/3" % part], kinds=self.SEVEN)[1][2][1] for part in range(3)]
-        self.assertEqual(shares, [[3, 6], [4], [5]])
+        # Places 1 and 4 are part 1 of 3: one that the suite judges and one of the validator's. The baseline
+        # first, the workers told both the part and the choice, and section [E] after, as in any part.
+        self.assertEqual(calls, ["fresh", "baseline", ("mutations", [1, 4], 1, ["--part=1/3", "--powershell"]), ("coverage", [1, 4], [1, 4])])
+        # It says how many there are of each group and how many are its own, before it runs anything.
+        self.assertIn("PowerShell-judged mutations only: 5 of the 7 registered are judged by running PowerShell, "
+                      "and this run owes 2 of them\n", printed)
+        self.assertIn("  validator: 4 registered that the validator must report (3 checks, 1 freshness notices); "
+                      "4 are in this choice and this run owes 1 of them\n", printed)
+        self.assertIn("  powershell-suite: 1 registered of the validator's own code that its PowerShell suite must catch; "
+                      "1 are in this choice and this run owes 1 of them\n", printed)
+        self.assertLess(printed.index("PowerShell-judged mutations only: 5 of the 7"), printed.index("RESULT"))
+        self.assertIn("RESULT: part 1 of 3, PowerShell-judged mutations only: all 2 of its mutations caught, "
+                      "of 5 PowerShell-judged mutations among 7 registered "
+                      "(1 validator checks, 0 freshness notices, 1 of the validator's code by its PowerShell suite;", printed)
+        # The three parts hold each of the five once, and no other.
+        shares = [self._main(["--powershell", "--part", "%d/3" % part], kinds=self.SEVEN, judges=self.SUITE)[1][2][1] for part in range(3)]
+        self.assertEqual(shares, [[3, 6], [1, 4], [5]])
+        # Part 2 owes one of the validator's and none of the suite's, and says so.
+        printed = self._main(["--powershell", "--part", "2/3"], kinds=self.SEVEN, judges=self.SUITE)[2]
+        self.assertIn("1 are in this choice and this run owes 0 of them\n", printed)
 
-        # What ran is counted against that share, after it ran: nothing, one twice, a unit mutation of this
-        # same part (which the restriction leaves out), a validator mutation of another part, and the right
-        # number of the wrong ones.
-        for run in (lambda owned: [], lambda owned: [4, 4], lambda owned: [4, 1], lambda owned: [4, 3], lambda owned: [1]):
-            (code, _, printed, fails) = self._main(["--validator", "--part", "1/3"], run, kinds=self.SEVEN)
-            self.assertEqual(code, 1, printed)
-            self.assertGreaterEqual(len(fails), 1, printed)
-            self.assertIn("part 1 of 3 ", fails[0])
-            self.assertIn("*** SHARE ***", printed)
-            self.assertNotIn("caught", printed)
+        # What ran is counted against that share, after it ran: nothing, one twice, one of the two, a unit
+        # mutation of this same part (which the choice leaves out; place 7 of eight), a validator mutation of
+        # another part, and the right number of the wrong ones.
+        # In one process and in several, as every Windows leg is run.
+        for run in (lambda owned: [], lambda owned: [1, 4, 4], lambda owned: [4], lambda owned: [1, 4, 7], lambda owned: [1, 4, 3],
+                    lambda owned: [0, 2]):
+            for processes in self.PROCESSES:
+                (code, _, printed, fails) = self._main(["--powershell", "--part", "1/3"] + processes, run, total=8,
+                                                       kinds=self.SEVEN, judges=self.SUITE)
+                self.assertEqual(code, 1, printed)
+                self.assertGreaterEqual(len(fails), 1, printed)
+                self.assertIn("part 1 of 3 ", fails[0])
+                self.assertIn("*** SHARE ***", printed)
+                self.assertNotIn("caught", printed)
 
-        # In several processes, and as one of them.
-        (_, calls, _, _) = self._main(["--validator", "--part", "0/3", "--jobs", "3"], kinds=self.SEVEN)
-        self.assertEqual(calls[2], ("mutations", [3, 6], 3, ["--part=0/3", "--validator"]))
-        (code, calls, _, _) = self._main(["--part=1/3", "--validator", "--worker", "0/2"], kinds=self.SEVEN)
-        self.assertEqual((code, calls), (0, [("worker", [4], 0, 2)]))
+        # In several processes, which is how a leg runs: the whole of it, the baseline before and section [E]
+        # after as in one process. Only the run of the mutations was read here until a review on 2027-01-01.
+        (code, calls, printed, _) = self._main(["--powershell", "--part", "0/3", "--jobs", "3"], kinds=self.SEVEN, judges=self.SUITE)
+        self.assertEqual((code, calls), (0, ["fresh", "baseline", ("mutations", [3, 6], 3, ["--part=0/3", "--powershell"]),
+                                             ("coverage", [3, 6], [3, 6])]), printed)
+        self.assertIn("PowerShell-judged mutations only: 5 of the 7 registered", printed)
+        # And as one of those processes. A worker makes its own list from what it was told, and leaves out
+        # what the choice leaves out. Part 0 of 3 is places 0, 3 and 6, and place 0 is a unit mutation that
+        # no PowerShell judges: a worker that ignored the choice would be handed it. (Part 1 of 3 does not
+        # tell the two apart: both of its places are PowerShell's, and that part alone was asked here until
+        # the same review, though the test this one replaced had asked a part that does.)
+        (code, calls, _, _) = self._main(["--part=0/3", "--powershell", "--worker", "1/2"], kinds=self.SEVEN, judges=self.SUITE)
+        self.assertEqual((code, calls), (0, [("worker", [3, 6], 1, 2)]))
+        (code, calls, _, _) = self._main(["--part=0/3", "--worker", "1/2"], kinds=self.SEVEN, judges=self.SUITE)
+        self.assertEqual((code, calls), (0, [("worker", [0, 3, 6], 1, 2)]))
+        (code, calls, _, _) = self._main(["--part=1/3", "--powershell", "--worker", "0/2"], kinds=self.SEVEN, judges=self.SUITE)
+        self.assertEqual((code, calls), (0, [("worker", [1, 4], 0, 2)]))
 
-        # With no part it is every validator mutation, and the sections a whole run has.
-        (code, calls, printed, _) = self._main(["--validator"], kinds=self.SEVEN)
+        # With no part it is every one of them, and the sections a whole run has.
+        (code, calls, printed, _) = self._main(["--powershell"], kinds=self.SEVEN, judges=self.SUITE)
         self.assertEqual(code, 0, printed)
-        self.assertEqual(calls, ["fresh", "baseline", ("mutations", [3, 4, 5, 6], 1, ["--validator"]), "environment",
-                                 ("coverage", [3, 4, 5, 6], [3, 4, 5, 6])])
-        self.assertIn("RESULT: validator mutations only: all 4 of its mutations caught", printed)
+        self.assertEqual(calls, ["fresh", "baseline", ("mutations", [1, 3, 4, 5, 6], 1, ["--powershell"]), "environment",
+                                 ("coverage", [1, 3, 4, 5, 6], [1, 3, 4, 5, 6])])
+        self.assertIn("RESULT: PowerShell-judged mutations only: all 5 of its mutations caught", printed)
 
         # And without the choice nothing has changed: the part is the whole part, and no worker is told otherwise.
-        (code, calls, printed, _) = self._main(["--part", "1/3"], kinds=self.SEVEN)
+        (code, calls, printed, _) = self._main(["--part", "1/3"], kinds=self.SEVEN, judges=self.SUITE)
         self.assertEqual(calls, ["fresh", "baseline", ("mutations", [1, 4], 1, ["--part=1/3"]), ("coverage", [1, 4], [1, 4])])
-        self.assertNotIn("validator mutations only", printed)
+        self.assertNotIn("PowerShell-judged mutations only", printed)
 
-    def test_a_run_of_the_validator_mutations_alone_that_owes_none_is_refused_before_it_runs(self):
+    def test_a_restricted_run_that_owes_none_or_lacks_a_whole_group_is_refused_before_it_runs(self):
         """A run that owes nothing runs nothing, and the count of what ran finds nothing missing: every
-        restricted leg would be green on a restriction that picked no mutation at all."""
+        restricted leg would be green on a choice that picked no mutation at all. And a choice that holds
+        the validator's mutations and none of the suite's, or the other way about, is green in every leg
+        with one group run nowhere on Windows, which is how things stood until the suite's were added."""
         def refused(arguments, **registry):
-            (code, calls, printed, _) = self._main(arguments, **registry)
-            self.assertEqual((code, calls), (1, []), printed)
-            self.assertIn("*** RESTRICTION ***", printed)
-            self.assertIn("nothing was run", printed)
-            self.assertNotIn("caught", printed.replace("all of them caught", ""))
+            # In one process and in several: every Windows leg runs in several, and a refusal that held in
+            # one process only would refuse no leg.
+            for processes in self.PROCESSES:
+                (code, calls, printed, _) = self._main(arguments + processes, **registry)
+                self.assertEqual((code, calls), (1, []), (processes, printed))
+                self.assertIn("*** RESTRICTION ***", printed)
+                self.assertIn("nothing was run", printed)
+                self.assertNotIn("caught", printed.replace("all of them caught", "").replace("must catch", ""))
             return printed
 
-        # One validator mutation, at place 3: part 0 of 3 has it, part 1 has none.
-        self.assertEqual(self._main(["--validator", "--part", "0/3"], kinds={3: "check"})[0], 0)
-        self.assertIn("owes no validator mutation", refused(["--validator", "--part", "1/3"], kinds={3: "check"}))
-        # No validator mutation registered at all, which is what a rule that picked nothing looks like.
-        printed = refused(["--validator"])
-        self.assertIn("0 of the 7 registered are the validator's", printed)
-        self.assertIn("owes no validator mutation", printed)
-        # The rule picks by kind. Held against where a mutation is written: a check outside section [C],
-        # and a mutation of section [C] that the rule did not pick.
-        self.assertIn("places [4] are in one and not in the other",
-                      refused(["--validator"], kinds={3: "check", 4: "check"}, sections={4: "B"}))
+        # One mutation of the validator's, at place 3: part 0 of 3 has it, part 1 has none.
+        self.assertEqual(self._main(["--powershell", "--part", "0/3"], kinds={3: "check"})[0], 0)
+        self.assertIn("this run owes no mutation", refused(["--powershell", "--part", "1/3"], kinds={3: "check"}))
+        # One of each group: part 1 has the suite's alone, and that is a share.
+        self.assertEqual(self._main(["--powershell", "--part", "1/3"], kinds={3: "check"}, judges=self.SUITE)[0], 0)
+        # Nothing registered that PowerShell judges, which is what a rule that picked nothing looks like.
+        printed = refused(["--powershell"])
+        self.assertIn("0 of the 7 registered are judged by running PowerShell", printed)
+        self.assertIn("this run owes no mutation", printed)
+
+        # A group that is registered and is in the choice nowhere. The suite's mutation is registered under
+        # the suite's name and is not marked as PowerShell, so the rule leaves it out: the run is refused,
+        # though it owes one of the validator's and would have been green.
+        printed = refused(["--powershell"], kinds={3: "check"}, judges={1: ("powershell-suite", False)})
+        self.assertIn("1 mutations of the validator's own code that its PowerShell suite must catch are registered "
+                      "(judge powershell-suite) and the run's choice holds none of them", printed)
+        self.assertIn("  powershell-suite: 1 registered of the validator's own code that its PowerShell suite must catch; "
+                      "0 are in this choice and this run owes 0 of them\n", printed)
+        # The same of the validator's, with a notice among them: registered, and in the choice nowhere.
+        printed = refused(["--powershell"], kinds={3: "check", 5: "notice"},
+                          judges={1: "powershell-suite", 3: ("validator", False), 5: ("validator", False)})
+        self.assertIn("2 mutations that the validator must report are registered (judge validator) and the run's choice holds none of them", printed)
+        # A group with one of its two left out is refused as well, by the comparison and not by that count:
+        # the notice is not marked, the check is.
+        printed = refused(["--powershell"], kinds={3: "check", 5: "notice"}, judges={5: ("validator", False)})
+        self.assertNotIn("holds none of them", printed)
+        self.assertIn("places [5] are in one and not in the other", printed)
+        # And a mutation in the choice that is of neither group: a judge marked as PowerShell that the run
+        # does not name. Its count would be in no line of what the run says.
         self.assertIn("places [2] are in one and not in the other",
-                      refused(["--validator"], kinds={3: "check"}, sections={2: "C"}))
+                      refused(["--powershell"], kinds={3: "check"}, judges={2: ("another-suite", True)}))
+        # The validator's are held against where a mutation is written: a check outside section [C], and a
+        # mutation of section [C] that the validator does not judge.
+        self.assertIn("places [4] are in one and not in the other",
+                      refused(["--powershell"], kinds={3: "check", 4: "check"}, sections={4: "B"}))
+        self.assertIn("places [2] are in one and not in the other",
+                      refused(["--powershell"], kinds={3: "check"}, sections={2: "C"}))
         # Listing runs nothing and refuses nothing.
-        self.assertEqual(self._main(["--validator", "--part", "1/3", "--list"], kinds={3: "check"})[:2], (0, []))
+        self.assertEqual(self._main(["--powershell", "--part", "1/3", "--list"], kinds={3: "check"})[:2], (0, []))
 
         # The same, of the function itself.
-        scope = self._lifted(("restriction_problems", "VALIDATOR_SECTION", "Mutation"), {})
+        scope = self._lifted(("restriction_problems", "POWERSHELL_GROUPS", "VALIDATOR_SECTION", "Mutation"), {})
         (problems, Mutation) = (scope["restriction_problems"], scope["Mutation"])
-        registry = [Mutation(0, "B", "text", "a", None), Mutation(1, "C", "check", "b", None), Mutation(2, "C", "notice", "c", None)]
-        self.assertEqual(problems(registry, [1, 2], [1]), [])
-        self.assertEqual(len(problems(registry, [1, 2], [])), 1)
-        self.assertEqual(len(problems(registry, [1], [1])), 1)
-        self.assertEqual(len(problems(registry, [0, 1, 2], [1])), 1)
-        self.assertEqual(len(problems(registry, [], [])), 2)
+        (validator, suite, other) = (a_judge("validator", True), a_judge("powershell-suite", True), a_judge())
+        registry = [Mutation(0, "B", "text", other, "a", None), Mutation(1, "B", "text", suite, "b", None),
+                    Mutation(2, "C", "check", validator, "c", None), Mutation(3, "C", "notice", validator, "d", None)]
+        self.assertEqual(problems(registry, [1, 2, 3], [2]), [])
+        self.assertEqual(problems(registry, [1, 2, 3], [1]), [])
+        # Owes nothing; the suite's group missing; the validator's missing; one of the validator's missing;
+        # one too many; nothing at all.
+        self.assertEqual(len(problems(registry, [1, 2, 3], [])), 1)
+        self.assertEqual(len([said for said in problems(registry, [2, 3], [2]) if "holds none of them" in said]), 1)
+        self.assertEqual(len([said for said in problems(registry, [1], [1]) if "holds none of them" in said]), 1)
+        self.assertEqual(len([said for said in problems(registry, [1, 2], [1]) if "holds none of them" in said]), 0)
+        self.assertEqual(len(problems(registry, [1, 2], [1])), 2, "not the groups, and not section [C]")
+        self.assertEqual(len(problems(registry, [0, 1, 2, 3], [1])), 1)
+        self.assertEqual(len([said for said in problems(registry, [], []) if "holds none of them" in said]), 2)
+        self.assertIn("--powershell: this run owes no mutation, so it would run none and call that all of them caught",
+                      problems(registry, [], []))
+        # A registry with no mutation of one group at all is not refused for lacking it: there is none to run.
+        self.assertEqual(problems(registry[2:], [2, 3], [2]), [])
+        self.assertEqual(problems(registry[:2], [1], [1]), [])
+
+    def test_a_restricted_run_says_how_many_of_each_group_are_registered_and_how_many_it_owes(self):
+        scope = self._lifted(("restriction_statement", "POWERSHELL_GROUPS", "Mutation"), {})
+        (statement, Mutation) = (scope["restriction_statement"], scope["Mutation"])
+        (validator, suite, other) = (a_judge("validator", True), a_judge("powershell-suite", True), a_judge())
+        registry = ([Mutation(place, "B", "text", other, "u%d" % place, None) for place in range(4)]
+                    + [Mutation(place, "B", "text", suite, "s%d" % place, None) for place in range(4, 7)]
+                    + [Mutation(place, "C", "check", validator, "c%d" % place, None) for place in range(7, 12)]
+                    + [Mutation(12, "C", "notice", validator, "n", None)])
+        self.assertEqual(statement(registry, list(range(4, 13)), [4, 8, 12]).split("\n"),
+                         ["PowerShell-judged mutations only: 9 of the 13 registered are judged by running PowerShell, and this run owes 3 of them",
+                          "  validator: 6 registered that the validator must report (5 checks, 1 freshness notices); "
+                          "6 are in this choice and this run owes 2 of them",
+                          "  powershell-suite: 3 registered of the validator's own code that its PowerShell suite must catch; "
+                          "3 are in this choice and this run owes 1 of them",
+                          "  every other mutation of section [B] is left out"])
+        # The groups it names are the two the restricted parts are held to above, each once.
+        self.assertEqual([name for (name, _) in scope["POWERSHELL_GROUPS"]], list(self.POWERSHELL))
 
     def test_the_share_of_a_restricted_run_is_the_rule_s_share_with_the_other_kinds_left_out(self):
         scope = self._lifted(("part_of", "share_of", "share_problems"), {})
@@ -1200,9 +1417,48 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
 
     def test_a_worker_is_started_with_what_the_run_was_told_whatever_that_is(self):
         # The stand-in worker ends with an error unless it was handed exactly what run_mutations was.
-        for passed_on in (["--part=0/1", "--validator"], ["--validator"], []):
+        for passed_on in (["--part=0/1", "--powershell"], ["--powershell"], []):
             (verdicts, places, fails, _) = self._in_processes({}, passed_on=passed_on)
             self.assertEqual((places, fails), ([0, 1, 2, 3, 4], []), passed_on)
+
+    def test_a_tree_that_was_not_put_back_between_two_unit_mutations_is_rebuilt(self):
+        """Between two unit mutations the scratch copy is put back with git, not rebuilt. A tree that still
+        holds the last mutation makes the next one read CAUGHT whatever its own test does. The mutations
+        the PowerShell suite judges are the first unit mutations to run in several processes on Windows,
+        where git cannot replace a file another program holds; no git is run here, and what each command
+        answers is stood in for."""
+        with tempfile.TemporaryDirectory() as folder:
+            work = os.path.join(folder, "repo")
+
+            def put_back(answers):
+                """reset() over git commands that answer (exit code, output) in turn: what it ran, and
+                whether it rebuilt the copy."""
+                (ran, rebuilt, left) = ([], [], list(answers))
+
+                def sh(command):
+                    ran.append(command)
+                    (code, said) = left.pop(0)
+                    return argparse.Namespace(returncode=code, stdout=said, stderr="")
+
+                scope = self._lifted(("reset",), {"os": os, "WORK": work, "sh": sh, "fresh": lambda: rebuilt.append(True)})
+                scope["reset"]()
+                return ran, len(rebuilt)
+
+            # No copy yet, which is how every process starts: it is made, and git is asked nothing.
+            self.assertEqual(put_back([]), ([], 1))
+            os.makedirs(os.path.join(work, ".git"))
+            git = ["git reset -q --hard HEAD && git clean -qfdx", "git status --porcelain --ignored"]
+            # Put back, and git says the tree is the commit: used as it is. That is the whole saving.
+            self.assertEqual(put_back([(0, ""), (0, "")]), (git, 0))
+            self.assertEqual(put_back([(0, ""), (0, " \n")]), (git, 0))
+            # Still different, in a tracked file, an untracked one or an ignored one: rebuilt.
+            for left_over in (" M scripts/validate-skill-pack.ps1\n", "?? new.txt\n", "!! out/\n"):
+                self.assertEqual(put_back([(0, ""), (0, left_over)]), (git, 1), left_over)
+            # REGRESSION in waiting: a git command that failed. The tree could not be put back, or could not
+            # be asked about, and a question that could not be asked has no lines in its answer either.
+            self.assertEqual(put_back([(1, ""), (0, "")]), (git, 1), "the tree was not put back")
+            self.assertEqual(put_back([(0, ""), (128, "")]), (git, 1), "the tree could not be asked about")
+            self.assertEqual(put_back([(1, ""), (128, "")]), (git, 1))
 
     def test_what_a_worker_says_is_ascii_whatever_a_mutation_printed(self):
         """A worker's line goes down a pipe that both ends read and write in the machine's encoding, which

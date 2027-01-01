@@ -23,8 +23,10 @@ a program may be given as an argument or an issue may hold.
 It also reads the jobs of the validate workflow: the three checks the branch
 rule on main asks for are jobs of it, `validate` needs every job that is not
 its own check and fails unless each succeeded (its step's program is run
-here), the mutations run in every part of the number their command names, and
-the Windows job still runs what only Windows shows.
+here), the mutations run in every part of the number their command names, the
+mutations PowerShell judges run again on Windows in the same parts, the
+Windows job still runs what only Windows shows, and the harness's environment
+section runs on Linux as well.
 """
 from __future__ import annotations
 
@@ -495,8 +497,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_validate_check_needs_every_other_job_and_runs_whatever_became_of_them(self):
         # `validate` was one job on Windows that ran everything. It is the gate now: the Windows job, the
-        # parts of the mutation run and the Windows legs of the validator mutations are jobs of their own,
-        # and the rule on main still asks for `validate`.
+        # Linux run of the environment section, the parts of the mutation run and the Windows legs of the
+        # mutations PowerShell judges are jobs of their own, and the rule on main still asks for `validate`.
         # GitHub skips a job whose needed job failed, and reports a skipped job as passed, "even if it is a
         # required check" (its documentation on job conditions, read 2027-01-01). So the gate runs always,
         # and a job that is in neither its list nor the rule is one no required check stands for.
@@ -507,9 +509,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(needs, r"^\[[\w, -]+\]$")
         self.assertEqual(sorted(name.strip() for name in needs[1:-1].split(",")),
                          sorted(set(jobs) - set(self.OWN_CHECK) - {"validate"}))
-        # By name as well: the rule above holds for whatever jobs there are, and these are the three there
+        # By name as well: the rule above holds for whatever jobs there are, and these are the four there
         # must be. A job taken out of the workflow is out of both sides of that comparison.
-        self.assertEqual(sorted(name.strip() for name in needs[1:-1].split(",")), ["mutations", "windows", self.WINDOWS_LEGS])
+        self.assertEqual(sorted(name.strip() for name in needs[1:-1].split(",")),
+                         [self.LINUX_ENVIRONMENT, "mutations", "windows", self.WINDOWS_LEGS])
         self.assertEqual(self._job_key(gate, "if"), "${{ always() }}")
         # One step, which nothing switches off, handed the result of every needed job.
         self.assertEqual(len(re.findall(r"(?m)^      - ", gate)), 1)
@@ -532,16 +535,14 @@ class WorkflowTests(unittest.TestCase):
             return subprocess.run([sys.executable, "-c", program.group(1)], env=dict(os.environ, NEEDS=given),
                                   capture_output=True, text=True)
 
-        legs = self.WINDOWS_LEGS
-        done = run({"windows": "success", "mutations": "success", legs: "success"})
+        needed = ("windows", self.LINUX_ENVIRONMENT, "mutations", self.WINDOWS_LEGS)
+        done = run(dict.fromkeys(needed, "success"))
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.split("\n")[:3], ["mutations: success", "windows: success", legs + ": success"])
+        self.assertEqual(done.stdout.split("\n")[:4], [job + ": success" for job in sorted(needed)])
 
         for result in ("failure", "cancelled", "skipped", "", "SUCCESS"):
-            for needs in ({"windows": result, "mutations": "success", legs: "success"},
-                          {"windows": "success", "mutations": result, legs: "success"},
-                          {"windows": "success", "mutations": "success", legs: result},
-                          {"windows": result, "mutations": result, legs: result}):
+            # Each needed job in turn, alone, and all of them at once.
+            for needs in [dict(dict.fromkeys(needed, "success"), **{job: result}) for job in needed] + [dict.fromkeys(needed, result)]:
                 self.assertNotEqual(run(needs).returncode, 0, needs)
 
         # Nothing needed, a job with no result, and something that is not the object: none of them is a pass.
@@ -566,7 +567,7 @@ class WorkflowTests(unittest.TestCase):
         # A step that never ends holds a runner for the six-hour default. `python` had none until
         # 2027-01-01, when the other four did.
         jobs = self._jobs(self._texts()["validate.yml"])
-        self.assertGreaterEqual(len(jobs), 6)
+        self.assertGreaterEqual(len(jobs), 7)
         for (job, block) in jobs.items():
             limit = self._job_key(block, "timeout-minutes")
             self.assertIsNotNone(limit, "%s has no timeout-minutes" % job)
@@ -610,22 +611,28 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(self._job_key(block, "name"), job)
         return parts
 
-    # The two jobs that run in parts: every mutation on Linux, and the validator's a second time on Windows.
+    # The two jobs that run in parts: every mutation on Linux, and the ones PowerShell judges (the
+    # validator's, and those of the validator's own code that its suite judges) a second time on Windows.
     LINUX_PARTS = ("mutations", "ubuntu-latest", r"python scripts/tests/mutation-check\.py --part %s --jobs auto")
-    WINDOWS_LEGS = "windows-validator-mutations"
-    WINDOWS_PARTS = (WINDOWS_LEGS, "windows-latest", r"python scripts/tests/mutation-check\.py --validator --part %s --jobs auto")
+    WINDOWS_LEGS = "windows-powershell-mutations"
+    WINDOWS_PARTS = (WINDOWS_LEGS, "windows-latest", r"python scripts/tests/mutation-check\.py --powershell --part %s --jobs auto")
+    # The job that runs the harness's environment section on Linux; the Windows job runs it on Windows.
+    LINUX_ENVIRONMENT = "linux-environment"
+    ENVIRONMENT_RUN = "python scripts/tests/mutation-check.py --environment"
 
     def test_the_mutations_run_in_every_part_of_the_number_their_command_names(self):
         # The mutations run in parts, one job each. The installer is PowerShell; the harness runs under the
         # runner's own shell, which stops at the first failure. Checkout, Python, the module, the part.
         self.assertGreaterEqual(self._in_parts(*self.LINUX_PARTS, shells=["pwsh"], steps=4), 2)
 
-    def test_each_validator_check_is_shown_to_fire_under_windows_in_the_same_parts(self):
-        """The validator runs in CI on Windows and nowhere else, and three of its checks have been silent
-        there. With every mutation on Linux nothing showed that each check fires under Windows; these legs
+    def test_what_powershell_judges_is_shown_to_be_caught_under_windows_in_the_same_parts(self):
+        """The validator and its own suite run in CI on both platforms, and three of the validator's
+        checks have been silent on Windows while Linux was green. With every mutation on Linux nothing showed that each
+        check fires under Windows, nor that the suite's tests catch there what they are for; these legs
         do, and each way they could stop showing it while green is a way this test fails: on another
-        platform, with the restriction gone or replaced, in fewer parts than their command names, printed
-        and not run, under another shell, skipped, or no longer needed by the gate."""
+        platform, with the restriction gone, replaced or under its old and narrower name, in fewer parts
+        than their command names, printed and not run, under another shell, skipped, or no longer needed
+        by the gate."""
         # Checkout, the module, the part; both under PowerShell, as the Windows job runs the harness.
         parts = self._in_parts(*self.WINDOWS_PARTS, shells=["pwsh", "pwsh"], steps=3)
         # The same parts as the Linux legs: which part a mutation is in does not depend on the platform.
@@ -652,18 +659,126 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self._job_key(block, "runs-on"), "windows-latest")
         ran = self.RUNS.findall(block)
         self.assertEqual(ran, ["./" + self.INSTALLER, "./scripts/tests/validate-skill-pack.tests.ps1",
-                               "./scripts/validate-skill-pack.ps1", "python scripts/tests/mutation-check.py --environment"])
+                               "./scripts/validate-skill-pack.ps1", self.ENVIRONMENT_RUN])
+        # Every step that runs something runs it under PowerShell, as a person on Windows would.
+        self.assertEqual(self.SHELL.findall(block), ["pwsh"] * 4)
         # A step may be told to run after an earlier one failed, and nothing else.
         self.assertEqual(set(re.findall(r"(?m)^        if:[ \t]*(.*?)[ \t]*$", block)), {"${{ !cancelled() }}"})
         self.assertIsNone(self._job_key(block, "if"))
-        # And no workflow runs the harness in any other way than these three: every mutation in parts on
-        # Linux, the validator's in the same parts on Windows, and the environment section here.
+        # And no workflow runs the harness in any other way than these four: every mutation in parts on
+        # Linux, the ones PowerShell judges in the same parts on Windows, and the environment section here
+        # and in its Linux job.
         every = [command for text in texts.values() for command in self.MUTATION_RUN.findall(self._code(text))]
-        self.assertEqual(sorted(every), ["mutation-check.py --environment",
+        self.assertEqual(sorted(every), ["mutation-check.py --environment", "mutation-check.py --environment",
                                          "mutation-check.py --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
                                              *self.LINUX_PARTS, shells=["pwsh"], steps=4),
-                                         "mutation-check.py --validator --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
+                                         "mutation-check.py --powershell --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
                                              *self.WINDOWS_PARTS, shells=["pwsh", "pwsh"], steps=3)], every)
+        # The choice's old name, under which the Windows legs ran the validator's mutations alone, is in no workflow.
+        self.assertNotIn("--validator", "".join(texts.values()))
+
+    def test_the_environment_section_runs_on_linux_as_well(self):
+        """The harness's environment section is the CRLF, LF, byte order mark, UTF-16, wildcard-name and
+        relative-root cases. Until 2027-01-01 it ran in CI on Windows only, and it was the one thing the
+        harness does that Linux did not run: a case that held on Windows and not on Linux was shown by
+        nothing but a local run. Each way its Linux job could stop running it while green is a way this
+        test fails: on another platform, another command, printed and not run, in a block or under a shell
+        that goes on after a failure, skipped, or no longer needed by the gate."""
+        jobs = self._jobs(self._texts()["validate.yml"])
+        self.assertIn(self.LINUX_ENVIRONMENT, jobs)
+        block = jobs[self.LINUX_ENVIRONMENT]
+        self.assertEqual(self._job_key(block, "runs-on"), "ubuntu-latest")
+        # Every `run:` of the job, whole: the module by the script every job calls, then the section.
+        self.assertEqual(self.RUNS.findall(block), ["./" + self.INSTALLER, self.ENVIRONMENT_RUN])
+        # The installer is PowerShell; the harness runs under the runner's own shell, which stops at the
+        # first failure. Checkout, Python, the module, the section: the steps of a Linux leg of the mutations.
+        self.assertEqual(self.SHELL.findall(block), ["pwsh"])
+        self.assertEqual(len(self.STEP.findall(block)), 4)
+        # Neither the job nor a step of it is conditional, and nothing in it may fail and be reported as passed.
+        self.assertIsNone(re.search(r"(?m)^ +(?:- )?if:", block))
+        self.assertNotIn("continue-on-error", block)
+        self.assertRegex(self._job_key(block, "timeout-minutes") or "", r"^[1-9]\d?$")
+        # The gate needs it, by name, and it is not the Windows job under another name: both run the section.
+        self.assertIn(self.LINUX_ENVIRONMENT, self._job_key(jobs["validate"], "needs"))
+        self.assertEqual(self._job_key(jobs["windows"], "runs-on"), "windows-latest")
+        self.assertEqual(self.RUNS.findall(jobs["windows"])[-1], self.ENVIRONMENT_RUN)
+
+    def _actions(self, block):
+        """[(action, what the step hands it)] for each step of a job that uses an action, in order: the
+        action without its commit, and every other line of the step but its name, blanks at the ends
+        dropped. `block` is a job's block as _jobs returns it, so a comment is not a line."""
+        found = []
+        for step in self.STEP.split(block)[1:]:
+            lines = [line.strip() for line in step.split("\n") if line.strip()]
+            uses = [line for line in lines if re.match(r"[\"']?uses[\"']?[ \t]*:", line)]
+            if uses:
+                self.assertEqual(len(uses), 1, step)
+                action = uses[0].partition(":")[2].strip().partition("@")[0]
+                found.append((action, [line for line in lines if line != uses[0] and not line.startswith("name:")]))
+        return found
+
+    def test_the_actions_reader_sees_the_shapes_it_is_for(self):
+        block = ("    steps:\n      - name: Checkout\n        uses: a/checkout@0123 # v1\n\n      - uses: a/python@4567 # v2\n"
+                 "        with:\n          python-version: \"3.11\"\n      - name: c\n        run: echo uses\n"
+                 "      - name: d\n        uses: a/checkout@0123 # v1\n        with: {ref: main}\n        env:\n          A: b\n")
+        self.assertEqual(self._actions(block), [("a/checkout", []), ("a/python", ["with:", 'python-version: "3.11"']),
+                                                ("a/checkout", ["with: {ref: main}", "env:", "A: b"])])
+
+    CHECKOUT = ("actions/checkout", [])
+    PYTHON = ("actions/setup-python", ["with:", 'python-version: "3.x"'])
+
+    def test_every_job_checks_out_the_commit_it_was_started_for_and_is_handed_nothing_else(self):
+        """A job that checks out another commit, branch or repository than the one its run was started for
+        is green whatever the pull request holds: `with: ref: main` under the checkout of a job left every
+        test here passing. The Windows jobs were held on it (no `with:` at all); the Linux jobs could not
+        be held that way, because they hand the Python step a version, and so were not held at all: the
+        `mutations` legs, `python` and `waf-engines` from the day each was written, and the Linux run of
+        the environment section from its first draft, where a review found it (2027-01-01). So what each
+        step that uses an action is handed is compared whole, for every job of the workflow: the checkout
+        nothing, by any key and in any form, and the Python step its version and nothing else."""
+        jobs = self._jobs(self._texts()["validate.yml"])
+        handed = {job: [(action, [re.sub(r'^python-version: "3\.\d+"$', 'python-version: "3.x"', line) for line in lines])
+                        for (action, lines) in self._actions(block)] for (job, block) in jobs.items()}
+        linux = [self.CHECKOUT, self.PYTHON]
+        self.assertEqual(handed, {"windows": [self.CHECKOUT], self.WINDOWS_LEGS: [self.CHECKOUT],
+                                  self.LINUX_ENVIRONMENT: linux, "mutations": linux, "python": linux, "waf-engines": linux,
+                                  "validate": []})
+        # Nor is an action used as some other key of a job: there are as many `uses:` in the file as were
+        # read. A step written in braces is seen by neither count; the next test refuses one.
+        every = self.USES.findall(self._code(self._texts()["validate.yml"]))
+        self.assertEqual(len(every), sum(len(steps) for steps in handed.values()), every)
+
+    # A git command, or a variable git reads its settings from (GIT_CONFIG_COUNT and the like).
+    GIT = re.compile(r"(?i)\bgit\b|\bGIT_")
+    BRACED_STEP = re.compile(r"(?m)^[ \t]*-[ \t]*[\[{]")
+
+    def test_no_job_moves_to_another_tree_than_the_one_its_run_was_started_for(self):
+        """The other half of the test above, which reads only steps that use an action. Each of these left
+        every test here passing, in a job behind a required check, until a review on 2027-01-01: a step that
+        runs `git checkout` under any spelling of `run:`, a second checkout written in braces, git settings
+        in a job's `env:`, and the trigger `pull_request_target`, for which the checkout takes the base
+        branch (GitHub's documentation; not tried). No job of this workflow has a use for git of its own, so
+        the word is refused whole. A step that fetched another tree by other means is not seen."""
+        text = self._code(self._texts()["validate.yml"])
+        self.assertEqual(self.GIT.findall(text), [])
+        self.assertEqual(self.BRACED_STEP.findall(text), [])
+        (_, found, events) = text.partition("\non:\n")
+        self.assertTrue(found)
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", events.partition("\npermissions:")[0]),
+                         ["pull_request", "workflow_dispatch", "push", "schedule"])
+        # Settings of a step stand in the step. The workflow and its jobs have none that every step inherits.
+        self.assertEqual(re.findall(r"(?m)^(?:    )?[\"']?env[\"']?[ \t]*:", text), [])
+
+    def test_the_patterns_for_another_tree_see_the_shapes_they_are_for(self):
+        for line in ("      - run: git fetch origin main && git checkout FETCH_HEAD", "        'run': git.exe switch x",
+                     "          GIT_CONFIG_COUNT: 1", "      - {run: git pull}"):
+            self.assertIsNotNone(self.GIT.search(line), line)
+        for line in ("        if: github.event_name", "  digit: 1", "    - legitimate"):
+            self.assertIsNone(self.GIT.search(line), line)
+        for line in ("      - {uses: a/b@0, with: {ref: main}}", "      -   { run: x }"):
+            self.assertIsNotNone(self.BRACED_STEP.search(line), line)
+        for line in ("      - name: a {b}", "        part: [0, 1]", "        with: {ref: main}"):
+            self.assertIsNone(self.BRACED_STEP.search(line), line)
 
     def test_the_install_patterns_see_the_shapes_they_are_for(self):
         for line in ("run: pip install anthropic", '"$ENV/bin/pip" install x', "python -m pip3 install -U x"):

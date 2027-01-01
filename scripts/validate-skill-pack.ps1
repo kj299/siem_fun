@@ -194,8 +194,8 @@ function Assert-ListsEqual {
 
 # Line-ending-sensitive patterns, defined above the -FunctionsOnly return so the
 # unit suite can assert their CRLF behaviour directly. CI checks out CRLF while
-# the usual dev tree is LF, so a bare '$' anchor here is a silent no-op on the
-# only OS that runs this script.
+# the usual dev tree is LF, so a bare '$' anchor here is a silent no-op on
+# Windows.
 $script:conflictMarkerRegex = '(?m)^(<{7}( |\r?$)|={7}\r?$|>{7}( |\r?$))'
 $script:fencedBlockRegex    = '(?ms)^[ \t]*```.*?^[ \t]*```[ \t]*\r?$'
 # Single-backtick spans. Query text in these docs lives in fenced blocks OR in
@@ -713,7 +713,7 @@ function Test-KqlTableProvenance {
 # "Uses the optimization shape: `Objective`, `Query`, `What changed`".
 # '\r?$', not a bare '$'. On CI's CRLF checkout the line ends '...\r\n', so
 # [^\r\n]* stops at the \r and a bare '$' -- which matches only before the \n --
-# never matches. The check was a complete no-op on the only OS that runs it, and
+# never matches. The check was a complete no-op on Windows, and
 # a Linux run cannot see that: CI caught it, the local suite did not.
 $script:fixtureShapeLineRegex = '(?im)^[^\r\n]*\bshape\b[^\r\n]*\r?$'
 # Sections a SKILL.md declares, as numbered list items in its output shapes.
@@ -1115,7 +1115,7 @@ $requiredFiles = @(
     "scripts/tests/mutation-check.py",
     "scripts/tests/test_mutation_setups.py",
     # What the CI jobs that run this validator install the YAML module with:
-    # the Windows job and every part of the mutation run call it by name.
+    # four jobs of .github/workflows/validate.yml call it by name.
     "scripts/install-powershell-yaml.ps1",
     # The two exporters that hand the detections to other tools, and their tests.
     "scripts/export_agentic_hunts.py",
@@ -1564,8 +1564,7 @@ foreach ($file in $markdownFiles) {
     # illustrations, not navigation, so strip the blocks before scanning.
     # '[ \t]*' (not '\s*') keeps the opening fence anchored to its own line, and
     # '\r?$' is required because CI checks out CRLF: with a bare '$' the closing
-    # fence never matched there, so this strip was a no-op on the only OS that
-    # runs the validator.
+    # fence never matched there, so this strip was a no-op on Windows.
     $scanText = [regex]::Replace($text, $script:fencedBlockRegex, '')
     $baseDir = Split-Path -Parent (Get-RepoFile $file)
     foreach ($match in [regex]::Matches($scanText, $linkRegex)) {
