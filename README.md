@@ -778,6 +778,15 @@ python3 scripts/tests/mutation-check.py --environment
 python3 scripts/tests/mutation-check.py --list
 ```
 
+CI also runs the validator mutations a second time on Windows, in the same
+parts, because the validator itself runs in CI on Windows and only a run there
+shows that each of its checks fires there. `--validator` leaves every other
+kind of mutation out:
+
+```bash
+python3 scripts/tests/mutation-check.py --validator --part 0/3 --jobs auto
+```
+
 Run the remaining unit tests under `scripts/tests` -- the golden-prompt grader
 and runner, the golden-run marker recorder, the agentic-AI asset
 consistency suite, the hunt exporter's tests, the behavior list's tests, the
@@ -1094,7 +1103,7 @@ To get the best results with either model:
 - [scripts/tests/test_waf_engines.py](scripts/tests/test_waf_engines.py): runs the WAF rules, in Apache and nginx with ModSecurity where they are installed and through stand-ins for the F5 iRule and the Akamai file
 - [scripts/validate-skill-pack.ps1](scripts/validate-skill-pack.ps1): local validation for metadata, links, helpers, and encoding
 - [scripts/tests/validate-skill-pack.tests.ps1](scripts/tests/validate-skill-pack.tests.ps1): unit tests for the validator's helper functions, including regression coverage for past defects
-- [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires; runs whole, or one part of its list (`--part`) in several processes (`--jobs`), which is how CI runs it
+- [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires; runs whole, or one part of its list (`--part`) in several processes (`--jobs`), which is how CI runs it on Linux, and the validator mutations alone (`--validator`), which is how CI runs the same parts a second time on Windows
 - [scripts/install-powershell-yaml.ps1](scripts/install-powershell-yaml.ps1): installs the validator's one PowerShell module at its pinned version, with retries, for the CI jobs that run the validator
 - [scripts/tests/test_mutation_setups.py](scripts/tests/test_mutation_setups.py): reads the mutation list without running it and fails when a mutation's text is gone from its file or stands there twice, which the harness itself reports only when that mutation's turn comes; also holds the harness to what a run in parts must not lose: every mutation in exactly one part, a part that counts what it ran, a baseline before and after
 - [scripts/required-checks.txt](scripts/required-checks.txt): the inventory of checks the validator must perform, cross-checked against it in both directions

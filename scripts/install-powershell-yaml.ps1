@@ -1,5 +1,6 @@
 # Installs the one PowerShell module the validator needs, for the CI jobs that
-# run the validator: the Windows job and every part of the mutation run (see
+# run the validator: the Windows job, every part of the mutation run and every
+# Windows leg of the validator mutations (see
 # .github/workflows/validate.yml). One file, so that the version and the
 # retries are written once however many jobs there are.
 #

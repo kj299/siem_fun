@@ -27,6 +27,12 @@ nothing: every mutation is in exactly one part, a part that ran anything but its
 baseline stops a part, the coverage section is held over everything registered, and a process that
 dies or says less than it was asked fails the run that started it. Those tests list the registry
 (`--list`, which runs nothing) or lift a function out of the file and run it over stand-ins.
+
+It can also leave out every mutation that is not one of the validator's (--validator), which is how CI
+runs the parts a second time on Windows, where the validator itself runs. The same tests hold that the
+restricted parts own every validator mutation once and nothing else, that a restricted run counts what
+it ran against that, that one which owes nothing fails, and what a run in several processes needs
+where the machine's encoding is not UTF-8 and a file another program holds cannot be removed.
 """
 import __future__
 import argparse
@@ -318,11 +324,15 @@ class HarnessTests(unittest.TestCase):
         # And it is removed when the run ends, however it ends.
         self.assertIn("atexit.register", calls)
 
-    def _removers(self):
-        """The harness's _rmtree and its error hook, lifted out of the file."""
-        wanted = [node for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name in ("_rmtree", "_force_writable")]
-        self.assertEqual(len(wanted), 2)
-        scope = {"os": os, "shutil": shutil, "stat": stat, "sys": sys}
+    def _removers(self, **stand_ins):
+        """The harness's _rmtree and its error hook, lifted out of the file, with the waits between its
+        tries. `stand_ins` replace what they name of os, shutil, stat, sys and time."""
+        names = ("_rmtree", "_force_writable", "_REMOVAL_WAITS")
+        wanted = [node for node in self.tree.body
+                  if (isinstance(node, ast.FunctionDef) and node.name in names)
+                  or (isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") in names)]
+        self.assertEqual(len(wanted), 3)
+        scope = dict({"os": os, "shutil": shutil, "stat": stat, "sys": sys, "time": time}, **stand_ins)
         exec(compile(ast.Module(wanted, type_ignores=[]), "harness", "exec",  # noqa: S102 - this repository's own code
                      flags=__future__.annotations.compiler_flag), scope)
         return scope["_rmtree"], scope["_force_writable"]
@@ -414,9 +424,13 @@ class HarnessTests(unittest.TestCase):
         return [(int(place), part, section, kind, label) for (place, part, section, kind, label) in rows]
 
     def _parts_in_ci(self):
-        found = re.findall(r"mutation-check\.py --part \S+ \S+ \S+/(\d+) ", (ROOT / ".github" / "workflows" / "validate.yml").read_text())
-        self.assertEqual(len(found), 1, "validate.yml runs the harness in parts in one place")
-        return int(found[0])
+        """The number of parts CI runs the mutations in: once whole, on Linux, and once more with the
+        validator mutations alone, on Windows. Both name the same number."""
+        found = re.findall(r"mutation-check\.py( --validator)? --part \S+ \S+ \S+/(\d+) ", (ROOT / ".github" / "workflows" / "validate.yml").read_text())
+        self.assertEqual(sorted(restricted for (restricted, _) in found), ["", " --validator"],
+                         "validate.yml runs the harness in parts in two places, one of them restricted")
+        self.assertEqual(len({parts for (_, parts) in found}), 1, found)
+        return int(found[0][1])
 
     def test_every_mutation_is_in_exactly_one_part(self):
         """A mutation that is in no part is run by nobody, and every part would still be green."""
@@ -481,11 +495,14 @@ class HarnessTests(unittest.TestCase):
     LISTS = ("PY_MUTS", "PS_MUTS", "GRADER_MUTS", "RECORDER_MUTS", "RUNNER_MUTS", "EXPORT_MUTS", "WAF_MUTS",
              "DETECTION_MUTS", "SWEEP_MUTS", "GUARD_MUTS", "ASSET_MUTS", "FUNCTION_MUTS")
 
-    def _main(self, arguments, run=None, total=7, labels=None):
+    def _main(self, arguments, run=None, total=7, labels=None, kinds=None, sections=None):
         """The harness's main() over stand-ins for everything that takes time: `total` mutations that are
         never run, a baseline, a run of the mutations (`run`, handed the ones main() chose, returns what
         it says ran) and the two sections after it. Returns (exit code, what was called in order, what was
-        printed, the failures)."""
+        printed, the failures).
+
+        Every mutation is a text mutation of section [B] unless `kinds` gives its place another kind; a
+        check or a notice is then of section [C], as in the harness, unless `sections` says otherwise."""
         calls = []
         scope = dict.fromkeys(self.LISTS, [])
         scope.update({"argparse": argparse, "os": os, "re": re, "sys": sys, "time": time,
@@ -494,8 +511,13 @@ class HarnessTests(unittest.TestCase):
                       "environment_section": lambda: calls.append("environment"), "_rmtree": lambda path: None,
                       "coverage_section": lambda owned, ran: calls.append(("coverage", [m.index for m in owned], sorted(ran))),
                       "worker": lambda owned, number, of: calls.append(("worker", [m.index for m in owned], number, of))})
-        self._lifted(("main", "part_of", "share_of", "share_problems", "_a_part", "_a_number_of_jobs", "Mutation"), scope)
-        scope["MUTATIONS"] = [scope["Mutation"](place, "B", "text", (labels or {}).get(place, "m%d" % place), None)
+        self._lifted(("main", "part_of", "share_of", "share_problems", "_a_part", "_a_number_of_jobs", "Mutation",
+                      "validator_places", "restriction_problems", "VALIDATOR_KINDS", "VALIDATOR_SECTION"), scope)
+        # What main() does to its output first is tested by itself, over a stream that can refuse.
+        scope["_print_whatever_it_holds"] = lambda: None
+        (kinds, sections) = (kinds or {}, sections or {})
+        scope["MUTATIONS"] = [scope["Mutation"](place, sections.get(place, "C" if kinds.get(place) in ("check", "notice") else "B"),
+                                                kinds.get(place, "text"), (labels or {}).get(place, "m%d" % place), None)
                               for place in range(total)]
 
         def run_mutations(owned, jobs, passed_on):
@@ -543,7 +565,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(calls, ["fresh", "baseline", "environment"])
         self.assertIn("no mutation was run", printed)
         # It is not a way to run a part without saying so.
-        for extra in (["--part", "0/2"], ["--list"]):
+        for extra in (["--part", "0/2"], ["--list"], ["--validator"]):
             with self.assertRaises(SystemExit):
                 self._main(["--environment"] + extra)
 
@@ -677,9 +699,10 @@ class HarnessTests(unittest.TestCase):
                 scope["coverage_section"]([], {})
             self.assertEqual(len(scope["fails"]), 1)
 
-    def _runner(self, script, jobs_file=None):
-        """The harness's run_mutations over a list of five stand-in mutations under two headings."""
-        scope = {"os": os, "sys": sys, "subprocess": subprocess, "threading": threading, "queue": queue, "json": json,
+    def _runner(self, script, jobs_file=None, processes=None):
+        """The harness's run_mutations over a list of five stand-in mutations under two headings.
+        `processes` stands in for the subprocess module where a test starts no process."""
+        scope = {"os": os, "sys": sys, "subprocess": processes or subprocess, "threading": threading, "queue": queue, "json": json,
                  "fails": [], "__file__": jobs_file or "no-such-file.py"}
         self._lifted(("run_mutations", "Mutation"), scope)
         ran = []
@@ -729,6 +752,10 @@ for (count, place) in enumerate(mine):
         say(message)
     if script.get("noise") == [number, count]:
         print("something a library printed")
+    if script.get("bytes") == [number, count]:
+        sys.stdout.flush()
+        sys.stdout.buffer.write(b"caf\xe9 \xff in no encoding\n")
+        sys.stdout.buffer.flush()
 if script.get("strays") == number:
     say({"index": 99, "verdict": "CAUGHT", "fails": [], "printed": "  CAUGHT  not this run's\n"})
 if script.get("no_again") != number:
@@ -737,17 +764,38 @@ say({"done": number})
 sys.exit(script.get("exits", {}).get(str(number), 0))
 """
 
-    def _in_processes(self, script, owned=(0, 1, 2, 3, 4), jobs=2):
+    def _bounded(self, call, seconds):
+        """What `call` returns, or a failure when it has not returned in `seconds`. run_mutations waits
+        for its processes, and a test of what it does when one goes quiet must not wait with it: under
+        the harness a test that never ends is a mutation run that never ends."""
+        box = {}
+
+        def run():
+            try:
+                box["returned"] = call()
+            except BaseException as error:  # noqa: BLE001 - handed to the test, whatever it is
+                box["raised"] = error
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(seconds)
+        self.assertFalse(thread.is_alive(), "still waiting for its processes after %d seconds" % seconds)
+        if "raised" in box:
+            raise box["raised"]
+        return box["returned"]
+
+    def _in_processes(self, script, owned=(0, 1, 2, 3, 4), jobs=2, passed_on=("--part=0/1",)):
         """run_mutations with `jobs` stand-in processes. Returns (verdicts, places, failures, printed)."""
         with tempfile.TemporaryDirectory() as folder:
             worker = os.path.join(folder, "worker.py")
             with open(worker, "w") as handle:
                 handle.write(self.WORKER)
             (scope, mutations, ran) = self._runner(script, worker)
-            script = dict(script, places=list(owned), passed_on=["--part=0/1"])
+            script = dict(script, places=list(owned), passed_on=list(passed_on))
             printed = io.StringIO()
             with mock.patch.dict(os.environ, {"HARNESS_TEST_SCRIPT": json.dumps(script)}), contextlib.redirect_stdout(printed):
-                (verdicts, places) = scope["run_mutations"]([mutations[place] for place in owned], jobs, ["--part=0/1"])
+                (verdicts, places) = self._bounded(
+                    lambda: scope["run_mutations"]([mutations[place] for place in owned], jobs, list(passed_on)), 120)
         self.assertEqual(ran, [], "with several processes the one that started them runs no mutation itself")
         return verdicts, sorted(places), scope["fails"], printed.getvalue()
 
@@ -802,7 +850,7 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
 
     def test_a_worker_runs_every_nth_mutation_of_the_share_and_hands_each_result_back_as_a_line(self):
         scope = {"io": io, "contextlib": contextlib, "json": json, "sys": sys, "fails": []}
-        self._lifted(("worker", "_run_captured", "Mutation"), scope)
+        self._lifted(("worker", "_run_captured", "_say", "Mutation"), scope)
         ran = []
 
         def mutation(place, verdict):
@@ -968,7 +1016,7 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
             return scope["fails"], scope["run_counts"]["environment"], printed.getvalue()
 
     def test_an_environment_case_that_does_not_hold_fails_the_run(self):
-        """Section [D] and the baseline are all the harness does on Windows since 2027-01-01."""
+        """Section [D] and the baseline are all the `windows` job has the harness do since 2027-01-01."""
         def careful(work):
             with open(os.path.join(work, "README.md"), "rb") as handle:
                 data = handle.read()
@@ -996,6 +1044,318 @@ sys.exit(script.get("exits", {}).get(str(number), 0))
 
         (fails, counted, _) = self._environment(careful, Slow)
         self.assertEqual((fails, counted), (["validator runtime regression"], 7))
+
+    # ---- The validator mutations alone (--validator), which is how the parts run a second time on
+    # Windows, and what a run in several processes needs there. The validator runs in CI on Windows only,
+    # and until these legs nothing showed any longer that each of its checks fires there. ----
+
+    # Written here and not read from the harness: what the restriction must pick is said from outside it.
+    VALIDATORS = ("check", "notice")
+
+    def test_the_validator_mutations_alone_are_every_check_and_notice_once_over_the_parts(self):
+        """The restricted parts between them own every mutation of kind check or notice exactly once and
+        nothing else. A restriction that picked nothing, or the checks without the notices, would leave a
+        Windows leg green with those mutations run nowhere on Windows."""
+        whole = self._listed()
+        wanted = [row for row in whole if row[3] in self.VALIDATORS]
+        self.assertGreater(len(wanted), 60)
+        self.assertGreater(len(whole) - len(wanted), 600)
+        # The same mutations by another road: they are the ones written under section [C].
+        self.assertEqual(wanted, [row for row in whole if row[2] == "C"])
+        self.assertEqual({row[3] for row in wanted}, set(self.VALIDATORS))
+
+        def without_part(rows):
+            return [(row[0],) + row[2:] for row in rows]
+
+        self.assertEqual(without_part(self._listed("--validator")), without_part(wanted))
+        places = [row[0] for row in wanted]
+        for parts in sorted({1, 2, 3, 5, self._parts_in_ci()}):
+            seen = []
+            for part in range(parts):
+                rows = self._listed("--validator", "--part", "%d/%d" % (part, parts))
+                # The rule is the whole list's: place modulo the number of parts. So a restricted part is the
+                # part of the whole run with the other kinds left out, which the test of the parts above
+                # holds to the same rule.
+                self.assertEqual([row[0] for row in rows], [place for place in places if place % parts == part], (part, parts))
+                self.assertEqual(without_part(rows), [(row[0],) + row[2:] for row in wanted if row[0] % parts == part])
+                for row in rows:
+                    self.assertEqual(row[1], "%d/%d" % (part, parts))
+                # No part of the number CI uses is empty: an empty one is refused when it runs (below).
+                if parts == self._parts_in_ci():
+                    self.assertGreater(len(rows), 0, (part, parts))
+                seen += [row[0] for row in rows]
+            self.assertEqual(sorted(seen), places, "%d parts" % parts)
+            self.assertEqual(len(seen), len(set(seen)), "%d parts" % parts)
+
+    # Seven stand-in mutations: three unit mutations, then what section [C] holds.
+    SEVEN = {3: "check", 4: "check", 5: "notice", 6: "check"}
+
+    def test_a_run_of_the_validator_mutations_alone_runs_its_part_of_them_and_counts_what_ran(self):
+        (code, calls, printed, fails) = self._main(["--validator", "--part", "1/3"], kinds=self.SEVEN)
+        self.assertEqual(code, 0, printed)
+        # Places 1 and 4 are part 1 of 3, and 4 is the validator's. The baseline first, the workers told both
+        # the part and the restriction, and section [E] after, as in any part.
+        self.assertEqual(calls, ["fresh", "baseline", ("mutations", [4], 1, ["--part=1/3", "--validator"]), ("coverage", [4], [4])])
+        # It says how many there are and how many are its own, before it runs anything.
+        self.assertIn("validator mutations only: 4 of the 7 registered are the validator's (3 checks, 1 freshness notices), "
+                      "and this run owes 1 of them", printed)
+        self.assertIn("RESULT: part 1 of 3, validator mutations only: all 1 of its mutations caught, "
+                      "of 4 validator mutations among 7 registered", printed)
+        # The three parts hold each validator mutation once, and no other.
+        shares = [self._main(["--validator", "--part", "%d/3" % part], kinds=self.SEVEN)[1][2][1] for part in range(3)]
+        self.assertEqual(shares, [[3, 6], [4], [5]])
+
+        # What ran is counted against that share, after it ran: nothing, one twice, a unit mutation of this
+        # same part (which the restriction leaves out), a validator mutation of another part, and the right
+        # number of the wrong ones.
+        for run in (lambda owned: [], lambda owned: [4, 4], lambda owned: [4, 1], lambda owned: [4, 3], lambda owned: [1]):
+            (code, _, printed, fails) = self._main(["--validator", "--part", "1/3"], run, kinds=self.SEVEN)
+            self.assertEqual(code, 1, printed)
+            self.assertGreaterEqual(len(fails), 1, printed)
+            self.assertIn("part 1 of 3 ", fails[0])
+            self.assertIn("*** SHARE ***", printed)
+            self.assertNotIn("caught", printed)
+
+        # In several processes, and as one of them.
+        (_, calls, _, _) = self._main(["--validator", "--part", "0/3", "--jobs", "3"], kinds=self.SEVEN)
+        self.assertEqual(calls[2], ("mutations", [3, 6], 3, ["--part=0/3", "--validator"]))
+        (code, calls, _, _) = self._main(["--part=1/3", "--validator", "--worker", "0/2"], kinds=self.SEVEN)
+        self.assertEqual((code, calls), (0, [("worker", [4], 0, 2)]))
+
+        # With no part it is every validator mutation, and the sections a whole run has.
+        (code, calls, printed, _) = self._main(["--validator"], kinds=self.SEVEN)
+        self.assertEqual(code, 0, printed)
+        self.assertEqual(calls, ["fresh", "baseline", ("mutations", [3, 4, 5, 6], 1, ["--validator"]), "environment",
+                                 ("coverage", [3, 4, 5, 6], [3, 4, 5, 6])])
+        self.assertIn("RESULT: validator mutations only: all 4 of its mutations caught", printed)
+
+        # And without the choice nothing has changed: the part is the whole part, and no worker is told otherwise.
+        (code, calls, printed, _) = self._main(["--part", "1/3"], kinds=self.SEVEN)
+        self.assertEqual(calls, ["fresh", "baseline", ("mutations", [1, 4], 1, ["--part=1/3"]), ("coverage", [1, 4], [1, 4])])
+        self.assertNotIn("validator mutations only", printed)
+
+    def test_a_run_of_the_validator_mutations_alone_that_owes_none_is_refused_before_it_runs(self):
+        """A run that owes nothing runs nothing, and the count of what ran finds nothing missing: every
+        restricted leg would be green on a restriction that picked no mutation at all."""
+        def refused(arguments, **registry):
+            (code, calls, printed, _) = self._main(arguments, **registry)
+            self.assertEqual((code, calls), (1, []), printed)
+            self.assertIn("*** RESTRICTION ***", printed)
+            self.assertIn("nothing was run", printed)
+            self.assertNotIn("caught", printed.replace("all of them caught", ""))
+            return printed
+
+        # One validator mutation, at place 3: part 0 of 3 has it, part 1 has none.
+        self.assertEqual(self._main(["--validator", "--part", "0/3"], kinds={3: "check"})[0], 0)
+        self.assertIn("owes no validator mutation", refused(["--validator", "--part", "1/3"], kinds={3: "check"}))
+        # No validator mutation registered at all, which is what a rule that picked nothing looks like.
+        printed = refused(["--validator"])
+        self.assertIn("0 of the 7 registered are the validator's", printed)
+        self.assertIn("owes no validator mutation", printed)
+        # The rule picks by kind. Held against where a mutation is written: a check outside section [C],
+        # and a mutation of section [C] that the rule did not pick.
+        self.assertIn("places [4] are in one and not in the other",
+                      refused(["--validator"], kinds={3: "check", 4: "check"}, sections={4: "B"}))
+        self.assertIn("places [2] are in one and not in the other",
+                      refused(["--validator"], kinds={3: "check"}, sections={2: "C"}))
+        # Listing runs nothing and refuses nothing.
+        self.assertEqual(self._main(["--validator", "--part", "1/3", "--list"], kinds={3: "check"})[:2], (0, []))
+
+        # The same, of the function itself.
+        scope = self._lifted(("restriction_problems", "VALIDATOR_SECTION", "Mutation"), {})
+        (problems, Mutation) = (scope["restriction_problems"], scope["Mutation"])
+        registry = [Mutation(0, "B", "text", "a", None), Mutation(1, "C", "check", "b", None), Mutation(2, "C", "notice", "c", None)]
+        self.assertEqual(problems(registry, [1, 2], [1]), [])
+        self.assertEqual(len(problems(registry, [1, 2], [])), 1)
+        self.assertEqual(len(problems(registry, [1], [1])), 1)
+        self.assertEqual(len(problems(registry, [0, 1, 2], [1])), 1)
+        self.assertEqual(len(problems(registry, [], [])), 2)
+
+    def test_the_share_of_a_restricted_run_is_the_rule_s_share_with_the_other_kinds_left_out(self):
+        scope = self._lifted(("part_of", "share_of", "share_problems"), {})
+        (share_of, problems) = (scope["share_of"], scope["share_problems"])
+        among = list(range(679, 750))
+        for parts in (1, 2, 3, 5, 71, 72):
+            shares = [share_of(750, part, parts, among) for part in range(parts)]
+            self.assertEqual(sorted(place for share in shares for place in share), among)
+            for (part, share) in enumerate(shares):
+                self.assertEqual(share, [place for place in among if place % parts == part])
+                self.assertEqual(share, [place for place in share_of(750, part, parts) if place in among])
+                self.assertEqual(problems(750, part, parts, share, among), [])
+                # A unit mutation of this very part is not the restricted run's to run.
+                left_out = [place for place in share_of(750, part, parts) if place not in among][:1]
+                self.assertEqual(len(problems(750, part, parts, share + left_out, among)), 1)
+                self.assertIn("not its own", problems(750, part, parts, share + left_out, among)[0])
+                if share:
+                    self.assertNotEqual(problems(750, part, parts, share[:-1], among), [], "one short")
+                    self.assertNotEqual(problems(750, part, parts, [], among), [], "nothing ran")
+                    self.assertNotEqual(problems(750, part, parts, share + share[:1], among), [], "one twice")
+        # A run that is restricted to nothing owes nothing and has nothing wrong with what it ran, which is
+        # why it is refused before it runs (the test above) and not by this count.
+        self.assertEqual(share_of(750, 0, 3, []), [])
+        self.assertEqual(problems(750, 0, 3, [], []), [])
+        # With no restriction both are what they were.
+        self.assertEqual(share_of(10, 1, 3, None), [1, 4, 7])
+        self.assertEqual(problems(10, 1, 3, [1, 4, 7, 2]), ["part 1 of 3 ran 1 mutations that belong to another part: places [2]"])
+
+    def test_a_worker_is_started_with_what_the_run_was_told_whatever_that_is(self):
+        # The stand-in worker ends with an error unless it was handed exactly what run_mutations was.
+        for passed_on in (["--part=0/1", "--validator"], ["--validator"], []):
+            (verdicts, places, fails, _) = self._in_processes({}, passed_on=passed_on)
+            self.assertEqual((places, fails), ([0, 1, 2, 3, 4], []), passed_on)
+
+    def test_what_a_worker_says_is_ascii_whatever_a_mutation_printed(self):
+        """A worker's line goes down a pipe that both ends read and write in the machine's encoding, which
+        on Windows is a code page and not UTF-8. In ASCII there is nothing either end can refuse."""
+        scope = self._lifted(("_say",), {"json": json, "sys": sys})
+        message = {"index": 3, "verdict": "CAUGHT", "fails": [], "printed": "  CAUGHT  caf\u00e9 \u2192 \U0001f600 \x81\n"}
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            scope["_say"](message)
+        line = printed.getvalue()
+        self.assertTrue(line.isascii(), line)
+        self.assertEqual((line.count("\n"), line[-1]), (1, "\n"))
+        self.assertEqual(json.loads(line), message)
+        # And into a stream that takes ASCII and nothing else, as the narrowest pipe would.
+        narrow = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+        with contextlib.redirect_stdout(narrow):
+            scope["_say"](message)
+        self.assertEqual(json.loads(narrow.buffer.getvalue().decode("ascii")), message)
+
+    def test_what_a_process_wrote_is_read_whatever_bytes_it_holds(self):
+        """REGRESSION in waiting: the pipe was read in the machine's own encoding. A byte that is no character
+        in it raised in the thread that read the pipe, the thread ended without a word, and the run waited
+        for a process that nobody would report as ended."""
+        (verdicts, places, fails, printed) = self._in_processes({"bytes": [1, 0]})
+        self.assertEqual((places, fails), ([0, 1, 2, 3, 4], []), printed)
+        self.assertEqual(verdicts, dict.fromkeys(range(5), "CAUGHT"))
+        # Shown, with each byte that is not ASCII written out, and nobody's result.
+        self.assertIn("  (worker 1) caf\\xe9 \\xff in no encoding\n", printed)
+
+    def test_a_reader_that_cannot_go_on_says_so_and_the_run_does_not_wait_for_it(self):
+        """Each process's pipe is read by a thread, and the run waits until every thread has said that its
+        process ended. Here the reading raises after one result, and no process is started at all."""
+        class Pipe:
+            def __init__(self, lines):
+                self.lines = lines
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *raised):
+                return False
+
+            def __iter__(self):
+                yield from self.lines
+                raise ValueError("I/O operation on closed file.")
+
+        class Process:
+            def __init__(self, command, **how):
+                number = int(command[-1].split("/")[0])
+                self.stdout = Pipe([json.dumps({"index": number, "verdict": "CAUGHT", "fails": [], "printed": "  CAUGHT  m%d\n" % number}) + "\n"])
+
+            def wait(self):
+                return 0
+
+        (scope, mutations, ran) = self._runner({}, processes=argparse.Namespace(PIPE=subprocess.PIPE, Popen=Process))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            (verdicts, places) = self._bounded(lambda: scope["run_mutations"](mutations, 2, []), 30)
+        self.assertEqual((sorted(places), sorted(verdicts), ran), ([0, 1], [0, 1], []))
+        for number in (0, 1):
+            self.assertIn("worker %d of 2: what it wrote could not be read to its end (ValueError)" % number, scope["fails"])
+            self.assertIn("worker %d of 2 ended with exit code 0 before it had run its share" % number, scope["fails"])
+            self.assertIn("worker %d of 2 did not run the baseline again after its mutations" % number, scope["fails"])
+        for place in (2, 3, 4):
+            self.assertIn("  *** NOT RUN *** m%d" % place, printed.getvalue())
+
+    def test_the_run_prints_whatever_character_it_is_handed(self):
+        """What the run prints holds what other programs printed. Into a pipe with a code page for its
+        encoding, a character the page lacks raised at the print: in a red baseline, at the line saying why."""
+        # newline="\n": with none named, a text stream writes the machine's line end for each "\n", which
+        # is CR LF on Windows, and the bytes compared below would differ there by that alone.
+        narrow = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict", newline="\n")
+        with self.assertRaises(UnicodeEncodeError):
+            narrow.write("caf\u00e9\n")
+        narrow = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict", newline="\n")
+        # A stream that cannot be told how to treat such a character (a StringIO, as under a test) is left alone.
+        scope = self._lifted(("_print_whatever_it_holds",), {"sys": argparse.Namespace(stdout=narrow, stderr=io.StringIO())})
+        scope["_print_whatever_it_holds"]()
+        narrow.write("  $ pwsh -File x.ps1   (exit 1)\n    caf\u00e9 \u2192 here\n")
+        narrow.flush()
+        self.assertEqual(narrow.buffer.getvalue(), b"  $ pwsh -File x.ps1   (exit 1)\n    caf\\xe9 \\u2192 here\n")
+        self.assertEqual(narrow.encoding, "ascii")
+        # main() does it before it prints or reads anything, a worker's main() included.
+        main = [node for node in self.tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"]
+        self.assertEqual(len(main), 1)
+        self.assertEqual(ast.unparse(main[0].body[0]), "_print_whatever_it_holds()")
+
+    def test_a_command_s_output_is_read_whatever_bytes_it_holds(self):
+        """Every suite and the validator are run through sh(), which reads what they print in the machine's
+        encoding. A byte that is no character in it raised from inside subprocess.run."""
+        with tempfile.TemporaryDirectory() as folder:
+            scope = self._lifted(("sh",), {"subprocess": subprocess, "WORK": folder, "_commands": []})
+            # 0x81 is no character in UTF-8 here, nor in the code page of the Windows runner.
+            done = scope["sh"]('"%s" -c "import sys; sys.stdout.buffer.write(bytes([111, 107, 32, 129, 10]))"' % sys.executable)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.strip(), "ok \\x81")
+        self.assertEqual(len(scope["_commands"]), 1)
+
+    def test_a_tree_that_something_still_holds_is_tried_again_and_only_then_given_up_on(self):
+        """On Windows a file that another program has open cannot be removed, and several processes now copy
+        and remove a tree at once. A refusal that passes must not end a worker; one that does not pass still
+        ends it, with the refusal."""
+        waits = ast.literal_eval(self.assigned["_REMOVAL_WAITS"])
+        self.assertIsNone(waits[-1])
+        self.assertGreaterEqual(len(waits), 4)
+        self.assertTrue(all(0 < wait <= 5 for wait in waits[:-1]), waits)
+        waited = []
+
+        class Refusing:
+            """shutil, whose rmtree refuses a number of times and then removes."""
+
+            def __init__(self, refusals):
+                (self.left, self.asked) = (refusals, 0)
+
+            def rmtree(self, path, **hooks):
+                self.asked += 1
+                if self.left:
+                    self.left -= 1
+                    raise PermissionError(13, "The process cannot access the file because it is being used by another process", path)
+                shutil.rmtree(path, **hooks)
+
+        def a_tree():
+            folder = tempfile.mkdtemp(prefix="harness-held-")
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+            tree = os.path.join(folder, "repo")
+            os.mkdir(tree)
+            with open(os.path.join(tree, "README.md"), "w") as handle:
+                handle.write("held\n")
+            return tree
+
+        def remover(stand_in):
+            del waited[:]
+            return self._removers(shutil=stand_in, time=argparse.Namespace(sleep=waited.append))[0]
+
+        for refusals in range(len(waits)):
+            (tree, stand_in) = (a_tree(), Refusing(refusals))
+            remover(stand_in)(tree)
+            self.assertFalse(os.path.exists(tree), refusals)
+            self.assertEqual((stand_in.asked, waited), (refusals + 1, list(waits[:refusals])))
+        # Refused at every try: the last refusal is raised, and the tree is still there to be seen.
+        (tree, stand_in) = (a_tree(), Refusing(len(waits)))
+        with self.assertRaises(PermissionError):
+            remover(stand_in)(tree)
+        self.assertEqual((stand_in.asked, waited), (len(waits), list(waits[:-1])))
+        self.assertTrue(os.path.exists(tree))
+        # A removal that raised nothing and removed nothing is not a removal, however often it is tried.
+        tree = a_tree()
+        with self.assertRaises(RuntimeError):
+            remover(argparse.Namespace(rmtree=lambda path, **hooks: None))(tree)
+        self.assertEqual(waited, list(waits[:-1]))
+        # And a path that is not there is nothing to wait for.
+        remover(Refusing(9))(os.path.join(os.path.dirname(tree), "never-made"))
+        self.assertEqual(waited, [])
 
 
 if __name__ == "__main__":
