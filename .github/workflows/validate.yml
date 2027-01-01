@@ -23,46 +23,30 @@ permissions:
 
 # Separate jobs so a validator failure and a Python syntax error each get an
 # independent status check, and neither can mask the other.
+#
+# The branch rule on main requires the checks named `validate`, `python` and
+# `waf-engines`. `validate` is the last job below: it runs nothing itself and
+# fails unless the Windows job and every part of the mutation run succeeded.
 jobs:
-  validate:
+  # What only Windows shows: the checkout with CRLF line ends, the validator
+  # and its unit tests under Windows PowerShell paths and encodings, and the
+  # Python suites started from a Windows shell. Until 2027-01-01 this job also
+  # ran every mutation, one after another, and took 97 minutes doing it; the
+  # mutations run in the `mutations` job now, on Linux, in parts.
+  windows:
     runs-on: windows-latest
+    # Minutes of work. A step that never ends should not hold a runner for the
+    # six-hour default.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The validator parses helper YAML with a real parser instead of regexes.
-      #
-      # Retried, because PSGallery lookups fail transiently: on 2026-09-02 this
-      # exact line returned "No match was found for ... 'powershell-yaml'" on the
-      # same runner image that had installed it three days earlier, and that one
-      # blip took down the whole job -- validator, unit suite, and mutation
-      # harness -- on a docs-only PR. The weekly schedule exists to surface real
-      # drift; it should not be indistinguishable from a bad five seconds at
-      # PSGallery. Three attempts, short backoff. A genuine failure still fails
-      # the job with the last error, and "installed but not importable" is
-      # treated as a failure rather than trusting Install-Module's return.
-      #
-      # One version, named here: the newest release is not installed unseen.
-      # Dependabot does not read the PowerShell Gallery, so to move it, change
-      # the number here and wherever a test says it must match.
+      # The version and the retries are in the script, once for every job
+      # that needs the module.
       - name: Install powershell-yaml
         shell: pwsh
-        run: |
-          $attempts = 3
-          for ($i = 1; $i -le $attempts; $i++) {
-            try {
-              Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force -AllowClobber -ErrorAction Stop
-              if (Get-Module -ListAvailable -Name powershell-yaml) {
-                Write-Host "powershell-yaml installed on attempt $i"
-                exit 0
-              }
-              throw "Install-Module returned but the module is not importable"
-            } catch {
-              Write-Host "Attempt $i of ${attempts} failed: $($_.Exception.Message)"
-              if ($i -eq $attempts) { throw }
-              Start-Sleep -Seconds (10 * $i)
-            }
-          }
+        run: ./scripts/install-powershell-yaml.ps1
 
       - name: Run validator unit tests
         shell: pwsh
@@ -74,17 +58,90 @@ jobs:
         shell: pwsh
         run: ./scripts/validate-skill-pack.ps1
 
-      # Proves the REGRESSION tests actually catch their bugs and that every
-      # validator check fires. Needs both pwsh and python, so it runs here where
-      # powershell-yaml is already installed. Without this the harness would sit
-      # in the repo unrun, which is the failure mode it exists to prevent.
-      - name: Mutation-check the suites and the validator's checks
+      # The harness's baseline is the validator, its unit tests and both Python
+      # suites (the builder's and scripts/tests) on a copy of this checkout,
+      # and it says what a red one printed. Its environment section is the
+      # CRLF, LF, BOM, UTF-16, wildcard-name and relative-root cases. No
+      # mutation runs here.
+      - name: Run every suite at baseline and the harness's environment section
         if: ${{ !cancelled() }}
         shell: pwsh
-        run: python scripts/tests/mutation-check.py
+        run: python scripts/tests/mutation-check.py --environment
+
+  # Proves the REGRESSION tests actually catch their bugs and that every
+  # validator check fires. Without this the harness would sit in the repo
+  # unrun, which is the failure mode it exists to prevent.
+  #
+  # In parts, because one after another the mutations took 97 minutes on the
+  # Windows runner. A mutation runs in the part that its place in the harness's
+  # list, counted from 0, leaves when divided by the number of parts; each part
+  # counts what it ran against that rule and fails on a difference, and a test
+  # in scripts/tests holds the list below to the number in the command. To
+  # change the number of parts, change both.
+  #
+  # fail-fast is off so that one red part does not cancel the others: each
+  # part's log then says which of its own mutations were missed.
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install powershell-yaml
+        shell: pwsh
+        run: ./scripts/install-powershell-yaml.ps1
+
+      # --jobs auto: one process for each core the runner reports, which the
+      # run prints. Each has its own scratch copy of the repository.
+      - name: Mutation-check the suites and the validator's checks, one part
+        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/3 --jobs auto
+
+  # The check the branch rule asks for. always(), because a job that needs
+  # another and has no `if` is skipped when that one fails, and by GitHub's
+  # documentation a skipped job is reported as passed and "will not prevent a
+  # pull request from merging, even if it is a required check" (read
+  # 2027-01-01, not seen on a run here): without it a red mutation part would
+  # leave `validate` skipped and the pull request free to merge. The step then
+  # reads each needed job's result, so failed, cancelled and skipped all fail
+  # here. A job added to this workflow that `validate` should stand for goes in
+  # `needs`; a test in scripts/tests fails on one that is in neither this list
+  # nor the branch rule.
+  validate:
+    needs: [windows, mutations]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job this check stands for succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS"])
+          for job in sorted(needs):
+              print(job + ": " + str(needs[job].get("result")))
+          if not needs or any(said.get("result") != "success" for said in needs.values()):
+              sys.exit("validate: a job this check stands for did not succeed")
+          PY
 
   python:
     runs-on: ubuntu-latest
+    # Twenty seconds of work. It had no limit of its own until 2027-01-01.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -33,8 +33,16 @@ python -m unittest discover -s scripts/tests -p "test_*.py"
 python3 scripts/check_agent_startup.py
 
 # Mutation-check every suite (proves the REGRESSION tests and the grader's
-# checks actually catch their bugs)
+# checks actually catch their bugs). With no argument: every mutation, one
+# after another, about 35 minutes on Linux.
 python3 scripts/tests/mutation-check.py
+
+# The same list as CI runs it: one part of K, in one process for each core.
+# All K parts and --environment together are the command above. --list prints
+# every mutation with its place and part and runs nothing.
+python3 scripts/tests/mutation-check.py --part 0/3 --jobs auto
+python3 scripts/tests/mutation-check.py --environment
+python3 scripts/tests/mutation-check.py --list
 
 # Behavioral half of the golden prompts: drives a model through every fixture
 # and grades the answers. Needs a credential in the environment, never on the
@@ -53,12 +61,43 @@ python3 scripts/record_golden_run.py --check
 ```
 
 CI runs everything except the model run on every pull request and on pushes
-to `main` (three jobs: `validate` on windows-latest, `python` and
-`waf-engines` on ubuntu-latest), plus weekly on a
+to `main`, plus weekly on a
 schedule so runner-image and module drift surfaces on its own rather than as a
 mystery failure in whatever PR happens to come next. A push to a topic branch
 with no open PR runs nothing, so run them locally before pushing; several bugs
 in this repo's history reached CI only because a local run was skipped.
+
+The branch rule on `main` asks for three checks, `validate`, `python` and
+`waf-engines`, and the workflow has five jobs:
+
+- `windows` (windows-latest): the checkout with CRLF line ends, the
+  validator's unit tests, the validator, then
+  `mutation-check.py --environment`, which is every suite at baseline (the
+  validator, its tests, the builder's tests and `scripts/tests`) and the
+  harness's environment section. No mutation runs there.
+- `mutations` (ubuntu-latest, one job for each part): every mutation, by
+  `mutation-check.py --part I/3 --jobs auto`.
+- `validate` (ubuntu-latest): runs nothing of its own. It needs `windows` and
+  `mutations`, runs whatever became of them (`if: always()`), and fails unless
+  each succeeded. A job whose needed job failed is skipped unless its `if`
+  says otherwise, and by GitHub's documentation a skipped job is reported as
+  passed and "will not prevent a pull request from merging, even if it is a
+  required check" (read 2027-01-01, not seen on a run here), which is why the
+  condition is written out and the results are read in a step.
+- `python` and `waf-engines` (ubuntu-latest), as before, each its own check.
+
+The script both Windows and Linux jobs install the YAML module with is
+[scripts/install-powershell-yaml.ps1](scripts/install-powershell-yaml.ps1).
+Until 2027-01-01 `validate` was one Windows job that ran every mutation one
+after another: 24 minutes on 2026-12-31, 97 on the last push of pull request
+119. The same list took 35 minutes on Linux in one process. In three parts of
+two processes each, run one after another on a four-core machine that other
+work kept at a load of 7 to 13, the parts took 6 min 24 s, 8 min 29 s and
+7 min 52 s, and `--environment` 66 s. By GitHub's documentation its runners
+for a public repository have four cores; the run prints the number it found
+and starts that many processes. None of this has been timed on GitHub yet:
+read the first run's job times, and change the number of parts if the
+slowest is far from what these figures suggest.
 
 A second workflow, `golden-run` (`.github/workflows/golden-run.yml`), does
 call a model. It is chained by `workflow_run` after a scheduled or manually
@@ -69,7 +108,7 @@ opens a pull request holding the refreshed marker, from the workflow's own
 branch `golden-run/marker`, so a stale NOTICE never has to wait on a person
 running `record_golden_run.py` by hand; a real fixture failure opens an issue
 naming it instead, and touches nothing. It never pushes to `main`, which
-requires a pull request and the three CI jobs, and a test fails on any
+requires a pull request and the three required checks, and a test fails on any
 workflow that does. Two things about that pull request take a person: the
 repository setting "Allow GitHub Actions to create and approve pull requests"
 must be on for it to open at all, and GitHub holds its checks until someone
@@ -463,6 +502,10 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   puts the script's folder first, `python -m` the folder it is started in, so
   a file there named `argparse.py` or `unittest.py` is what gets imported.
   `scripts/check_agent_startup.py` refuses such a file; do not add one.
+- `@dataclass` looks its class's module up in `sys.modules`, and a class made
+  by `exec` in a bare scope has none: the decorator raises `AttributeError`
+  on `None`. `HarnessTests` lifts code out of `mutation-check.py` that way, so
+  what it may need to lift is written as a plain class.
 
 **GitHub Actions**
 
@@ -502,6 +545,26 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   mutation with `pattern_mutation`, which finds its line by shape.
   `test_mutation_setups.py` counts every text mutation's text in the `python`
   job, so a text that is gone or doubled shows in seconds, not half an hour in.
+- A step that two jobs share is written once, in a script both call. A text
+  mutation's text must stand exactly once in its file, and one names the line
+  that installs the PowerShell module. When the mutations moved to a second
+  job that needs the same module (2027-01-01), the step went into
+  `scripts/install-powershell-yaml.ps1` and not into `validate.yml` a second
+  time; `test_mutation_setups.py` named the mutation within a second of the
+  line leaving the workflow, and the mutation now names the script.
+- A test that finds a command somewhere in a workflow passes when the step
+  does not run it. The test of the `mutations` job read its command from the
+  words `mutation-check.py` to the end of the line, so `run: echo python
+  scripts/tests/mutation-check.py ...` passed it, as did the command inside a
+  block that went on after it failed: a part that is green with no mutation
+  run, found by a review on 2027-01-01 and not by a run. Compare a step's
+  whole `run:` value, and the `shell:` of every step of the job.
+- Most of the mutation run's time was the platform, not the work: the same
+  699 mutations took 97 minutes on windows-latest and 34 minutes 41 seconds
+  here on Linux, both one after another. On Linux a third of it is the 71
+  validator mutations (about 10 s each: two runs of the validator and a copy
+  of the repository), and the 628 others average 2 s. Measure on the platform
+  before splitting further.
 
 ## Testing policy
 
@@ -524,8 +587,12 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   fires -- which is exactly how the `$requiredFiles` guard shipped uncovered. A
   message whose literal text is too generic to match automatically goes in
   `COVERED_BY_NAME` pointing at the mutation that covers it, and that mutation
-  is asserted to have run; one with genuinely no mutation goes in
-  `UNMUTATED_MESSAGES` with a reason. Both are checked for staleness.
+  is asserted to be registered and, by the run that owns it, to have run; one
+  with genuinely no mutation goes in
+  `UNMUTATED_MESSAGES` with a reason. Both are checked for staleness. The
+  section is held over every mutation registered, not over the ones a run
+  ran: a part of the list (below) runs a share of them, and a coverage check
+  cut down to the share would miss a message that no part covers.
 - When a test is meant to catch a specific bug, reintroduce that bug and
   confirm the test fails. Several tests here looked correct but proved nothing
   until that check was run. `scripts/tests/mutation-check.py` automates this and
@@ -562,21 +629,52 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   what it does under every mutation of the source. The scratch copy now
   stands in a private directory from `mkdtemp`, not at one fixed name under
   the shared temporary directory, so two runs at once no longer share it.
-- **A mutation must be caught by a test that runs on Windows.** The harness
-  runs on windows-latest and nowhere else in CI, and three mutations added on
-  2027-01-01 were CAUGHT on Linux and MISSED there: one whose test runs a
-  step's script and so skips without a POSIX shell, one whose test compares
-  a file mode that `chmod` does not change on Windows, and one whose test
-  makes a file name holding a line feed, which Windows refuses. Give such a
-  mutation a second test that reads the text or stubs the call (`os.chmod`,
-  `os.path.islink`), beside the one that runs the real thing. A local run
-  cannot show this: read each new test for a skip, a mode, a shell, a link
-  or a file name before calling its mutation covered.
-- The validator runs only on windows-latest, which checks out CRLF while your
-  tree is almost certainly LF. Three checks have now been silently no-ops on CI
-  for exactly this reason. The mutation-check script exercises a CRLF checkout,
-  an LF checkout, a UTF-8 BOM, a UTF-16 file and a wildcard filename; keep those
-  passing.
+- **The mutations run in parts, on Linux, and nothing decides a part but a
+  mutation's place.** A call of `unit_mutation`, `check_mutation` and the rest
+  runs nothing: it puts the mutation on a list, and the end of the script runs
+  the ones the run owns. `--part I/K` owns the mutations whose place on that
+  list, counted from 0, leaves I when divided by K (`--list` prints place and
+  part). Adding a mutation therefore takes nothing more than adding it. Three
+  things keep a split from losing one without a word, and each has a mutation
+  of the harness behind it. A part counts what ran, after it ran, against the
+  places the rule gives it, and fails on a mutation it did not run, one it ran
+  twice and one that is another part's. Every part runs the baseline first and
+  stops on a red one, and each process runs it again after its mutations,
+  because a mutation reads CAUGHT when a suite is red for any reason: on
+  2027-01-01 a baseline here read validator FAILED and grader FAILED on a
+  fresh clone where both passed three minutes later with nothing changed, the
+  cause was not found, and the harness said only "not green". A red baseline
+  now prints what the red command printed. And a test in `scripts/tests`
+  holds the list of parts in `validate.yml` to the number in its command, and
+  `validate` to needing every job that is not its own check. **To change the
+  number of parts, change the list and the number together.** `--jobs N` runs a run's share in
+  N processes, each with its own scratch copy; a process that dies, or
+  reports less than it was handed, fails the run that started it.
+- **That a mutation is caught is proven on Linux; that the tests pass is
+  proven on Windows too.** Until 2027-01-01 the harness ran on windows-latest
+  and nowhere else in CI, and three mutations added that day were CAUGHT on
+  Linux and MISSED there: one whose test runs a step's script and so skips
+  without a POSIX shell, one whose test compares a file mode that `chmod`
+  does not change on Windows, and one whose test makes a file name holding a
+  line feed, which Windows refuses. The rule then was to give such a mutation
+  a second test that reads the text or stubs the call (`os.chmod`,
+  `os.path.islink`); the tests written under it stay.
+  The mutations now run on ubuntu-latest, so a test that skips on Windows can
+  carry a mutation, and a local run on Linux shows what CI will show. What
+  Windows still proves: every suite passes there at baseline, on a CRLF
+  checkout, with the environment section. What it no longer proves: that
+  each validator check fires under Windows, and that each mutation is caught
+  by a test that runs there. The validator mutations run under both line
+  endings on any platform, and line endings are the cause the next bullet
+  records for the three checks that went quiet on CI; a check that went quiet
+  on Windows for another reason (a path separator, say) would now pass CI. A new test must still
+  pass or skip on Windows: read it for a mode, a shell, a link or a file
+  name.
+- The validator's own job runs on windows-latest, which checks out CRLF while
+  your tree is almost certainly LF. Three checks have now been silently no-ops
+  on CI for exactly this reason. The mutation-check script exercises a CRLF
+  checkout, an LF checkout, a UTF-8 BOM, a UTF-16 file and a wildcard filename
+  (`--environment`, which the Windows job runs); keep those passing.
 - The golden-prompt grader (`scripts/grade_golden_output.py`) applies the
   validator's rules to model OUTPUT (unquoted `| where` booleans, unbounded
   raw searches, invented identifiers read by position) and two of its own that

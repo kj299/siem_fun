@@ -3,8 +3,11 @@
 
     python3 scripts/tests/mutation-check.py
 
-[A] is the baseline: every suite and the validator pass unmutated. Then four
-sections, all run against a scratch copy so the working tree is never touched:
+[A] is the baseline: every suite and the validator pass unmutated. It is run
+again after the mutations, by each process that ran any, because a mutation
+reads CAUGHT when a suite is red and the suites must still be green without
+one. Then four sections, all run against a scratch copy so the working tree is
+never touched:
 
   [B] UNIT MUTATIONS - for each REGRESSION test, and for the checks of the
       grader, the exporters, the startup guard and the detection assets,
@@ -27,18 +30,46 @@ sections, all run against a scratch copy so the working tree is never touched:
 
 Exit 0 means every mutation was caught. Add a case here whenever you add a
 REGRESSION test; see NOT_MUTATABLE for the ones that deliberately have none.
+
+With no argument every section runs, one mutation after another. Four arguments
+share the work out, and none changes what a mutation is or how it is judged:
+
+    --part I/K      [A], then the mutations of [B] and [C] whose place in the
+                    order they are registered in, counted from 0, leaves I when
+                    divided by K, then [E]. Every mutation is in exactly one of
+                    the K parts. A part ends by counting what it ran against
+                    what that rule gives it and fails on any difference, and
+                    [E] is held over everything registered, whichever part runs
+                    it. [D] is not run by a part.
+    --environment   [A] and [D], and nothing else.
+    --jobs N        run the mutations in N processes, each with a scratch copy
+                    of its own; `auto` is one for each core os.cpu_count()
+                    reports. The results are printed in the registered order.
+    --list          print every registered mutation (place, part, section,
+                    kind, label) and run nothing; with --part, that part's.
+
+CI runs the K parts as K jobs on Linux and --environment on Windows (see
+.github/workflows/validate.yml). All K parts and --environment together are
+one run with no argument. A mutation added to the end of a list is in the part
+its place gives it; nothing else has to be told about it.
 """
 from __future__ import annotations
 
+import argparse
 import atexit
+import contextlib
 import hashlib
+import io
+import json
 import os
+import queue
 import re
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -68,8 +99,8 @@ os.environ["WAF_ENGINES_SKIP"] = "1"
 # rather than looking like an oversight.
 NOT_MUTATABLE = {
     "the engine suites of test_waf_engines.py":
-        "they need Apache, nginx, the Core Rule Set and tclsh, which the Windows "
-        "runner this harness runs on does not have, so they are skipped here (see "
+        "they need Apache, nginx, the Core Rule Set and tclsh, which the CI jobs "
+        "this harness runs in do not install, so they are skipped here (see "
         "WAF_ENGINES_SKIP above). WAF_MUTS below mutates the rule file against the "
         "static tests of the same module, which need no engine. The engine suites "
         "were mutation-checked by hand, each rule defect put back in turn; the "
@@ -88,8 +119,15 @@ NOT_MUTATABLE = {
 }
 
 
+# The commands sh() ran since the baseline began, with what each said, for a red baseline to show.
+_commands: list = []
+
+
 def sh(cmd: str, cwd: str = WORK) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=cwd)
+    result = subprocess.run(cmd, shell=True, capture_output=True, text=True, cwd=cwd)
+    if len(_commands) < 64:
+        _commands.append((cmd, result))
+    return result
 
 
 PY_EXE = f'"{sys.executable}"'
@@ -100,7 +138,7 @@ def unittest_green(stderr: str) -> bool:
 
     The line is "OK", or "OK (skipped=N)" when a suite skipped something. The
     WAF engine tests skip wherever Apache, nginx and tclsh are not installed,
-    which includes the Windows runner this harness runs on; reading only a
+    which includes the CI jobs this harness runs in; reading only a
     bare trailing "OK" would call that a failure, and then every mutation
     below would be CAUGHT by a suite that was never green to begin with.
     """
@@ -120,7 +158,8 @@ GRADER = "scripts/grade_golden_output.py"
 # test in the directory fails, which is still exactly what grader_suite decides:
 # it runs every module until one goes red. What changed is the order and the
 # stopping. Running the whole directory once per mutation cost about 2 s on
-# Linux and several times that on the Windows runner, across some 400 mutations,
+# Linux and several times that on the Windows runner, where the mutations ran
+# until 2027-01-01, across some 400 mutations,
 # while most mutations are caught by the one module that names the file they
 # break. A wrong guess about which module that is costs time, never a catch.
 SCRIPT_TESTS_DIR = os.path.join(REPO, "scripts", "tests")
@@ -323,6 +362,93 @@ def edit_pattern(path: str, pattern: str, new: str) -> bool:
     return True
 
 
+class Mutation:
+    """One registered mutation: its place in the order, and what running it takes."""
+
+    def __init__(self, index: int, section: str, kind: str, label: str, run, expect_text: str | None = None) -> None:
+        (self.index, self.section, self.kind, self.label, self.run, self.expect_text) = (index, section, kind, label, run, expect_text)
+
+
+# Everything sections [B] and [C] run or print, in the order it is written below: a Mutation, or a
+# line of text (a section's heading, a note). Nothing runs where it is written. A call of
+# unit_mutation, check_mutation and the rest puts a mutation on these lists, and run_mutations()
+# at the end of the file runs the ones this run owns. That is what lets a run take one part of
+# the list (--part) or hand the list to several processes (--jobs), and lets section [E] be held
+# over every mutation there is, not over the ones one run happened to reach.
+SCRIPT: list = []
+MUTATIONS: list[Mutation] = []
+_current_section = ["B"]
+
+
+def section(letter: str, heading: str) -> None:
+    _current_section[0] = letter
+    SCRIPT.append("\n" + heading)
+
+
+def note(text: str) -> None:
+    SCRIPT.append(text)
+
+
+def _register(kind: str, label: str, run, expect_text: str | None = None) -> None:
+    MUTATIONS.append(Mutation(len(MUTATIONS), _current_section[0], kind, label, run, expect_text))
+    SCRIPT.append(MUTATIONS[-1])
+
+
+def part_of(index: int, parts: int) -> int:
+    """The part a mutation runs in: its place in the registered order, counted from 0, modulo the
+    number of parts. Nothing else decides it, so anyone can say which part owns a mutation from
+    --list, and a mutation added to the end of a list moves no other between parts unless a list
+    above it grew too."""
+    return index % parts
+
+
+def share_of(total: int, part: int, parts: int) -> list[int]:
+    """The places part `part` of `parts` must run, out of `total` registered, by that rule."""
+    return [index for index in range(total) if part_of(index, parts) == part]
+
+
+def share_problems(total: int, part: int, parts: int, ran: list[int]) -> list[str]:
+    """What is wrong with the places a run says it ran, as against the places the rule gives it.
+
+    Counted from what ran, after it ran, and not from the list the run was handed: a part that
+    was handed too little, a loop that stopped early, a worker that died with mutations still
+    to run and a mutation run twice all leave `ran` different from the rule's share, and each is
+    a failure of the part. Without this a part that ran nothing would report that everything it
+    ran was caught.
+    """
+    owed = share_of(total, part, parts)
+    out = []
+    missing = sorted(set(owed) - set(ran))
+    extra = sorted(set(ran) - set(owed))
+    twice = sorted({index for index in ran if ran.count(index) > 1})
+    if missing:
+        out.append(f"part {part} of {parts} owes {len(owed)} mutations and did not run {len(missing)} of them: places {missing[:20]}")
+    if extra:
+        out.append(f"part {part} of {parts} ran {len(extra)} mutations that belong to another part: places {extra[:20]}")
+    if twice:
+        out.append(f"part {part} of {parts} ran {len(twice)} mutations more than once: places {twice[:20]}")
+    return out
+
+
+def _caught_by(res: str) -> bool:
+    """A unittest suite says FAILED; the PowerShell suite says how many of its tests failed."""
+    return res in ("FAILED",) or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
+
+
+def _suite_mutation(label: str, breaker, suite, path: str | None) -> str:
+    """Put the tree back, break it, run the suite, and say whether the suite went red."""
+    reset()
+    if not breaker():
+        print(f"  SETUP-FAIL     {label}")
+        fails.append(f"setup: {label}")
+        return "SETUP-FAIL"
+    caught = _caught_by(suite(path))
+    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
+    if not caught:
+        fails.append(label)
+    return "CAUGHT" if caught else "MISSED"
+
+
 def pattern_mutation(label: str, path: str, pattern: str, new: str, suite) -> None:
     """unit_mutation for a line whose text somebody else moves: an action's commit and release, a
     package's version. Dependabot changes those, and a mutation that names today's value stops
@@ -330,29 +456,11 @@ def pattern_mutation(label: str, path: str, pattern: str, new: str, suite) -> No
     nothing. Both of Dependabot's first pull requests here that touched such a line went red that way
     (#103 and #104, 2026-12-24). `pattern` is a regular expression, read a line at a time, that must
     match exactly once; `new` may name its groups."""
-    reset()
-    if not edit_pattern(path, pattern, new):
-        print(f"  SETUP-FAIL     {label}")
-        fails.append(f"setup: {label}")
-        return
-    res = suite(path)
-    caught = res in ("FAILED",) or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
-    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
-    if not caught:
-        fails.append(label)
+    _register("pattern", label, lambda: _suite_mutation(label, lambda: edit_pattern(path, pattern, new), suite, path))
 
 
 def unit_mutation(label: str, path: str, old: str, new: str, suite) -> None:
-    reset()
-    if not edit(path, old, new):
-        print(f"  SETUP-FAIL     {label}")
-        fails.append(f"setup: {label}")
-        return
-    res = suite(path)
-    caught = res in ("FAILED",) or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
-    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
-    if not caught:
-        fails.append(label)
+    _register("text", label, lambda: _suite_mutation(label, lambda: edit(path, old, new), suite, path))
 
 
 def function_mutation(label: str, breaker, suite) -> None:
@@ -360,16 +468,7 @@ def function_mutation(label: str, breaker, suite) -> None:
     so that only the check under test sees a difference, or a JSON edit that must not depend on the
     numbers the file happens to hold today. The suite is told no file, so grader_suite runs every
     module in its usual order, after writing the behavior list again (see LIST_EXPORTER)."""
-    reset()
-    if not breaker():
-        print(f"  SETUP-FAIL     {label}")
-        fails.append(f"setup: {label}")
-        return
-    res = suite()
-    caught = res == "FAILED"
-    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
-    if not caught:
-        fails.append(label)
+    _register("function", label, lambda: _suite_mutation(label, breaker, suite, None))
 
 
 def _tree_fingerprint() -> str:
@@ -394,11 +493,7 @@ def _tree_fingerprint() -> str:
 # Counts for the summary line. Derived, not hand-maintained: a literal here goes
 # stale the moment a check is added, and the summary is the only line a reader
 # skims to see how much ran.
-run_counts = {"validator": 0, "environment": 0, "notice": 0}
-
-# Every expect_text passed to check_mutation, used by section [E] to prove that
-# no validator check shipped without a mutation behind it.
-expect_texts: list[str] = []
+run_counts = {"environment": 0}
 
 # Add-Issue messages that deliberately have no mutation of their own, and why.
 # Keep this small: an entry here is a check nothing proves fires.
@@ -410,14 +505,12 @@ UNMUTATED_MESSAGES = {
 
 # Messages whose literal text is too generic to match a mutation automatically,
 # mapped to the mutation that DOES cover them. Section [E] asserts each named
-# mutation actually ran, so this cannot become a way to wave a check through.
+# mutation is registered, and that it ran if this run owns it (its own part
+# fails if it did not), so this cannot become a way to wave a check through.
 COVERED_BY_NAME = {
     "$($entry.Path) is missing $($entry.Section).$($entry.Key)":
         "helper missing invocation.preferred_prompt entirely",
 }
-
-# Labels of the mutations that ran, for the COVERED_BY_NAME assertion above.
-ran_labels: list[str] = []
 
 
 TEXT_EXTENSIONS = ("md", "yaml", "yml", "json", "ps1", "py", "txt", "example")
@@ -462,30 +555,7 @@ def check_mutation(label: str, breaker, expect_text: str) -> None:
     returns False and changes nothing, which would otherwise read as a MISSED
     check against an unmodified repo rather than as the harness bug it is.
     """
-    run_counts["validator"] += 1
-    expect_texts.append(expect_text)
-    ran_labels.append(label)
-    fresh()
-    before = _tree_fingerprint()
-    breaker()
-    if _tree_fingerprint() == before:
-        print(f"  SETUP-FAIL     {label}  (breaker changed nothing)")
-        fails.append(f"setup: {label}")
-        return
-
-    missed = []
-    for ending, to_crlf in (("LF", False), ("CRLF", True)):
-        convert_line_endings(to_crlf)
-        out = validator_output()
-        failed = "validation passed" not in out
-        named = expect_text.lower() in out.lower()
-        if not (failed and named):
-            missed.append(f"{ending}(failed={failed} named={named})")
-    if missed:
-        print(f"  *** MISSED *** {label}  {' '.join(missed)}")
-        fails.append(f"{label} [{' '.join(missed)}]")
-    else:
-        print(f"  CAUGHT  {label}")
+    _register("check", label, lambda: _validator_mutation(label, breaker, expect_text, must_pass=False), expect_text)
 
 
 def check_notice(label: str, breaker, expect_text: str) -> None:
@@ -497,62 +567,93 @@ def check_notice(label: str, breaker, expect_text: str) -> None:
     passed" must still appear -- while the reason must still be named, under
     both line endings like every other validator mutation.
     """
-    run_counts["notice"] += 1
-    ran_labels.append(label)
+    _register("notice", label, lambda: _validator_mutation(label, breaker, expect_text, must_pass=True))
+
+
+def _validator_mutation(label: str, breaker, expect_text: str, must_pass: bool) -> str:
     fresh()
     before = _tree_fingerprint()
     breaker()
     if _tree_fingerprint() == before:
         print(f"  SETUP-FAIL     {label}  (breaker changed nothing)")
         fails.append(f"setup: {label}")
-        return
+        return "SETUP-FAIL"
     missed = []
     for ending, to_crlf in (("LF", False), ("CRLF", True)):
         convert_line_endings(to_crlf)
         out = validator_output()
         passed = "validation passed" in out
         named = expect_text.lower() in out.lower()
-        if not (passed and named):
-            missed.append(f"{ending}(passed={passed} named={named})")
+        if not (passed == must_pass and named):
+            missed.append(f"{ending}({'passed' if must_pass else 'failed'}={passed == must_pass} named={named})")
     if missed:
         print(f"  *** MISSED *** {label}  {' '.join(missed)}")
         fails.append(f"{label} [{' '.join(missed)}]")
-    else:
-        print(f"  NOTICED {label}")
+        return "MISSED"
+    print(f"  {'NOTICED' if must_pass else 'CAUGHT '} {label}")
+    return "NOTICED" if must_pass else "CAUGHT"
 
 
-print("=" * 74)
-print("MUTATION CHECK")
-print("=" * 74)
-fresh()
+def baseline_problems() -> list[str]:
+    """Every suite and the validator, on the tree as it stands in the scratch copy: what is red."""
+    del _commands[:]
+    _v, _ps, _py, _gr = validator(), ps_suite(), py_suite(), grader_suite(baseline=True)
+    print(f"  validator      : {_v}")
+    print(f"  powershell     : {_ps}")
+    print(f"  python         : {_py}")
+    print(f"  grader         : {_gr}")
+    _baseline = []
+    if _v != "PASSED":
+        _baseline.append(f"validator not green at baseline ({_v})")
+    if not (_ps.endswith(", 0 failed") and _ps[0].isdigit()):
+        _baseline.append(f"powershell suite not green at baseline ({_ps})")
+    if _py != "OK":
+        _baseline.append(f"python suite not green at baseline ({_py})")
+    if _gr != "OK":
+        _baseline.append(f"grader suite not green at baseline ({_gr})")
+    if _baseline:
+        # What the red command itself said. Each part of a split run stops here on its own
+        # machine, and "not green" alone sends whoever reads the log to run it all again.
+        for command, result in _commands:
+            if result.returncode != 0 and not command.startswith("git "):
+                print(f"\n  $ {command}   (exit {result.returncode})")
+                for line in (result.stdout + result.stderr).strip().splitlines()[-40:]:
+                    print(f"    {line}")
+    return _baseline
 
-print("\n[A] BASELINE AT HEAD")
-# Assert the baseline, do not merely print it. A mutation is judged CAUGHT when
-# the suite turns red, so a suite that is ALREADY red makes every mutation
-# against it look caught and can still exit 0. Abort instead: with a red
-# baseline every result below is meaningless, not merely suspect.
-_v, _ps, _py, _gr = validator(), ps_suite(), py_suite(), grader_suite(baseline=True)
-print(f"  validator      : {_v}")
-print(f"  powershell     : {_ps}")
-print(f"  python         : {_py}")
-print(f"  grader         : {_gr}")
-_baseline = []
-if _v != "PASSED":
-    _baseline.append(f"validator not green at baseline ({_v})")
-if not (_ps.endswith(", 0 failed") and _ps[0].isdigit()):
-    _baseline.append(f"powershell suite not green at baseline ({_ps})")
-if _py != "OK":
-    _baseline.append(f"python suite not green at baseline ({_py})")
-if _gr != "OK":
-    _baseline.append(f"grader suite not green at baseline ({_gr})")
-if _baseline:
-    print("\n" + "=" * 74)
-    print("ABORTING: baseline is not green, so no mutation result would mean anything.")
-    for b in _baseline:
-        print(f"  - {b}")
-    sys.exit(1)
 
-print("\n[B] UNIT MUTATIONS - each REGRESSION test vs the bug it names")
+def baseline() -> None:
+    """[A]: the tree as it was committed. A red suite ends the run."""
+    print("\n[A] BASELINE AT HEAD")
+    # Assert the baseline, do not merely print it. A mutation is judged CAUGHT when
+    # the suite turns red, so a suite that is ALREADY red makes every mutation
+    # against it look caught and can still exit 0. Abort instead: with a red
+    # baseline every result below is meaningless, not merely suspect.
+    _baseline = baseline_problems()
+    if _baseline:
+        print("\n" + "=" * 74)
+        print("ABORTING: baseline is not green, so no mutation result would mean anything.")
+        for b in _baseline:
+            print(f"  - {b}")
+        sys.exit(1)
+
+
+def baseline_again() -> list[str]:
+    """The same four on a fresh copy, after the mutations, in the process that ran them.
+
+    A mutation reads CAUGHT when a suite is red, whatever made it red. The baseline before the
+    mutations says the suites were green then; this says they still are, on the same machine,
+    under the load of the other processes of a --jobs run. On 2027-01-01 a baseline here read
+    validator FAILED and grader FAILED on a fresh clone where both passed three minutes later
+    with nothing changed, and what made them red was never found: the same thing in the middle of a run would have turned a
+    missed mutation into a caught one without a word.
+    """
+    fresh()
+    return [f"after the mutations: {problem}, so a CAUGHT above may be that and not its mutation"
+            for problem in baseline_problems()]
+
+
+section("B", "[B] UNIT MUTATIONS - each REGRESSION test vs the bug it names")
 PY_MUTS = [
     ("a documented vendor sourcetype without a CIM hint",
      '    "pps_filter_log": ["Email"],\n', ""),
@@ -1257,6 +1358,142 @@ unit_mutation("harness: the error hook changes the mode of what a link points to
               "    if not os.path.islink(path):\n        os.chmod(path, stat." + "S_IWRITE)\n",
               "    os.chmod(path, stat.S_IWRITE)\n", grader_suite)
 
+# The harness in parts (--part) and in several processes (--jobs), as CI runs it since 2027-01-01,
+# and what must not be lost by either. Each is judged by HarnessTests, which lists the registry
+# or lifts a function out of this file and runs it over stand-ins. First the rule that puts a
+# mutation in a part, and the count of what a part ran against what the rule gives it.
+HARNESS_MUTS = [
+    ("harness: a mutation whose place leaves the number of parts belongs to no part",
+     "    return index %" + " parts\n", "    return index % (parts + 1)\n"),
+    ("harness: a part that ran fewer mutations than it owes says nothing of it",
+     "    missing = sorted(set(owed) -" + " set(ran))\n", "    missing = []\n"),
+    ("harness: a mutation of another part that ran here is not refused",
+     "    extra = sorted(set(ran) -" + " set(owed))\n", "    extra = []\n"),
+    ("harness: a mutation that ran twice is not refused",
+     "    twice = sorted({index for index in ran if ran.count(index)" + " > 1})\n", "    twice = []\n"),
+    ("harness: what a part ran is not counted against what it owes",
+     "        for problem in share_problems(len(MUTATIONS), part, parts," + " places):\n", "        for problem in []:\n"),
+    ("harness: a part that is not one of the parts is taken, and runs nothing",
+     "    if not found or not int(found.group(1)) <" + " int(found.group(2)):\n", "    if not found:\n"),
+    ("harness: two mutations may carry one label",
+     "    if twice:\n        # A label is" + " how", "    if False:\n        # A label is how"),
+    # The baseline in every part, and what it says when it is red.
+    ("harness: the mutations are run with no baseline before them",
+     "    fresh()\n    base" + "line()\n", "    fresh()\n"),
+    ("harness: a red baseline is printed and the run goes on",
+     '            print(f"  - {b}")\n        sys.' + "exit(1)\n", '            print(f"  - {b}")\n'),
+    ("harness: a red validator is not a red baseline",
+     '    if _v !=' + ' "PASSED":\n', "    if False:\n"),
+    ("harness: a red PowerShell suite is not a red baseline",
+     '    if not (_ps.endswith(", 0 failed")' + " and _ps[0].isdigit()):\n", "    if False:\n"),
+    ("harness: a red builder suite is not a red baseline",
+     '    if _py !=' + ' "OK":\n', "    if False:\n"),
+    ("harness: a red suite under scripts/tests is not a red baseline",
+     '    if _gr !=' + ' "OK":\n', "    if False:\n"),
+    ("harness: a red baseline does not say what the red command printed",
+     "            if result.returncode != 0 and not command" + '.startswith("git "):\n', "            if False:\n"),
+    # Which sections a run is made of.
+    ("harness: --environment does not run the environment section",
+     "    if options.environment or not" + " options.part:\n", "    if not options.part and not options.environment:\n"),
+    ("harness: with no argument the environment section is not run",
+     "    if options.environment or not" + " options.part:\n", "    if options.environment:\n"),
+    # Section [E], which a part must hold over everything registered and not over its share.
+    ("harness: the coverage section is held over the checks of one part",
+     "    checks = [(m.label, m.expect_text) for m in MUTATIONS" + ' if m.kind == "check"]\n',
+     '    checks = [(m.label, m.expect_text) for m in owned if m.kind == "check"]\n'),
+    ("harness: a mutation named as covering a message is this run's, did not run, and passes",
+     "        elif _label in owned and _label not" + " in ran:\n", "        elif False:\n"),
+    ("harness: a mutation named as covering a message need not be registered",
+     "        if _label not" + " in labels:\n", "        if False:\n"),
+    # The suites again after the mutations, by whichever process ran them.
+    ("harness: the suites are not run again after the mutations",
+     "        fails.extend(baseline_" + "again())\n", "        pass\n"),
+    ("harness: a worker does not run the suites again after its mutations",
+     "        problems = baseline_" + "again()\n", "        problems = []\n"),
+    ("harness: what a worker found when it ran the suites again is dropped",
+     '        fails.extend(f"worker {number} of {jobs}, {problem}" for problem in again[number]' + '["again"])\n', "        pass\n"),
+    # Several processes: nothing one of them leaves out may read as caught.
+    ("harness: a process that ends early or with an error is not reported",
+     '            if message["ended"] != 0 or number' + " not in done:\n", "            if False:\n"),
+    ("harness: a result that is reported twice is counted once",
+     "            places.append(message" + '["index"])\n',
+     '            places.extend([message["index"]] if message["index"] not in reported else [])\n'),
+    ("harness: a worker runs the whole share, whichever worker it is",
+     "    for mutation in owned[number" + "::of]:\n", "    for mutation in owned:\n"),
+    ("harness: a worker is not told which part it is running",
+     "[sys.executable, me, *arguments," + ' "--worker", f"{number}/{jobs}"]', '[sys.executable, me, "--worker", f"{number}/{jobs}"]'),
+    # What every verdict passes through, and what the Windows job is left with. None was held by a test
+    # until the second review of the split: the exit code of the script, the judging of a suite and of
+    # the validator under both line endings, the registering of a notice, and a failing environment case.
+    ("harness: the script ends with 0 whatever main() found",
+     "    sys.exit(main(sys" + ".argv[1:]))\n", "    main(sys.argv[1:])\n"),
+    ("harness: a mutation reads CAUGHT whatever its suite said",
+     "    caught = _caught_by(suite(" + "path))\n", "    caught = True\n"),
+    ("harness: a validator mutation is run under LF only",
+     '    for ending, to_crlf in (("LF", False), ' + '("CRLF", True)):\n', '    for ending, to_crlf in (("LF", False),):\n'),
+    ("harness: a freshness notice is put on no list, and never runs",
+     '    _register("notice", label, lambda: _validator_mutation(label, breaker, expect_text, must_' + 'pass=True))\n', "    pass\n"),
+    ("harness: an environment case that does not hold is printed and fails nothing",
+     "        if not ok:\n            fails.append(" + "label)\n", "        if not ok:\n            pass\n"),
+    ("harness: a validator slower than its budget fails nothing",
+     '        fails.append("validator runtime ' + 'regression")\n', "        pass\n"),
+    ("harness: one process runs every mutation, its part's or not",
+     "            elif item.index in mine:\n                ran[item.index] = item" + ".run()\n",
+     "            else:\n                ran[item.index] = item.run()\n"),
+]
+for label, old, new in HARNESS_MUTS:
+    unit_mutation(label, HARNESS_FILE, old, new, grader_suite)
+
+# The same in the workflow: the parts CI runs, the job the branch rule asks for, and what is left
+# on Windows. Judged by WorkflowTests in test_record_golden_run.py, which reads the workflow as
+# text and runs the program of the `validate` job's one step.
+VALIDATE_YML = ".github/workflows/validate.yml"
+VALIDATE_MUTS = [
+    ("workflows: a part of the mutations is run by no job",
+     "        part: [0, 1, 2]\n", "        part: [0, 1]\n"),
+    ("workflows: the command names more parts than there are jobs",
+     "--part ${{ matrix.part }}/3 ", "--part ${{ matrix.part }}/4 "),
+    ("workflows: one red part of the mutations cancels the others",
+     "      fail-fast: false\n", ""),
+    ("workflows: the validate check no longer needs the parts of the mutation run",
+     "    needs: [windows, mutations]\n", "    needs: [windows]\n"),
+    ("workflows: the validate check is skipped when a job it needs fails, which GitHub counts as passed",
+     "    if: ${{ always() }}\n", ""),
+    ("workflows: the validate check passes when a job it needs was skipped or cancelled",
+     'said.get("result") != "success"', 'said.get("result") == "failure"'),
+    ("workflows: the validate check passes when it is handed no job at all",
+     "          if not needs or any(", "          if any("),
+    ("workflows: the validate job is given a name, and the branch rule waits for a check nobody reports",
+     "  validate:\n    needs:", "  validate:\n    name: gate\n    needs:"),
+    ("workflows: the python job waits for another, and is skipped when that one fails",
+     "  python:\n    runs-on: ubuntu-latest\n", "  python:\n    needs: [windows]\n    runs-on: ubuntu-latest\n"),
+    ("workflows: a failed part of the mutations is reported as passed",
+     "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n", "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    continue-on-error: true\n"),
+    ("workflows: the Windows job no longer runs the harness's environment section",
+     "mutation-check.py --environment\n", "mutation-check.py --list\n"),
+    ("workflows: the Windows job no longer runs the validator",
+     "        run: ./scripts/validate-skill-pack.ps1\n", "        run: echo skipped\n"),
+    ("workflows: the mutation job runs the validator with no YAML module installed",
+     '          python-version: "3.11"\n\n      - name: Install powershell-yaml\n        shell: pwsh\n'
+     "        run: ./scripts/install-powershell-yaml.ps1\n", '          python-version: "3.11"\n'),
+    # A part that is green whatever its mutations did: the command printed and not run, and run in a
+    # block or under a shell that goes on after it failed. All three passed every test until the job's
+    # `run:` values were read whole (second review, 2027-01-01).
+    ("workflows: a part of the mutations prints its command and does not run it",
+     "        run: python scripts/tests/mutation-check.py --part", "        run: echo python scripts/tests/mutation-check.py --part"),
+    ("workflows: a part of the mutations goes on after its command failed, and ends green",
+     "        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/3 --jobs auto\n",
+     "        run: |\n          set +e\n          python scripts/tests/mutation-check.py --part ${{ matrix.part }}/3 --jobs auto\n          true\n"),
+    ("workflows: a part of the mutations runs under a shell that does not stop at a failure",
+     "one part\n        run: python", "one part\n        shell: bash {0}\n        run: python"),
+    ("workflows: a job of the validate workflow has no time limit",
+     "    timeout-minutes: 10\n", ""),
+    ("workflows: the validate workflow is renamed, and the golden run is chained to nothing",
+     "name: Validate skill pack\n", "name: Validate\n"),
+]
+for label, old, new in VALIDATE_MUTS:
+    unit_mutation(label, VALIDATE_YML, old, new, grader_suite)
+
 # A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
 pattern_mutation("workflows: an action is named by its tag again",
                  ".github/workflows/golden-run.yml",
@@ -1330,7 +1567,7 @@ unit_mutation("golden-run: an issue that leaves out the start of the log does no
               ".github/workflows/golden-run.yml",
               '-gt "$keep" ]; then', "-gt 60000000 ]; then", grader_suite)
 unit_mutation("workflows: the PowerShell module is installed at whatever is newest again",
-              ".github/workflows/validate.yml",
+              "scripts/install-powershell-yaml.ps1",
               "Install-Module powershell-yaml -RequiredVersion 0.4.12 ", "Install-Module powershell-yaml ", grader_suite)
 unit_mutation("workflows: the validator's install hint names another version than the workflow",
               "scripts/validate-skill-pack.ps1",
@@ -2582,20 +2819,18 @@ def _empty_the_corpus() -> None:
     _json.dump(data, open(path, "w"), indent=2)
 
 
+def corpus_mutation(label: str, suite) -> None:
+    _register("function", label, lambda: _suite_mutation(label, lambda: (_empty_the_corpus(), True)[1], suite, CORPUS))
+
+
 for label, suite in (("corpus: gutted case lists fail the python reader", grader_suite),
                      ("corpus: gutted case lists fail the powershell reader", ps_suite)):
-    reset()
-    _empty_the_corpus()
-    res = suite(CORPUS)
-    caught = res == "FAILED" or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
-    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
-    if not caught:
-        fails.append(label)
+    corpus_mutation(label, suite)
 
 for name, why in NOT_MUTATABLE.items():
-    print(f"  (skipped)      {name}\n                 reason: {why}")
+    note(f"  (skipped)      {name}\n                 reason: {why}")
 
-print("\n[C] VALIDATOR CHECKS - break the repo, assert the validator says why")
+section("C", "[C] VALIDATOR CHECKS - break the repo, assert the validator says why")
 
 
 def write(rel: str, data: bytes) -> None:
@@ -3119,142 +3354,375 @@ check_mutation("git ls-files unusable",
                lambda: shutil.move(os.path.join(WORK, ".git"), os.path.join(WORK, ".git-hidden")),
                "refusing to report success")
 
-print("\n[D] ENVIRONMENT - conditions CI sees that a Linux dev box does not")
+def environment_section() -> None:
+    print("\n[D] ENVIRONMENT - conditions CI sees that a Linux dev box does not")
 
+    def expect(label: str, got: str, want: str) -> None:
+        run_counts["environment"] += 1
+        ok = got == want
+        print(f"  {'OK  ' if ok else '*** FAIL ***'} {label:38} got={got} want={want}")
+        if not ok:
+            fails.append(label)
 
-def expect(label: str, got: str, want: str) -> None:
+    fresh()
+    # convert_line_endings, not a shell heredoc: this script also runs on the
+    # Windows job, where the shell is cmd.exe and heredocs do not exist. Section [C]
+    # uses the same helper, so there is one conversion implementation rather than
+    # two that can drift.
+    convert_line_endings(to_crlf=True)
+    expect("fully-CRLF repo validates", validator(), "PASSED")
+
+    fresh()
+    convert_line_endings(to_crlf=False)
+    expect("fully-LF repo validates", validator(), "PASSED")
+
+    fresh()
+    r = sh("pwsh -NoProfile -File ./validate-skill-pack.ps1 -Root ..", cwd=os.path.join(WORK, "scripts"))
+    expect("relative -Root", "PASSED" if "validation passed" in r.stdout else "FAILED", "PASSED")
+
+    fresh()
+    shutil.copy(os.path.join(WORK, "README.md"), os.path.join(WORK, "weird[1].md"))
+    # The fixture file is tracked, so the layout-tree check now wants it listed.
+    # Register it in both trees rather than weakening the assertion: the case exists
+    # to prove a '[' in a filename does not abort the run under
+    # ErrorActionPreference=Stop, and "PASSED" is the sharpest way to say that.
+    for _doc in ("README.md", "QUERY_SKILL_PLAN.md"):
+        _p = os.path.join(WORK, _doc)
+        _t = open(_p).read()
+        assert "siem_fun/\n" in _t, f"no layout tree root in {_doc}"
+        open(_p, "w").write(_t.replace("siem_fun/\n", "siem_fun/\n|-- weird[1].md\n", 1))
+    sh("git add -A")
+    expect("tracked 'weird[1].md' does not abort", validator(), "PASSED")
+
+    fresh()
+    _orig = open(os.path.join(WORK, "README.md"), "rb").read()
+    write("README.md", b"\xef\xbb\xbf" + _orig)
+    expect("UTF-8 BOM rejected", validator(), "FAILED")
+
+    fresh()
+    # Read BEFORE opening for write: open(...,"wb") truncates, so an inline
+    # read-inside-write argument silently produced an EMPTY file.
+    _txt = open(os.path.join(WORK, "README.md"), "rb").read().decode("utf-8")
+    write("README.md", _txt.encode("utf-16-le"))
+    expect("UTF-16LE rejected", validator(), "FAILED")
+
+    fresh()
+    t0 = time.time()
+    validator()
+    runtime = time.time() - t0
+    # Generous on purpose, and this also runs on a slower Windows CI runner. The
+    # regression being guarded was a ~37x blow-up (a per-byte pipeline), so a real
+    # one lands far above this; a tight bound here would just flake.
+    budget = 20.0
     run_counts["environment"] += 1
-    ok = got == want
-    print(f"  {'OK  ' if ok else '*** FAIL ***'} {label:38} got={got} want={want}")
+    ok = runtime < budget
+    # No reference figure here on purpose: a literal "~1.8s on a Linux dev box" has
+    # now gone stale three times as checks were added, and a stale number in a
+    # passing line is exactly the sort of quiet drift this script exists to catch.
+    # The budget is the assertion; the measured value is context.
+    print(f"  {'OK  ' if ok else '*** FAIL ***'} {'validator runtime':38} {runtime:.2f}s (budget {budget:.0f}s)")
     if not ok:
-        fails.append(label)
+        fails.append("validator runtime regression")
 
 
-fresh()
-# convert_line_endings, not a shell heredoc: this script also runs on the
-# Windows job, where the shell is cmd.exe and heredocs do not exist. Section [C]
-# uses the same helper, so there is one conversion implementation rather than
-# two that can drift.
-convert_line_endings(to_crlf=True)
-expect("fully-CRLF repo validates", validator(), "PASSED")
+def coverage_problems(messages: list[str], checks: list[tuple[str, str]], labels: list[str],
+                      owned: list[str], ran: list[str]) -> list[tuple[str, str]]:
+    """Section [E] as a function of what is registered and what ran: (printed line, failure) pairs.
 
-fresh()
-convert_line_endings(to_crlf=False)
-expect("fully-LF repo validates", validator(), "PASSED")
+    `messages` are the validator's Add-Issue messages, `checks` the (label, expect text) of every
+    check_mutation REGISTERED, in whichever part it runs, `labels` the label of every validator
+    mutation registered, `owned` the labels this run is to run and `ran` those it did run.
 
-fresh()
-r = sh("pwsh -NoProfile -File ./validate-skill-pack.ps1 -Root ..", cwd=os.path.join(WORK, "scripts"))
-expect("relative -Root", "PASSED" if "validation passed" in r.stdout else "FAILED", "PASSED")
-
-fresh()
-shutil.copy(os.path.join(WORK, "README.md"), os.path.join(WORK, "weird[1].md"))
-# The fixture file is tracked, so the layout-tree check now wants it listed.
-# Register it in both trees rather than weakening the assertion: the case exists
-# to prove a '[' in a filename does not abort the run under
-# ErrorActionPreference=Stop, and "PASSED" is the sharpest way to say that.
-for _doc in ("README.md", "QUERY_SKILL_PLAN.md"):
-    _p = os.path.join(WORK, _doc)
-    _t = open(_p).read()
-    assert "siem_fun/\n" in _t, f"no layout tree root in {_doc}"
-    open(_p, "w").write(_t.replace("siem_fun/\n", "siem_fun/\n|-- weird[1].md\n", 1))
-sh("git add -A")
-expect("tracked 'weird[1].md' does not abort", validator(), "PASSED")
-
-fresh()
-_orig = open(os.path.join(WORK, "README.md"), "rb").read()
-write("README.md", b"\xef\xbb\xbf" + _orig)
-expect("UTF-8 BOM rejected", validator(), "FAILED")
-
-fresh()
-# Read BEFORE opening for write: open(...,"wb") truncates, so an inline
-# read-inside-write argument silently produced an EMPTY file.
-_txt = open(os.path.join(WORK, "README.md"), "rb").read().decode("utf-8")
-write("README.md", _txt.encode("utf-16-le"))
-expect("UTF-16LE rejected", validator(), "FAILED")
-
-fresh()
-t0 = time.time()
-validator()
-runtime = time.time() - t0
-# Generous on purpose, and this also runs on a slower Windows CI runner. The
-# regression being guarded was a ~37x blow-up (a per-byte pipeline), so a real
-# one lands far above this; a tight bound here would just flake.
-budget = 20.0
-run_counts["environment"] += 1
-ok = runtime < budget
-# No reference figure here on purpose: a literal "~1.8s on a Linux dev box" has
-# now gone stale three times as checks were added, and a stale number in a
-# passing line is exactly the sort of quiet drift this script exists to catch.
-# The budget is the assertion; the measured value is context.
-print(f"  {'OK  ' if ok else '*** FAIL ***'} {'validator runtime':38} {runtime:.2f}s (budget {budget:.0f}s)")
-if not ok:
-    fails.append("validator runtime regression")
-
-print("\n[E] CHECK COVERAGE - every Add-Issue in the validator has a mutation")
-# Section [C] is hand-maintained, so a new validator check could ship with no
-# mutation behind it and every existing case would still pass -- which is
-# exactly how the $requiredFiles guard shipped uncovered. Comparing the
-# validator's Add-Issue sites against the registered expect texts closes that
-# class instead of catching it one gap at a time in review.
-_val_src = open(os.path.join(REPO, VAL)).read()
-_messages = sorted(set(re.findall(r'Add-Issue\s+"([^"]*)"', _val_src)))
-_lowered = [e.lower() for e in expect_texts]
-
-
-def _covered(template: str) -> bool:
-    """Is this Add-Issue message reachable by some registered mutation?
-
-    Matching runs both ways because the message is a PowerShell interpolated
-    string. 'is missing interface.$key' can never contain the expect text
-    'missing interface.display_name', but its literal fragment
-    'is missing interface.' is contained BY it. Matching one way only reported
-    two checks as uncovered that are in fact exercised.
+    Held over the whole registry on purpose. A part runs a share of the mutations, and a coverage
+    check held over that share would call every message whose mutation runs elsewhere uncovered,
+    or, worse, would be cut down to the share and miss a message no part covers. So: a message
+    is covered when a mutation for it is registered; the part that owns that mutation fails if it
+    does not run it (share_problems); and a mapping in COVERED_BY_NAME must name a registered
+    mutation, which must have run if this run owns it.
     """
-    low = template.lower()
-    if any(e in low for e in _lowered):
-        return True
-    # The literal spans of the template, with the $var and $(...) holes removed.
-    fragments = [f.strip().lower()
-                 for f in re.split(r'\$\([^)]*\)|\$\w+', template)
-                 if len(f.strip()) >= 12]
-    return any(any(f in e for e in _lowered) for f in fragments)
+    lowered = [text.lower() for (_, text) in checks]
+
+    def covered(template: str) -> bool:
+        """Is this Add-Issue message reachable by some registered mutation?
+
+        Matching runs both ways because the message is a PowerShell interpolated
+        string. 'is missing interface.$key' can never contain the expect text
+        'missing interface.display_name', but its literal fragment
+        'is missing interface.' is contained BY it. Matching one way only reported
+        two checks as uncovered that are in fact exercised.
+        """
+        low = template.lower()
+        if any(e in low for e in lowered):
+            return True
+        # The literal spans of the template, with the $var and $(...) holes removed.
+        fragments = [f.strip().lower()
+                     for f in re.split(r'\$\([^)]*\)|\$\w+', template)
+                     if len(f.strip()) >= 12]
+        return any(any(f in e for e in lowered) for f in fragments)
+
+    out = []
+    # A COVERED_BY_NAME entry naming a mutation that does not exist would wave a
+    # check through, so assert the named mutation is registered, and ran if it is this run's.
+    for _msg, _label in COVERED_BY_NAME.items():
+        if _label not in labels:
+            out.append((f"  *** BAD MAPPING *** '{_label}' does not name a registered validator mutation",
+                        f"COVERED_BY_NAME names no such mutation: {_label}"))
+        elif _label in owned and _label not in ran:
+            out.append((f"  *** BAD MAPPING *** '{_label}' is this run's to run and did not run",
+                        f"COVERED_BY_NAME names a mutation that did not run: {_label}"))
+    for _m in messages:
+        if _m not in UNMUTATED_MESSAGES and _m not in COVERED_BY_NAME and not covered(_m):
+            out.append((f"  *** UNCOVERED *** {_m[:88]}", f"no mutation covers: {_m[:60]}"))
+    # A stale exemption is a silent gap too: it would keep excusing a message that
+    # no longer exists, or one that has since gained a mutation.
+    for _m in list(UNMUTATED_MESSAGES) + list(COVERED_BY_NAME):
+        if _m not in messages:
+            out.append((f"  *** STALE EXEMPTION *** {_m[:70]}", f"stale exemption: {_m[:60]}"))
+    return out
 
 
-_uncovered = [m for m in _messages
-              if m not in UNMUTATED_MESSAGES
-              and m not in COVERED_BY_NAME
-              and not _covered(m)]
-# A COVERED_BY_NAME entry naming a mutation that does not exist would wave a
-# check through, so assert the named mutation actually ran.
-for _msg, _label in COVERED_BY_NAME.items():
-    if _label not in ran_labels:
-        print(f"  *** BAD MAPPING *** '{_label}' does not name a mutation that ran")
-        fails.append(f"COVERED_BY_NAME names no such mutation: {_label}")
-print(f"  {len(_messages)} Add-Issue messages, {len(expect_texts)} mutations, "
-      f"{len(UNMUTATED_MESSAGES)} exemption(s), {len(COVERED_BY_NAME)} named mapping(s)")
-for _m in _uncovered:
-    print(f"  *** UNCOVERED *** {_m[:88]}")
-    fails.append(f"no mutation covers: {_m[:60]}")
-# A stale exemption is a silent gap too: it would keep excusing a message that
-# no longer exists, or one that has since gained a mutation.
-for _m in list(UNMUTATED_MESSAGES) + list(COVERED_BY_NAME):
-    if _m not in _messages:
-        print(f"  *** STALE EXEMPTION *** {_m[:70]}")
-        fails.append(f"stale exemption: {_m[:60]}")
-if not _uncovered:
-    print("  OK   every Add-Issue message is reachable by a registered mutation")
+def coverage_section(owned: list[Mutation], ran: dict[int, str]) -> None:
+    print("\n[E] CHECK COVERAGE - every Add-Issue in the validator has a mutation")
+    # Section [C] is hand-maintained, so a new validator check could ship with no
+    # mutation behind it and every existing case would still pass -- which is
+    # exactly how the $requiredFiles guard shipped uncovered. Comparing the
+    # validator's Add-Issue sites against the registered expect texts closes that
+    # class instead of catching it one gap at a time in review.
+    with open(os.path.join(REPO, VAL)) as handle:
+        _val_src = handle.read()
+    _messages = sorted(set(re.findall(r'Add-Issue\s+"([^"]*)"', _val_src)))
+    checks = [(m.label, m.expect_text) for m in MUTATIONS if m.kind == "check"]
+    found = coverage_problems(_messages, checks,
+                              [m.label for m in MUTATIONS if m.kind in ("check", "notice")],
+                              [m.label for m in owned], [m.label for m in owned if m.index in ran])
+    print(f"  {len(_messages)} Add-Issue messages, {len(checks)} mutations, "
+          f"{len(UNMUTATED_MESSAGES)} exemption(s), {len(COVERED_BY_NAME)} named mapping(s)")
+    for line, failure in found:
+        print(line)
+        fails.append(failure)
+    if not any("UNCOVERED" in line for line, _ in found):
+        print("  OK   every Add-Issue message is reachable by a registered mutation")
 
-_rmtree(_SCRATCH)
-print("\n" + "=" * 74)
-if fails:
-    print(f"RESULT: {len(fails)} PROBLEM(S)")
-    for f in fails:
-        print(f"  - {f}")
-    sys.exit(1)
-print(f"RESULT: all mutations caught ({len(PY_MUTS)} python + {len(PS_MUTS)} powershell + "
-      f"{len(GRADER_MUTS)} grader unit + {len(RECORDER_MUTS)} recorder + "
-      f"{len(RUNNER_MUTS)} runner + {len(EXPORT_MUTS)} hunt exporter and its README + {len(WAF_MUTS)} waf rule file + {len(DETECTION_MUTS)} detection + {len(SWEEP_MUTS)} indicator sweep and schedule + {len(GUARD_MUTS)} agent startup guard + "
-      f"{len(ASSET_MUTS) + len(FUNCTION_MUTS)} hunt, query file, reference and layer + 2 shared corpus, "
-      f"{run_counts['validator']} validator checks, {run_counts['notice']} freshness notices, "
-      f"{run_counts['environment']} environment)")
-sys.exit(0)
+
+def _run_captured(mutation: Mutation) -> dict:
+    """Run one mutation and return what it printed and what it found, for a worker to hand back."""
+    before = len(fails)
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        verdict = mutation.run()
+    return {"index": mutation.index, "verdict": verdict, "printed": printed.getvalue(), "fails": fails[before:]}
+
+
+def worker(owned: list[Mutation], number: int, of: int) -> None:
+    """One of the processes --jobs starts: every `of`-th mutation of the run's share, from `number`.
+
+    It has a scratch copy of its own, because it is a process of its own and _SCRATCH is made when
+    a process starts. It runs no baseline (the process that started it has) and judges nothing:
+    each result goes back as one line of JSON, and the run that asked counts them.
+    """
+    for mutation in owned[number::of]:
+        sys.stdout.write(json.dumps(_run_captured(mutation)) + "\n")
+        sys.stdout.flush()
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        problems = baseline_again()
+    sys.stdout.write(json.dumps({"again": problems, "printed": printed.getvalue()}) + "\n")
+    sys.stdout.write(json.dumps({"done": number}) + "\n")
+    sys.stdout.flush()
+
+
+def run_mutations(owned: list[Mutation], jobs: int, arguments: list[str]) -> tuple[dict[int, str], list[int]]:
+    """Run the mutations this run owns and print SCRIPT in its order.
+
+    Returns {place: verdict} and the place of every mutation that ran, once for each time it ran,
+    as whatever ran it reported it: the second is what share_problems counts.
+    """
+    ran: dict[int, str] = {}
+    places: list[int] = []
+    mine = {mutation.index for mutation in owned}
+    if jobs <= 1:
+        for item in SCRIPT:
+            if not isinstance(item, Mutation):
+                print(item)
+            elif item.index in mine:
+                ran[item.index] = item.run()
+                places.append(item.index)
+            sys.stdout.flush()
+        print("\n[A] BASELINE AGAIN - the tree as committed still passes after the mutations")
+        fails.extend(baseline_again())
+        return ran, places
+
+    results: queue.Queue = queue.Queue()
+    me = os.path.abspath(__file__)
+
+    def read(number: int, process: subprocess.Popen) -> None:
+        with process.stdout:
+            for line in process.stdout:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    message = None
+                results.put((number, message if isinstance(message, dict) else {"said": line.rstrip("\n")}))
+        results.put((number, {"ended": process.wait()}))
+
+    workers = [subprocess.Popen([sys.executable, me, *arguments, "--worker", f"{number}/{jobs}"],
+                                stdout=subprocess.PIPE, text=True) for number in range(jobs)]
+    for number, process in enumerate(workers):
+        threading.Thread(target=read, args=(number, process), daemon=True).start()
+
+    reported: dict[int, dict] = {}
+    again: dict[int, dict] = {}
+    (running, done) = (set(range(jobs)), set())
+
+    def take() -> None:
+        (number, message) = results.get()
+        if "ended" in message:
+            running.discard(number)
+            if message["ended"] != 0 or number not in done:
+                print(f"  *** WORKER *** process {number} of {jobs} ended with exit code {message['ended']}"
+                      f"{'' if number in done else ' before it had run its share'}")
+                fails.append(f"worker {number} of {jobs} ended with exit code {message['ended']}"
+                             f"{'' if number in done else ' before it had run its share'}")
+        elif "done" in message:
+            done.add(number)
+        elif "again" in message:
+            again[number] = message
+        elif "index" in message:
+            # Counted whatever it is: one reported twice, or one that is another part's, is for
+            # share_problems to refuse.
+            places.append(message["index"])
+            reported.setdefault(message["index"], message)
+        else:
+            print(f"  (worker {number}) {message.get('said', message)}")
+
+    for item in SCRIPT:
+        if not isinstance(item, Mutation):
+            print(item)
+        elif item.index in mine:
+            # Each process reports "ended" last, so once none is running nothing is still to come.
+            while item.index not in reported and running:
+                take()
+            if item.index in reported:
+                message = reported[item.index]
+                sys.stdout.write(message["printed"])
+                fails.extend(message["fails"])
+                ran[item.index] = message["verdict"]
+            else:
+                print(f"  *** NOT RUN *** {item.label}")
+        sys.stdout.flush()
+    while running:
+        take()
+    print("\n[A] BASELINE AGAIN - the tree as committed still passes after the mutations, in each process")
+    for number in range(jobs):
+        if number not in again:
+            print(f"  process {number} of {jobs}: did not get as far")
+            fails.append(f"worker {number} of {jobs} did not run the baseline again after its mutations")
+            continue
+        print(f"  process {number} of {jobs}:")
+        sys.stdout.write("".join("  " + line + "\n" for line in again[number]["printed"].splitlines()))
+        fails.extend(f"worker {number} of {jobs}, {problem}" for problem in again[number]["again"])
+    return ran, places
+
+
+def _a_part(text: str) -> tuple[int, int]:
+    found = re.fullmatch(r"(\d+)/(\d+)", text)
+    if not found or not int(found.group(1)) < int(found.group(2)):
+        raise argparse.ArgumentTypeError(f"{text!r} is not I/K with 0 <= I < K")
+    return int(found.group(1)), int(found.group(2))
+
+
+def _a_number_of_jobs(text: str) -> int:
+    if text == "auto":
+        return os.cpu_count() or 1
+    if not text.isdigit() or int(text) < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is neither a number of processes nor 'auto'")
+    return int(text)
+
+
+def main(arguments: list[str]) -> int:
+    reader = argparse.ArgumentParser(description="Mutation-check the repo's test suites and the validator's checks.",
+                                     epilog="With no argument every section runs. See the top of this file.")
+    reader.add_argument("--part", type=_a_part, metavar="I/K",
+                        help="run the I-th of K parts of the mutations (places I, I+K, I+2K, ... of the registered order)")
+    reader.add_argument("--environment", action="store_true", help="run the baseline and the environment section only")
+    reader.add_argument("--jobs", type=_a_number_of_jobs, default=1, metavar="N",
+                        help="run the mutations in N processes; 'auto' for one per core")
+    reader.add_argument("--list", action="store_true", help="print the registered mutations and run nothing")
+    reader.add_argument("--worker", type=_a_part, help=argparse.SUPPRESS)
+    options = reader.parse_args(arguments)
+    if options.environment and (options.part or options.list or options.worker):
+        reader.error("--environment runs the baseline and section [D] and takes no other choice of what to run")
+
+    labels = [mutation.label for mutation in MUTATIONS]
+    twice = sorted({label for label in labels if labels.count(label) > 1})
+    if twice:
+        # A label is how a result is told from another, in a log and across the parts of a run.
+        print(f"two mutations carry one label: {twice}", file=sys.stderr)
+        return 1
+
+    (part, parts) = options.part or (0, 1)
+    owned = [mutation for mutation in MUTATIONS if part_of(mutation.index, parts) == part]
+    if options.list:
+        for mutation in owned:
+            print(f"{mutation.index}\t{part_of(mutation.index, parts)}/{parts}\t{mutation.section}\t{mutation.kind}\t{mutation.label}")
+        return 0
+    if options.worker:
+        worker(owned, *options.worker)
+        return 0
+
+    started = time.time()
+    print("=" * 74)
+    print("MUTATION CHECK" + (f" - part {part} of {parts}" if options.part else "")
+          + (" - environment only" if options.environment else ""))
+    print("=" * 74)
+    # Which interpreter and how many cores: a verdict that differs between two machines is read
+    # against this line first, and the number of processes `--jobs auto` starts is the second.
+    print(f"python {sys.version.split()[0]} on {sys.platform}, {os.cpu_count()} core(s) by os.cpu_count()")
+    fresh()
+    baseline()
+    after_baseline = time.time()
+    ran: dict[int, str] = {}
+    if not options.environment:
+        if options.jobs > 1:
+            print(f"\n{options.jobs} processes, each with its own scratch copy")
+        passed_on = [f"--part={part}/{parts}"] if options.part else []
+        (ran, places) = run_mutations(owned, options.jobs, passed_on)
+        # The count, from what ran. See share_problems.
+        for problem in share_problems(len(MUTATIONS), part, parts, places):
+            print(f"  *** SHARE *** {problem}")
+            fails.append(problem)
+    after_mutations = time.time()
+    if options.environment or not options.part:
+        environment_section()
+    if not options.environment:
+        coverage_section(owned, ran)
+
+    _rmtree(_SCRATCH)
+    print(f"\ntime: baseline {after_baseline - started:.0f}s, mutations {after_mutations - after_baseline:.0f}s, "
+          f"the rest {time.time() - after_mutations:.0f}s")
+    print("\n" + "=" * 74)
+    if fails:
+        print(f"RESULT: {len(fails)} PROBLEM(S)")
+        for f in fails:
+            print(f"  - {f}")
+        return 1
+    kinds = [MUTATIONS[index].kind for index in ran]
+    if options.environment:
+        print(f"RESULT: the baseline is green and all {run_counts['environment']} environment cases hold "
+              f"(no mutation was run: the {len(MUTATIONS)} registered run in parts)")
+    elif options.part:
+        print(f"RESULT: part {part} of {parts}: all {len(ran)} of its mutations caught, of {len(MUTATIONS)} registered "
+              f"({len(kinds) - kinds.count('check') - kinds.count('notice')} unit, {kinds.count('check')} validator checks, "
+              f"{kinds.count('notice')} freshness notices; the environment section is not run by a part)")
+    else:
+        print(f"RESULT: all mutations caught ({len(PY_MUTS)} python + {len(PS_MUTS)} powershell + "
+              f"{len(GRADER_MUTS)} grader unit + {len(RECORDER_MUTS)} recorder + "
+              f"{len(RUNNER_MUTS)} runner + {len(EXPORT_MUTS)} hunt exporter and its README + {len(WAF_MUTS)} waf rule file + {len(DETECTION_MUTS)} detection + {len(SWEEP_MUTS)} indicator sweep and schedule + {len(GUARD_MUTS)} agent startup guard + "
+              f"{len(ASSET_MUTS) + len(FUNCTION_MUTS)} hunt, query file, reference and layer + 2 shared corpus, "
+              f"{kinds.count('check')} validator checks, {kinds.count('notice')} freshness notices, "
+              f"{run_counts['environment']} environment)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
