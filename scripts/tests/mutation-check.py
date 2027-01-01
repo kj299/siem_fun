@@ -1871,6 +1871,22 @@ CHECKOUT_MUTS = [
 for label, pattern in CHECKOUT_MUTS:
     pattern_mutation(label, VALIDATE_YML, pattern, r"\1        with:\n          ref: main\n", grader_suite)
 
+# And what a job could do after a checkout that is handed nothing, or have done to it by the trigger.
+ANOTHER_TREE_MUTS = [
+    ("workflows: the python job moves to another commit in a step of its own", CHECKOUT_OF % "python",
+     r"\1      - name: Move\n        run: git fetch origin main && git checkout FETCH_HEAD\n"),
+    ("workflows: the Windows job moves to another commit in a step that starts with its run", CHECKOUT_OF % "windows",
+     r"\1      - run: git fetch origin main && git checkout FETCH_HEAD\n"),
+    ("workflows: the job that runs the WAF rules checks out a second time, in a step written in braces",
+     CHECKOUT_OF % "waf-engines", r"\1      - {uses: './.github/other', with: {ref: main}}\n"),
+    ("workflows: the python job hands every step settings of its own", r"(^  python:\n)",
+     r"\1    env:\n      PATH_TO_TEST: elsewhere\n"),
+    ("workflows: the checks start on pull_request_target, which checks out the base branch", r"(^  pull_request):\n",
+     r"\1_target:\n"),
+]
+for label, pattern, other in ANOTHER_TREE_MUTS:
+    pattern_mutation(label, VALIDATE_YML, pattern, other, grader_suite)
+
 # A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
 pattern_mutation("workflows: an action is named by its tag again",
                  ".github/workflows/golden-run.yml",

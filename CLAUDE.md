@@ -47,9 +47,9 @@ python3 scripts/tests/mutation-check.py --list
 # The mutations that are judged by running PowerShell, alone: the ones the
 # validator must report (the checks and the freshness notices) and the ones of
 # the validator's own code that its PowerShell suite must catch, about an
-# eighth of the list, in the same parts by the same rule. CI runs these on
-# Windows, where the validator and its suite run; on Linux they are already in
-# the parts above. (Until 2027-01-01 the choice was --validator and took the
+# eighth of the list, in the same parts by the same rule. CI runs these
+# on Windows, where checks of the validator have been silent while Linux was
+# green; on Linux they are already in the parts above. (Until 2027-01-01 the choice was --validator and took the
 # first group only; that name is refused now.)
 python3 scripts/tests/mutation-check.py --powershell --part 0/4 --jobs auto
 
@@ -154,32 +154,12 @@ between 4 min 43 s and 7 min 13 s, `windows` between 1 min 44 s and
 1 min 57 s, and the workflow 6 min 33 s to 7 min 19 s from its first job's
 start to the end of the gate.
 
-The Windows legs have not run, and no part of them can be run on Windows
-before a pull request runs it, so their time is an estimate, made from what
-the `windows` job printed in those three runs: one run of the validator
-through the harness 4.6 to 5.2 s, the baseline 47 to 56 s, and the
-environment section, which is seven copies of the tree and eight runs of the
-validator, 34 to 36 s. A validator mutation is one copy and two runs of the
-validator, so about 10 s on that runner, which is what it takes here on
-Linux. A leg's 23 or 24 are then four minutes of work in one process, and one
-to two minutes in four, since four copies of PowerShell and of the tree share
-the machine. Around it a leg runs the checkout and the module (20 s in the
-`windows` job), the baseline before (about 50 s) and the baseline again in
-each process at once (one to two minutes). **About 4 minutes a leg, and
-anything from 3 to 7 would agree with these figures**, which is at or under
-the Linux legs. One leg for all 71 would be 5 to 9 minutes, near the slowest
-Linux leg or past it; three keep the Windows legs under the Linux ones and
-the parts the same on both platforms, at the price of the checkout and the
-baselines of two more legs. Read the first run's job times, and change the
-number of parts, in both jobs, if a leg is far outside that range. The first version of
-this estimate took 10 s on Linux times the 2.8 that Windows took over the
-whole list one after another (97 minutes against 34 min 41 s) and said 28 s a
-mutation and 8 minutes a leg; a review read the `windows` job's log and found
-that the factor does not hold for a run of the validator. **Estimate a
-Windows job from a Windows log when there is one.** Here, on Linux, in two
-processes, the three restricted parts took 4 min 29 s, 4 min 16 s and
-3 min 41 s, run one after another while other work had the machine at a load
-of 5 to 9 on four cores.
+Before the Windows legs had run, their time was estimated: first at 8 minutes
+a leg, from Linux times and the factor of 2.8 that Windows took over the whole
+list one after another, and then, when a review read the `windows` job's log
+and found that the factor does not hold for a run of the validator, at 4
+minutes, with four processes counted as up to four times the work of one.
+**Estimate a Windows job from a Windows log when there is one.**
 
 The Windows legs then ran (pull request 122, the run of commit dcef030), and
 the estimate was low: the three took 5 min 24 s, 5 min 57 s and 7 min 8 s,
@@ -192,19 +172,13 @@ alone is about 8 s there: 2.9 s for a run of the validator through the
 harness, 22 s for the environment section's seven copies and eight runs);
 and the baseline again in the four processes at once 78 to 109 s. Later that
 day the 30 mutations the PowerShell suite judges were added to those legs.
-Nothing of that can be run on Windows before a pull request runs it, so this
-too is an estimate from a Windows log: the `windows` job ran the suite in
-under 2 s as a step, and a suite mutation is one run of it and three commands
-of git, so 3 to 5 s of that runner's work. In three parts that is ten more
-mutations and 30 to 50 s a leg, which puts the slowest at 7 min 40 s to
-8 minutes and past every Linux leg. So the parts went from three to four, in
-both jobs: a Windows leg then owes 17 or 18 of the validator's and 7 or 8 of
-the suite's, **about 6 minutes and the slowest under 7 by these figures**,
-and a Linux leg 204 or 205 mutations where it had 262, about four and a half
-to six minutes. Read the job times of the first run and change the number,
-in both jobs, if a leg is far outside that. `linux-environment` should take
-about a minute: here the section and its baseline took 77 s with other work
-on the machine, and a Linux leg's baseline on GitHub took 15 to 22 s.
+By the `windows` job's log ten more a leg, in three parts, would have put the
+slowest at about 8 minutes, so the parts went from three to four, in both
+jobs: a Windows leg then owes 17 or 18 of the validator's and 7 or 8 of the
+suite's, and a Linux leg 205 or 206 mutations where it had 262. Measured on
+pull request 123's first run (commit 4e98979): the Windows legs 4 min 44 s to
+6 min 20 s, the Linux legs 4 min 34 s to 5 min 34 s, `linux-environment`
+1 min 6 s, `windows` 2 min 39 s and the workflow 6 min 24 s.
 
 A second workflow, `golden-run` (`.github/workflows/golden-run.yml`), does
 call a model. It is chained by `workflow_run` after a scheduled or manually
@@ -898,7 +872,7 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   another program holds, and four processes now put trees back at once.
   Nothing else needed changing: each process has its own copy and its own
   `.git`, and the suite's fixtures are under a GUID.
-- The validator's own job runs on windows-latest, which checks out CRLF while
+- The `windows` job runs on windows-latest, which checks out CRLF while
   your tree is almost certainly LF. Three checks have now been silently no-ops
   on CI for exactly this reason. The mutation-check script exercises a CRLF
   checkout, an LF checkout, a UTF-8 BOM, a UTF-16 file and a wildcard filename

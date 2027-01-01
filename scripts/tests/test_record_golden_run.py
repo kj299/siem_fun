@@ -743,10 +743,42 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(handed, {"windows": [self.CHECKOUT], self.WINDOWS_LEGS: [self.CHECKOUT],
                                   self.LINUX_ENVIRONMENT: linux, "mutations": linux, "python": linux, "waf-engines": linux,
                                   "validate": []})
-        # Nor is an action used in any way this reader does not see: every `uses:` of the file is a step's
-        # own key, and there are as many as were read.
+        # Nor is an action used as some other key of a job: there are as many `uses:` in the file as were
+        # read. A step written in braces is seen by neither count; the next test refuses one.
         every = self.USES.findall(self._code(self._texts()["validate.yml"]))
         self.assertEqual(len(every), sum(len(steps) for steps in handed.values()), every)
+
+    # A git command, or a variable git reads its settings from (GIT_CONFIG_COUNT and the like).
+    GIT = re.compile(r"(?i)\bgit\b|\bGIT_")
+    BRACED_STEP = re.compile(r"(?m)^[ \t]*-[ \t]*[\[{]")
+
+    def test_no_job_moves_to_another_tree_than_the_one_its_run_was_started_for(self):
+        """The other half of the test above, which reads only steps that use an action. Each of these left
+        every test here passing, in a job behind a required check, until a review on 2027-01-01: a step that
+        runs `git checkout` under any spelling of `run:`, a second checkout written in braces, git settings
+        in a job's `env:`, and the trigger `pull_request_target`, for which the checkout takes the base
+        branch (GitHub's documentation; not tried). No job of this workflow has a use for git of its own, so
+        the word is refused whole. A step that fetched another tree by other means is not seen."""
+        text = self._code(self._texts()["validate.yml"])
+        self.assertEqual(self.GIT.findall(text), [])
+        self.assertEqual(self.BRACED_STEP.findall(text), [])
+        (_, found, events) = text.partition("\non:\n")
+        self.assertTrue(found)
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", events.partition("\npermissions:")[0]),
+                         ["pull_request", "workflow_dispatch", "push", "schedule"])
+        # Settings of a step stand in the step. The workflow and its jobs have none that every step inherits.
+        self.assertEqual(re.findall(r"(?m)^(?:    )?[\"']?env[\"']?[ \t]*:", text), [])
+
+    def test_the_patterns_for_another_tree_see_the_shapes_they_are_for(self):
+        for line in ("      - run: git fetch origin main && git checkout FETCH_HEAD", "        'run': git.exe switch x",
+                     "          GIT_CONFIG_COUNT: 1", "      - {run: git pull}"):
+            self.assertIsNotNone(self.GIT.search(line), line)
+        for line in ("        if: github.event_name", "  digit: 1", "    - legitimate"):
+            self.assertIsNone(self.GIT.search(line), line)
+        for line in ("      - {uses: a/b@0, with: {ref: main}}", "      -   { run: x }"):
+            self.assertIsNotNone(self.BRACED_STEP.search(line), line)
+        for line in ("      - name: a {b}", "        part: [0, 1]", "        with: {ref: main}"):
+            self.assertIsNone(self.BRACED_STEP.search(line), line)
 
     def test_the_install_patterns_see_the_shapes_they_are_for(self):
         for line in ("run: pip install anthropic", '"$ENV/bin/pip" install x', "python -m pip3 install -U x"):

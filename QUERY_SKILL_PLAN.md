@@ -540,9 +540,8 @@ naming any file changed since. A notice, not a failure, on purpose: the fix is
 a model run a pull request's CI cannot perform, and a check that blocks every content edit
 until someone finds a credential gets routed around rather than obeyed.
 
-Hashes are of LF-normalised bytes, because the validator runs on a CRLF
-checkout; without that every file would read as changed on the only platform
-that runs it.
+Hashes are of LF-normalised bytes, because the validator also runs on a CRLF
+checkout; without that every file would read as changed on Windows.
 
 Two review findings on the shipped version, both about a check that accepted
 too much. The recorder wrote a marker for any non-empty `--result`, so a
@@ -1828,7 +1827,7 @@ registered: the validator for a check and a notice, and for a unit mutation
 the suite its registration names, from a table of the four suites that says
 of each whether it runs PowerShell (a suite missing from the table raises
 where it is named). `--powershell` takes the mutations whose judge does, and
-`--list` prints the judge. Read from the registry, that is 101 of the 818
+`--list` prints the judge. Read from the registry, that is 101 of the 823
 there are now: the 71 the validator must report and the 30 its suite must catch, and no others; no
 test of `scripts/tests` starts PowerShell. One text mutation of the
 validator's own file is not among them, because a Python test judges it (the
@@ -1865,9 +1864,10 @@ under 2 s as a step, so a suite mutation (the suite once and three commands
 of git) is put at 3 to 5 s of that runner's work, and ten more a leg at 30 to
 50 s: the slowest leg of three would have been 7 min 40 s to 8 minutes, and
 the slowest job of the workflow. In four parts a Windows leg owes 17 or 18 of
-the validator's and 7 or 8 of the suite's, about 6 minutes and the slowest
-under 7 by those figures, and a Linux leg 204 or 205 mutations where it had
-262. The real times are on the pull request that made the change.
+the validator's and 7 or 8 of the suite's, and a Linux leg 205 or 206
+mutations where it had 262. On the first run the Windows legs took 4 min 44 s
+to 6 min 20 s, the Linux legs 4 min 34 s to 5 min 34 s, and the workflow
+6 min 24 s.
 
 Nothing of it could be run on Windows first. What a suite mutation executes
 was read instead: the 30 and their list are byte for byte what ran on
@@ -1881,9 +1881,13 @@ rebuilds the copy. A review then found three things no test held: that a
 worker process obeys the choice (the rewritten test asked only a part whose
 two mutations are both PowerShell's), that a run in several processes is
 refused, counted and held to section `[E]` as one in a single process is, and
-that the Linux jobs check out the commit their run was started for. Each has
-a test and mutations now. The harness has 18 more mutations of itself and 15
-more of the workflow for all of this, 818 where it had 785; the 12 whose labels named
+that the Linux jobs check out the commit their run was started for. A third
+review found four more ways for a job to test another tree, none of them new:
+a `run:` step that calls git, a step written in braces, which the tests'
+readers do not see, git settings in a job's `env:`, and the trigger
+`pull_request_target`, which checks out the base branch. Each has a test and
+a mutation now. The harness has 18 more mutations of itself and 20 more of
+the workflow for all of this, 823 where it had 785; the 12 whose labels named
 the old choice stand under new labels, each putting back the defect it did.
 
 ## For your own environment

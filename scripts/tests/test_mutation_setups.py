@@ -29,7 +29,8 @@ dies or says less than it was asked fails the run that started it. Those tests l
 (`--list`, which runs nothing) or lift a function out of the file and run it over stand-ins.
 
 It can also leave out every mutation that is not judged by running PowerShell (--powershell), which is
-how CI runs the parts a second time on Windows, where the validator and its own suite run. What judges a
+how CI runs the parts a second time on Windows, where checks of the validator have been silent while
+Linux was green. What judges a
 mutation is recorded on it when it is registered. The same tests hold that record, that the restricted
 parts own every mutation the validator or its suite judges once and nothing else, that a restricted run
 says how many of each group there are and counts what it ran against its share, that one which owes

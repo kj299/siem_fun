@@ -800,7 +800,7 @@ try {
         # REGRESSION: the shape-line pattern ended in a bare '$', which on a
         # CRLF checkout never matches, because [^\r\n]* stops at the \r while
         # '$' matches only before the \n. The check was a complete no-op on
-        # Windows, which is the only OS that runs the validator in CI, and the
+        # Windows, then the only OS that ran the validator in CI, and the
         # Linux suite passed throughout.
         $bt = [string][char]96
         $crlf = '- Uses the shape: ' + $bt + 'Executive Summary' + $bt + "`r`n"
