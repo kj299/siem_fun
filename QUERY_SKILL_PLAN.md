@@ -228,6 +228,7 @@ siem_fun/
 |   |-- export_agentic_hunts.py
 |   |-- export_behaviors.py
 |   |-- grade_golden_output.py
+|   |-- install-powershell-yaml.ps1
 |   |-- record_golden_run.py
 |   |-- required-checks.txt
 |   |-- run_golden_prompts.py
@@ -1700,6 +1701,59 @@ checks wait until someone with write access selects "Approve workflows to
 run". A manual run of the validate workflow on the marker branch would not
 satisfy the rule: a required check counts only from a run that a
 `pull_request` or `push` event started.
+
+## Ninety-seven minutes of CI, 2027-01-01
+
+The `validate` job took 97 minutes on the last push of pull request 119, up
+from 24 the day before. All but a minute of it was one step, the mutation
+harness, which ran its 699 mutations one after another on windows-latest in
+5,817 s. The same run of the same commit took 2,081 s on Linux here (34
+minutes 41 seconds, every mutation caught), so most of the time was the
+platform: 2.8 times as long for the same list.
+
+The mutations now run on ubuntu-latest, in three jobs. `mutation-check.py
+--part I/K` runs the mutations whose place in the order they are written in,
+counted from 0, leaves I when divided by K, and `--jobs N` runs a part in N
+processes, each with its own scratch copy. The three parts, two processes
+each, run one after another, took 384 s, 509 s and 472 s here while other
+work had the machine at a load of 7 to 13 on four cores; by GitHub's
+documentation its runners for a public repository have four cores, and the
+job starts one process for each core it finds. Not yet timed on GitHub. What
+Windows alone shows stays on Windows: the
+CRLF checkout, the validator and its unit tests, every suite at baseline and
+the harness's environment section (`--environment`). The check the branch
+rule asks for, `validate`, is now a job that needs both and fails unless each
+succeeded, whatever became of them.
+
+What keeps the split from losing a mutation without a word: a part counts what
+ran against the places the rule gives it, and fails on one it did not run, ran
+twice, or took from another part; the coverage section is held over every
+mutation registered, not over a part's share; each process runs the baseline
+again after its mutations; a test holds the list of parts in the workflow to
+the number in its command; and the harness has 51 new mutations, of itself
+and of the workflow, that put each of those defects back. The three parts
+together gave the same verdict for each of the 699 labels as the run in one
+piece, and the 51 new ones were caught.
+
+Ten of the 51 came from a second review of the split, which put defects in by
+hand and found every suite green on each: the script's last line without its
+`sys.exit`, so that a part with problems ended with 0; a mutation read as
+caught whatever its suite said; a validator mutation run under one line
+ending; a notice put on no list; a failing environment case that failed
+nothing; and, in the workflow, the part's command behind an `echo`, in a
+block that went on after it failed, and under a shell that does not stop at a
+failure. The test of the mutations job had read the command from the words
+`mutation-check.py` on, not the step's whole `run:`. The `python` job also
+had no time limit of its own, and has ten minutes now.
+
+What is no longer shown: that each mutation is caught by a test that runs on
+Windows, and that each validator check fires there. The validator mutations
+run under both line endings on every platform. The first serial run made
+here, on a fresh clone, stopped at its baseline with the validator and the
+grader suite both red; both passed on the same clone three minutes later with
+nothing changed, and the cause was not found. It is why a red baseline now
+prints what the red command printed, and why the baseline is run again after
+the mutations.
 
 ## For your own environment
 

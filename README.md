@@ -136,6 +136,7 @@ siem_fun/
 |   |-- export_agentic_hunts.py
 |   |-- export_behaviors.py
 |   |-- grade_golden_output.py
+|   |-- install-powershell-yaml.ps1
 |   |-- record_golden_run.py
 |   |-- required-checks.txt
 |   |-- run_golden_prompts.py
@@ -766,6 +767,17 @@ it is caught; also runs in CI):
 python3 scripts/tests/mutation-check.py
 ```
 
+That is every mutation, one after another. CI runs the same list in parts, on
+Linux, each part in as many processes as the runner has cores, and the
+harness's environment section on Windows; the parts and that section together
+are the one command above:
+
+```bash
+python3 scripts/tests/mutation-check.py --part 0/3 --jobs auto
+python3 scripts/tests/mutation-check.py --environment
+python3 scripts/tests/mutation-check.py --list
+```
+
 Run the remaining unit tests under `scripts/tests` -- the golden-prompt grader
 and runner, the golden-run marker recorder, the agentic-AI asset
 consistency suite, the hunt exporter's tests, the behavior list's tests, the
@@ -788,7 +800,7 @@ WAF_ENGINES_REQUIRED=1 python -m unittest discover -s scripts/tests -p "test_waf
 ```
 
 Run the golden prompts against a model and grade the answers. `validate`,
-`python` and `waf-engines`, the jobs that run on every pull request, cannot
+`python` and `waf-engines`, the checks every pull request has to pass, cannot
 run this: a pull_request or a push holds no model credential. A separate
 workflow, `golden-run`, runs it after each scheduled (or manually dispatched)
 validate run on `main` that passed, with a repository secret instead, opening
@@ -1076,14 +1088,15 @@ To get the best results with either model:
 - [scripts/grade_golden_output.py](scripts/grade_golden_output.py): grades a model's answer against a fixture's spec and the general rules, two of which are the validator's
 - [scripts/tests/test_grade_golden_output.py](scripts/tests/test_grade_golden_output.py): unit tests for the grader and the runner's request shape, the model call stubbed
 - [scripts/record_golden_run.py](scripts/record_golden_run.py): writes [examples/golden-run.json](examples/golden-run.json), a content hash of every file the model run depends on, taken at the moment of the run; the validator compares it to the tree and prints a NOTICE naming what changed since; `--result` must record every fixture passing, so a partial or failing run cannot silence the notice
-- [scripts/tests/test_record_golden_run.py](scripts/tests/test_record_golden_run.py): unit tests for the marker: line endings do not change the hash, the watched set is a rule rather than a list, and only a run of every fixture with every fixture passing is recorded, by the runner or by hand; also reads the workflows as text: actions and packages pinned, Dependabot's waiting period, no push to `main`
+- [scripts/tests/test_record_golden_run.py](scripts/tests/test_record_golden_run.py): unit tests for the marker: line endings do not change the hash, the watched set is a rule rather than a list, and only a run of every fixture with every fixture passing is recorded, by the runner or by hand; also reads the workflows as text: actions and packages pinned, Dependabot's waiting period, no push to `main`, the parts the mutations run in and the jobs the `validate` check stands for
 - [scripts/check_agent_startup.py](scripts/check_agent_startup.py): fails on a tracked file that makes an agent or editor run something unasked; [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) lists the skills and scripts it lets through
 - [scripts/tests/test_check_agent_startup.py](scripts/tests/test_check_agent_startup.py): plants each kind of file that guard refuses, and runs the guard over this repository
 - [scripts/tests/test_waf_engines.py](scripts/tests/test_waf_engines.py): runs the WAF rules, in Apache and nginx with ModSecurity where they are installed and through stand-ins for the F5 iRule and the Akamai file
 - [scripts/validate-skill-pack.ps1](scripts/validate-skill-pack.ps1): local validation for metadata, links, helpers, and encoding
 - [scripts/tests/validate-skill-pack.tests.ps1](scripts/tests/validate-skill-pack.tests.ps1): unit tests for the validator's helper functions, including regression coverage for past defects
-- [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires
-- [scripts/tests/test_mutation_setups.py](scripts/tests/test_mutation_setups.py): reads the mutation list without running it and fails when a mutation's text is gone from its file or stands there twice, which the harness itself reports only when that mutation's turn comes
+- [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires; runs whole, or one part of its list (`--part`) in several processes (`--jobs`), which is how CI runs it
+- [scripts/install-powershell-yaml.ps1](scripts/install-powershell-yaml.ps1): installs the validator's one PowerShell module at its pinned version, with retries, for the CI jobs that run the validator
+- [scripts/tests/test_mutation_setups.py](scripts/tests/test_mutation_setups.py): reads the mutation list without running it and fails when a mutation's text is gone from its file or stands there twice, which the harness itself reports only when that mutation's turn comes; also holds the harness to what a run in parts must not lose: every mutation in exactly one part, a part that counts what it ran, a baseline before and after
 - [scripts/required-checks.txt](scripts/required-checks.txt): the inventory of checks the validator must perform, cross-checked against it in both directions
 - [scripts/tests/shared-rule-cases.json](scripts/tests/shared-rule-cases.json): the cases for the rules the validator and the grader both implement, read by both suites so a rule that drifts between the two tools fails one of them
 - [splunk-data-dictionary-builder/scripts/build_splunk_dictionary.py](splunk-data-dictionary-builder/scripts/build_splunk_dictionary.py): the helper script the Local Setup section runs

@@ -19,6 +19,12 @@ the validate workflow and a time limit on the job that holds the API key. One
 step is also run: the one that files a failed run's log as an issue, with a log
 written to break out of the code block it is filed in, and with one longer than
 a program may be given as an argument or an issue may hold.
+
+It also reads the jobs of the validate workflow: the three checks the branch
+rule on main asks for are jobs of it, `validate` needs every job that is not
+its own check and fails unless each succeeded (its step's program is run
+here), the mutations run in every part of the number their command names, and
+the Windows job still runs what only Windows shows.
 """
 from __future__ import annotations
 
@@ -340,7 +346,7 @@ class DocumentedCommandTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     """The workflows read as text: nothing here can run one.
 
-    main requires a pull request and the three CI jobs, so that a commit pushed
+    main requires a pull request and the three required checks, so that a commit pushed
     with a stolen token cannot land there unseen. A workflow that pushed to
     main itself would either fail on that rule or need an exemption from it,
     and golden-run.yml did push its marker there until 2026-12-21.
@@ -401,11 +407,16 @@ class WorkflowTests(unittest.TestCase):
     def _code(self, text):
         return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
 
+    INSTALLER = "scripts/install-powershell-yaml.ps1"
+
     def test_a_workflow_installs_only_what_is_pinned(self):
         # The golden run holds the API key, and "the newest release" is whatever was published last.
         (pip, modules) = ([], [])
+        # The PowerShell module is installed by a script that the jobs call, so that its version and its
+        # retries are written once for every job that needs it. Read with the workflows: it is part of them.
+        texts = dict(self._texts(), **{self.INSTALLER: (self.ROOT / self.INSTALLER).read_text(encoding="utf-8")})
 
-        for (name, text) in self._texts().items():
+        for (name, text) in texts.items():
             for line in self.INSTALLS.findall(self._code(text)):
                 pip.append(line)
                 self.assertIn("--require-hashes -r .github/golden-run/requirements.txt", line, name)
@@ -418,6 +429,192 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIsNotNone(self.VERSION.search(line), "%s installs a module at no named version: %s" % (name, line))
 
         self.assertEqual((len(pip), len(modules)), (2, 1), (pip, modules))
+        # The one module is installed by the script and by no workflow's own words, and every job that
+        # runs the validator or the mutation harness, which runs it, calls the script first.
+        self.assertEqual(self.MODULE.findall(self._code(texts[self.INSTALLER])), modules)
+        called = 0
+
+        for (job, block) in self._jobs(texts["validate.yml"]).items():
+            needs_it = re.search(r"validate-skill-pack|mutation-check\.py", block)
+            if (needs_it):
+                called += 1
+                self.assertIn("run: ./" + self.INSTALLER + "\n", block[:needs_it.start()], job)
+
+        self.assertGreaterEqual(called, 2)
+
+    # What validate.yml is made of. The branch rule on main asks for three checks by name, and a check is
+    # named after its job.
+    REQUIRED = ("validate", "python", "waf-engines")
+    # The two that are their own check. `validate` stands for every other job of the workflow.
+    OWN_CHECK = ("python", "waf-engines")
+    JOB = re.compile(r"(?m)^  ([A-Za-z_][\w-]*):[ \t]*\n")
+
+    def _jobs(self, text):
+        """{job: its block} of a workflow read as text, comment lines dropped: a job is a key two blanks
+        in, under `jobs:`, and its block is every line down to the next one."""
+        (_, found, jobs) = self._code(text).partition("\njobs:\n")
+        self.assertTrue(found, "no jobs")
+        marks = list(self.JOB.finditer(jobs))
+        return {mark.group(1): jobs[mark.end():(marks[number + 1].start() if number + 1 < len(marks) else len(jobs))]
+                for (number, mark) in enumerate(marks)}
+
+    def _job_key(self, block, key):
+        """The value of a key of the job itself (four blanks in), or None."""
+        found = re.findall(r"(?m)^    %s:[ \t]*(.*?)[ \t]*$" % re.escape(key), block)
+        self.assertLessEqual(len(found), 1, key)
+        return found[0] if found else None
+
+    def test_the_jobs_reader_sees_the_shapes_it_is_for(self):
+        jobs = self._jobs("name: x\njobs:\n  # a comment\n  one:\n    runs-on: a\n    if: ${{ always() }}\n    steps:\n"
+                          "      - name: s\n        if: no\n        run: |\n          two:\n  two-b:\n    needs: [one]\n")
+        self.assertEqual(sorted(jobs), ["one", "two-b"])
+        self.assertEqual(self._job_key(jobs["one"], "if"), "${{ always() }}")
+        self.assertIsNone(self._job_key(jobs["two-b"], "if"))
+        self.assertEqual(self._job_key(jobs["two-b"], "needs"), "[one]")
+
+    def test_the_checks_the_branch_rule_asks_for_are_jobs_of_the_validate_workflow(self):
+        texts = self._texts()
+        jobs = self._jobs(texts["validate.yml"])
+
+        for job in self.REQUIRED:
+            self.assertIn(job, jobs)
+            # A job with a name is reported under the name, and the rule would wait for a check nobody reports.
+            self.assertIsNone(self._job_key(jobs[job], "name"), job)
+
+        for job in self.OWN_CHECK:
+            # Skipped counts as passed (see the next test), so neither may have a condition or wait for a job.
+            self.assertIsNone(self._job_key(jobs[job], "if"), job)
+            self.assertIsNone(self._job_key(jobs[job], "needs"), job)
+
+        # The golden run is chained to this workflow by its name.
+        name = re.findall(r"(?m)^name:[ \t]*(.+?)[ \t]*$", texts["validate.yml"])
+        self.assertEqual(name, ["Validate skill pack"])
+        self.assertIn('    workflows: ["%s"]\n' % name[0], texts["golden-run.yml"])
+        # Nothing in it may fail and be reported as passed.
+        self.assertNotIn("continue-on-error", self._code(texts["validate.yml"]))
+
+    def test_the_validate_check_needs_every_other_job_and_runs_whatever_became_of_them(self):
+        # `validate` was one job on Windows that ran everything. It is the gate now: the Windows job and the
+        # parts of the mutation run are jobs of their own, and the rule on main still asks for `validate`.
+        # GitHub skips a job whose needed job failed, and reports a skipped job as passed, "even if it is a
+        # required check" (its documentation on job conditions, read 2027-01-01). So the gate runs always,
+        # and a job that is in neither its list nor the rule is one no required check stands for.
+        jobs = self._jobs(self._texts()["validate.yml"])
+        gate = jobs["validate"]
+        needs = self._job_key(gate, "needs")
+        self.assertIsNotNone(needs, "validate needs no job")
+        self.assertRegex(needs, r"^\[[\w, -]+\]$")
+        self.assertEqual(sorted(name.strip() for name in needs[1:-1].split(",")),
+                         sorted(set(jobs) - set(self.OWN_CHECK) - {"validate"}))
+        self.assertEqual(self._job_key(gate, "if"), "${{ always() }}")
+        # One step, which nothing switches off, handed the result of every needed job.
+        self.assertEqual(len(re.findall(r"(?m)^      - ", gate)), 1)
+        self.assertIsNone(re.search(r"(?m)^        if:", gate))
+        self.assertIn("\n        env:\n          NEEDS: ${{ toJSON(needs) }}\n", gate)
+
+    GATE_STEP = "Every job this check stands for succeeded"
+    GATE_PROGRAM = re.compile(r"\Apython3 - <<'PY'\n(.*\n)PY\n\Z", re.S)
+
+    def test_the_validate_check_fails_unless_every_needed_job_succeeded(self):
+        # The step's program, taken from the workflow and run here on what GitHub hands it: an object
+        # with one entry for each needed job, whose result is success, failure, cancelled or skipped.
+        script = self._step_script(self._texts()["validate.yml"], self.GATE_STEP)
+        program = self.GATE_PROGRAM.search(script)
+        self.assertIsNotNone(program, script)
+
+        def run(needs):
+            given = needs if isinstance(needs, str) else json.dumps({job: {"result": result, "outputs": {}}
+                                                                     for (job, result) in needs.items()})
+            return subprocess.run([sys.executable, "-c", program.group(1)], env=dict(os.environ, NEEDS=given),
+                                  capture_output=True, text=True)
+
+        done = run({"windows": "success", "mutations": "success"})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.split("\n")[:2], ["mutations: success", "windows: success"])
+
+        for result in ("failure", "cancelled", "skipped", "", "SUCCESS"):
+            for needs in ({"windows": result, "mutations": "success"}, {"windows": "success", "mutations": result},
+                          {"windows": result, "mutations": result}):
+                self.assertNotEqual(run(needs).returncode, 0, needs)
+
+        # Nothing needed, a job with no result, and something that is not the object: none of them is a pass.
+        for given in ("{}", '{"windows": {}}', '{"windows": {"result": null}}', "[]", "", "null"):
+            self.assertNotEqual(run(given).returncode, 0, given)
+
+    MUTATION_RUN = re.compile(r"mutation-check\.py[^\n]*")
+    # Of a job's block: the whole value of each step's `run:` (a block reads as its `|`), each step's
+    # shell, and each step.
+    RUNS = re.compile(r"(?m)^        run:[ \t]*(.*?)[ \t]*$")
+    SHELL = re.compile(r"(?m)^        shell:[ \t]*(.*?)[ \t]*$")
+    STEP = re.compile(r"(?m)^      - ")
+
+    def test_the_step_readers_see_the_shapes_they_are_for(self):
+        block = ("    steps:\n      - name: a\n        shell: bash {0}\n        run: |\n          set +e\n"
+                 "          python x.py\n      - run: echo one  \n      - name: c\n        run: two || true\n")
+        self.assertEqual(self.RUNS.findall(block), ["|", "two || true"])
+        self.assertEqual(self.SHELL.findall(block), ["bash {0}"])
+        self.assertEqual(len(self.STEP.findall(block)), 3)
+
+    def test_every_job_of_the_validate_workflow_has_a_time_limit(self):
+        # A step that never ends holds a runner for the six-hour default. `python` had none until
+        # 2027-01-01, when the other four did.
+        jobs = self._jobs(self._texts()["validate.yml"])
+        self.assertGreaterEqual(len(jobs), 5)
+        for (job, block) in jobs.items():
+            limit = self._job_key(block, "timeout-minutes")
+            self.assertIsNotNone(limit, "%s has no timeout-minutes" % job)
+            self.assertRegex(limit, r"^[1-9]\d?$", job)
+
+    def test_the_mutations_run_in_every_part_of_the_number_their_command_names(self):
+        # The mutations run in parts, one job each. A part that no job runs is mutations nobody runs, and
+        # every other job would still be green: the list of parts and the number in the command are written
+        # separately, and have to say the same.
+        jobs = self._jobs(self._texts()["validate.yml"])
+        block = jobs["mutations"]
+        self.assertEqual(self._job_key(block, "runs-on"), "ubuntu-latest")
+        commands = self.MUTATION_RUN.findall(block)
+        self.assertEqual(len(commands), 1, commands)
+        # Every `run:` of the job, whole, as the Windows job's are read below. Read from the words
+        # `mutation-check.py` on, the command passed with `echo` in front of it, and inside a block that
+        # went on after it failed: the part was green then, and the gate saw "success", with no mutation run.
+        ran = self.RUNS.findall(block)
+        self.assertEqual(ran[:-1], ["./" + self.INSTALLER], ran)
+        command = re.fullmatch(r"python scripts/tests/mutation-check\.py --part \$\{\{ matrix\.part \}\}/([1-9]\d*) --jobs auto", ran[-1])
+        self.assertIsNotNone(command, ran[-1])
+        # A step's shell decides whether a failing command fails the step. The installer is PowerShell; the
+        # harness runs under the runner's own shell, which stops at the first failure.
+        self.assertEqual(self.SHELL.findall(block), ["pwsh"])
+        self.assertEqual(len(self.STEP.findall(block)), 4, "checkout, Python, the module, the part")
+        # Nor may the job or the workflow set a shell for the steps that name none.
+        self.assertNotIn("defaults:", self._code(self._texts()["validate.yml"]))
+        parts = int(command.group(1))
+        strategy = re.search(r"(?m)^    strategy:[ \t]*\n((?:      [^\n]*\n)+)", block)
+        self.assertIsNotNone(strategy, "the mutations job has no matrix")
+        # Nothing but the list: no part added or taken away by name, and a red part does not cancel the rest.
+        self.assertEqual(sorted(re.findall(r"(?m)^ +([\w-]+):", strategy.group(1))), ["fail-fast", "matrix", "part"])
+        self.assertRegex(strategy.group(1), r"(?m)^      fail-fast:[ \t]*false[ \t]*$")
+        listed = re.search(r"(?m)^      matrix:[ \t]*\n        part:[ \t]*\[([\d, ]*)\][ \t]*$", strategy.group(1))
+        self.assertIsNotNone(listed, strategy.group(1))
+        self.assertEqual([int(part) for part in listed.group(1).split(",")], list(range(parts)))
+        # No step of it is conditional: a step that is skipped has passed.
+        self.assertIsNone(re.search(r"(?m)^ +(?:- )?if:", block))
+
+    def test_the_windows_job_runs_the_validator_its_tests_and_the_harness_s_environment_section(self):
+        # What only Windows shows. The mutations ran here too until 2027-01-01, one after another, and the
+        # job took 97 minutes; what is left must still be everything a Windows checkout can show and a
+        # Linux one cannot.
+        texts = self._texts()
+        block = self._jobs(texts["validate.yml"])["windows"]
+        self.assertEqual(self._job_key(block, "runs-on"), "windows-latest")
+        ran = self.RUNS.findall(block)
+        self.assertEqual(ran, ["./" + self.INSTALLER, "./scripts/tests/validate-skill-pack.tests.ps1",
+                               "./scripts/validate-skill-pack.ps1", "python scripts/tests/mutation-check.py --environment"])
+        # A step may be told to run after an earlier one failed, and nothing else.
+        self.assertEqual(set(re.findall(r"(?m)^        if:[ \t]*(.*?)[ \t]*$", block)), {"${{ !cancelled() }}"})
+        self.assertIsNone(self._job_key(block, "if"))
+        # And no workflow runs the harness in any other way than these two: all of it is run by one or the other.
+        every = [command for text in texts.values() for command in self.MUTATION_RUN.findall(self._code(text))]
+        self.assertEqual(len(every), 2, every)
 
     def test_the_install_patterns_see_the_shapes_they_are_for(self):
         for line in ("run: pip install anthropic", '"$ENV/bin/pip" install x', "python -m pip3 install -U x"):
@@ -711,7 +908,8 @@ class WorkflowTests(unittest.TestCase):
         # summary line is, and says that the start was left out.
         #
         # Read from the step's text, so that it holds where there is no shell to run the step with: the
-        # harness that puts each of these defects back runs on Windows too. The next test runs the step.
+        # harness that puts each of these defects back ran on Windows until 2027-01-01, and this suite still
+        # runs there at baseline. The next test runs the step.
         script = self._step_script(self._texts()["golden-run.yml"], self.ISSUE_STEP)
         keep = re.findall(r"(?m)^keep=(\d+)$", script)
         self.assertEqual(len(keep), 1, "one number of bytes to keep, named once")

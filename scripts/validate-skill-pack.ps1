@@ -1114,6 +1114,9 @@ $requiredFiles = @(
     "scripts/tests/validate-skill-pack.tests.ps1",
     "scripts/tests/mutation-check.py",
     "scripts/tests/test_mutation_setups.py",
+    # What the CI jobs that run this validator install the YAML module with:
+    # the Windows job and every part of the mutation run call it by name.
+    "scripts/install-powershell-yaml.ps1",
     # The two exporters that hand the detections to other tools, and their tests.
     "scripts/export_agentic_hunts.py",
     "scripts/export_behaviors.py",
