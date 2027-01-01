@@ -6,7 +6,7 @@
   "files": {
     "examples/golden-prompts.md": "8d33412a4e5bed27dfc2d27f9bc1d63e89a3be0880f445aa0f4f938aa645760b",
     "splunk-data-dictionary-builder/SKILL.md": "dd0091adc4b8a11f9844fe2ed6df9228bb2bbecfa395f7a718e9efa7bae643e5",
-    "splunk-data-dictionary-builder/references/workflow.md": "36e3ddf5b4c8564e6f6c08900ae3bd52651a9c19f4caa06a1ec289683cc8ef5f",
+    "splunk-data-dictionary-builder/references/workflow.md": "63f4f79f96e3643f38ab2d0e03c0a5cad0a43df0817b603a740b808f9878f1bd",
     "splunk-enrichment-query-builder/SKILL.md": "27aac22d531102030e133f935e0333c40ec73dbe28c783951ced3a6799339ab3",
     "splunk-enrichment-query-builder/references/greynoise-integration.md": "5533083459745854e3f8adf8bfefdad9478c82c918d5e7d6c159d97fb2f7779e",
     "splunk-enrichment-query-builder/references/multi-index-patterns.md": "7433f29ae0412f732aad113cc12b95e1ef93319a3ec760f816e090241fe128d9",

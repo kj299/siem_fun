@@ -12,25 +12,30 @@ without understanding what it protects.
 Only stdlib unittest is used so the suite runs anywhere the script itself runs,
 with no dependency to install.
 
-Two classes talk to a real HTTP server, which they start themselves on
+Several classes talk to a real HTTP server, which they start themselves on
 127.0.0.1 and a port the system picks: what urllib does with a header when it
 follows a redirect cannot be seen through a stub. Nothing leaves the machine.
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import html
 import http.client
 import http.server
 import io
 import json
 import os
 import re
+import ssl
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -40,16 +45,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_splunk_dictionary as bsd  # noqa: E402
 
 
+class _FakeClock:
+    """time.monotonic for a test: it moves only when told to."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
 class _FakeResponse:
     """Context-manager stand-in for the object urlopen returns.
 
-    read() takes an amount, as the real one does, and hands out no more than it
-    was asked for; `handed` is how many bytes left it, so a test can tell a
-    bounded read from one that took everything."""
+    read1() takes an amount, as the real one does, and hands out no more than
+    it was asked for, and no more than `step` when that is given: what one
+    read of the socket brought. read() is the real one's too: it goes on
+    reading the socket until it has the whole amount or the body has ended.
+    `handed` is how many bytes left it, so a test can tell a bounded read from
+    one that took everything. With a `clock`, each read of the socket takes
+    `wait` seconds of it."""
 
-    def __init__(self, payload: bytes) -> None:
+    def __init__(self, payload: bytes, step: int | None = None, clock: _FakeClock | None = None, wait: float = 0.0) -> None:
         self._payload = payload
+        self._step = step
+        self._clock = clock
+        self._wait = wait
         self.handed = 0
+        self.asked: list[int | None] = []
 
     def __enter__(self) -> "_FakeResponse":
         return self
@@ -57,11 +80,36 @@ class _FakeResponse:
     def __exit__(self, *exc_info: object) -> bool:
         return False
 
-    def read(self, amount: int | None = None) -> bytes:
+    def _one_read(self, amount: int | None) -> bytes:
+        if self._clock is not None:
+            self._clock.now += self._wait
         rest = self._payload[self.handed:]
         chunk = rest if amount is None else rest[:amount]
+        chunk = chunk if self._step is None else chunk[:self._step]
         self.handed += len(chunk)
         return chunk
+
+    def read1(self, amount: int | None = None) -> bytes:
+        self.asked.append(amount)
+        return self._one_read(amount)
+
+    def read(self, amount: int | None = None) -> bytes:
+        self.asked.append(amount)
+        parts: list[bytes] = []
+        while amount is None or sum(map(len, parts)) < amount:
+            part = self._one_read(None if amount is None else amount - sum(map(len, parts)))
+            if not part:
+                break
+            parts.append(part)
+        return b"".join(parts)
+
+
+def _http_error(code: int, body: "_FakeResponse | _RaisingResponse") -> urllib.error.HTTPError:
+    """The error urllib raises for a status that is not 2xx, with `body` to be read from it."""
+    error = urllib.error.HTTPError("https://host:8089/x", code, "Error", {}, None)
+    error.read = body.read  # type: ignore[method-assign]
+    error.read1 = body.read1  # type: ignore[attr-defined]
+    return error
 
 
 class _RaisingResponse:
@@ -80,6 +128,8 @@ class _RaisingResponse:
     def read(self, amount: int | None = None) -> bytes:
         raise self._exc
 
+    read1 = read
+
 
 class _RecordingClient:
     """Minimal SplunkClient stand-in that records searches and replays a canned payload."""
@@ -88,6 +138,9 @@ class _RecordingClient:
         self.payload = {"results": []} if payload is None else payload
         self.error = error
         self.searches: list[tuple[str, str]] = []
+
+    def secrets(self) -> list[str]:
+        return []
 
     def search_oneshot(self, search: str, earliest: str) -> dict:
         self.searches.append((search, earliest))
@@ -508,19 +561,19 @@ class TestSplunkClientRequest(unittest.TestCase):
         `except` clause, so a non-2xx status followed by a slow or reset body
         drain still escaped request() as a bare OSError, past every caller.
         """
-        error = urllib.error.HTTPError("https://host:8089/x", 503, "Busy", {}, None)
-        error.read = lambda *_: (_ for _ in ()).throw(TimeoutError("timed out"))  # type: ignore[method-assign]
-        with mock.patch.object(bsd, "_open", side_effect=error):
-            with self.assertRaises(RuntimeError):
-                self._client().request("/x")
-
-    def test_http_error_becomes_runtime_error(self) -> None:
-        error = urllib.error.HTTPError("https://host:8089/x", 401, "Unauthorized", {}, None)
-        error.read = lambda *_: b"denied"  # type: ignore[method-assign]
+        error = _http_error(503, _RaisingResponse(TimeoutError("timed out")))
         with mock.patch.object(bsd, "_open", side_effect=error):
             with self.assertRaises(RuntimeError) as caught:
                 self._client().request("/x")
-        self.assertIn("401", str(caught.exception))
+        # The status is kept, and the body's place says why there is none.
+        self.assertIn("Splunk API error 503", str(caught.exception))
+        self.assertIn("error body unreadable", str(caught.exception))
+
+    def test_http_error_becomes_runtime_error(self) -> None:
+        with mock.patch.object(bsd, "_open", side_effect=_http_error(401, _FakeResponse(b"denied"))):
+            with self.assertRaises(RuntimeError) as caught:
+                self._client().request("/x")
+        self.assertEqual("Splunk API error 401 for /x: denied", str(caught.exception))
 
     def test_search_oneshot_disables_the_result_cap(self) -> None:
         """REGRESSION: the oneshot endpoint caps output at 100 rows by default,
@@ -571,19 +624,19 @@ class TestSplunkClientRequest(unittest.TestCase):
             self.assertEqual(self._client().request("/x"), {"k": "v" * 55})
 
     def test_an_error_body_is_read_up_to_a_bound(self) -> None:
-        """REGRESSION: the body of a non-2xx answer was read whole as well, and it is kept in a warning."""
-        asked: list[int | None] = []
+        """REGRESSION: the body of a non-2xx answer was read whole as well, and it is kept in a warning.
 
-        def _read(amount: int | None = None) -> bytes:
-            asked.append(amount)
-            return b"denied"
-
-        error = urllib.error.HTTPError("https://host:8089/x", 500, "Error", {}, None)
-        error.read = _read  # type: ignore[method-assign]
-        with mock.patch.object(bsd, "_open", side_effect=error):
-            with self.assertRaises(RuntimeError):
+        It is read past the bound by four bytes for each character of the
+        longest credential, here the five of "token", so that a credential
+        standing across the bound is seen whole; see CutAndScrubTests."""
+        body = _FakeResponse(b"denied " * 40000)
+        with mock.patch.object(bsd, "_open", side_effect=_http_error(500, body)):
+            with self.assertRaises(RuntimeError) as caught:
                 self._client().request("/x")
-        self.assertEqual(asked, [bsd.MAX_ERROR_BODY_BYTES])
+        self.assertEqual(body.handed, bsd.MAX_ERROR_BODY_BYTES + 4 * len("token"))
+        self.assertNotIn(None, body.asked)
+        kept = str(caught.exception).split(": ", 1)[1]
+        self.assertEqual(len(kept), bsd.MAX_ERROR_BODY_BYTES)
 
     def test_the_client_refuses_a_url_it_must_not_send_credentials_to(self) -> None:
         """main() checks the URL and exits 2; this is the guard for direct library use."""
@@ -747,6 +800,7 @@ class TestServerShapes(unittest.TestCase):
         warnings: list[str] = []
         client = mock.Mock()
         client.get.return_value = payload
+        client.secrets.return_value = []
         models = bsd.discover_datamodels(client, warnings)
         self.assertEqual([(m["name"], m["root_datasets"]) for m in models],
                          [("Bare", []), ("Counted", []), ("Mixed", ["Root"])])
@@ -785,9 +839,11 @@ class _LoopbackServer:
 
     It records each request it is sent (method, path, headers, body) and
     answers with whatever `answer(request)` returns: a status, a dictionary of
-    headers and a body."""
+    headers and a body. With `raw`, `raw(handler, request)` writes the answer
+    itself, bytes and pauses and all: an answer that is not HTTP, or one sent a
+    piece at a time."""
 
-    def __init__(self, answer) -> None:
+    def __init__(self, answer, raw=None) -> None:
         seen = self.seen = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -796,6 +852,9 @@ class _LoopbackServer:
                 request = {"method": handler.command, "path": handler.path, "headers": handler.headers,
                            "body": handler.rfile.read(length).decode("utf-8") if length else ""}
                 seen.append(request)
+                if raw is not None:
+                    raw(handler, request)
+                    return
                 (status, headers, body) = answer(request)
                 handler.send_response(status)
                 for (name, value) in headers.items():
@@ -825,6 +884,22 @@ def _straight_to_loopback(case: unittest.TestCase) -> None:
     patcher = mock.patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"})
     patcher.start()
     case.addCleanup(patcher.stop)
+
+
+def _main_over_loopback(case: unittest.TestCase, answer, extra: list[str], raw=None):
+    """Run main() against a server on this machine: its exit code, the file it wrote or None,
+    what it printed on stderr, and the server."""
+    server = _LoopbackServer(answer, raw=raw)
+    case.addCleanup(server.close)
+    said = io.StringIO()
+    with tempfile.TemporaryDirectory() as folder:
+        out = Path(folder) / "dictionary.json"
+        argv = ["build_splunk_dictionary.py", "--base-url", server.url, "--allow-http", "--output", str(out)] + extra
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(said), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = bsd.main()
+        written = out.read_text(encoding="utf-8") if out.exists() else None
+    return (code, written, said.getvalue(), server)
 
 
 class RedirectTests(unittest.TestCase):
@@ -869,6 +944,36 @@ class RedirectTests(unittest.TestCase):
         self.assertIn("Splunk API error 302", str(raised.exception))
         self.assertEqual(self._sent(self.asked), ["Bearer " + self.TOKEN])
         self.assertEqual(self.elsewhere.seen, [])
+
+    def test_no_kind_of_redirect_is_followed(self) -> None:
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                asked = _LoopbackServer(lambda request: (status, {"Location": self.elsewhere.url + "/collected"}, b""))
+                self.addCleanup(asked.close)
+                client = bsd.SplunkClient(asked.url, self.TOKEN, None, None, True, allow_http=True)
+                with self.assertRaises(RuntimeError) as raised:
+                    client.get("/services/data/indexes")
+                self.assertIn("Splunk API error %d" % status, str(raised.exception))
+                with self.assertRaises(RuntimeError):
+                    client.search_oneshot("| tstats count", "-24h")
+                self.assertEqual(self._sent(asked), ["Bearer " + self.TOKEN] * 2)
+                self.assertEqual(self.elsewhere.seen, [])
+
+    def test_a_location_that_is_not_a_url_is_the_same_error(self) -> None:
+        # REGRESSION: urllib reads Location and joins it to the URL before it asks whether to follow,
+        # and "http://[::1/x" raised ValueError there. That was reported as a request that could not be
+        # sent because a credential held a character HTTP does not allow. The server had received the
+        # request and the credential, and nothing was wrong with either.
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                asked = _LoopbackServer(lambda request: (status, {"Location": "http://[::1/x"}, b""))
+                self.addCleanup(asked.close)
+                client = bsd.SplunkClient(asked.url, self.TOKEN, None, None, True, allow_http=True)
+                with self.assertRaises(RuntimeError) as raised:
+                    client.get("/services/data/indexes")
+                self.assertIn("Splunk API error %d" % status, str(raised.exception))
+                self.assertNotIn("could not be sent", str(raised.exception))
+                self.assertEqual(self._sent(asked), ["Bearer " + self.TOKEN])
 
     def test_a_redirected_search_is_not_followed_either(self) -> None:
         client = bsd.SplunkClient(self.asked.url, self.TOKEN, None, None, True, allow_http=True)
@@ -963,6 +1068,71 @@ class CredentialTextTests(unittest.TestCase):
                 self.assertEqual({request["headers"].get("Authorization") for request in server.seen}, {"Bearer " + self.TOKEN})
                 self.assertNotIn(self.TOKEN, said)
 
+    def test_a_user_name_that_ends_in_a_line_break_is_sent_without_it(self) -> None:
+        server = self._splunk()
+        (code, _, said) = self._run(server, ["--username", "svc_user\r\n", "--password", "fake-password-0123"])
+        self.assertEqual(code, 0, said)
+        sent = server.seen[0]["headers"].get("Authorization")
+        self.assertEqual(base64.b64decode(sent.split(" ", 1)[1]).decode("utf-8"), "svc_user:fake-password-0123")
+
+    def test_a_byte_order_mark_before_a_value_is_removed(self) -> None:
+        # REGRESSION: a token read from a file saved as "UTF-8 with BOM" begins with U+FEFF, which is
+        # not white space and which no header can carry. Every request failed, the run exited 0, and
+        # the dictionary it wrote held nothing, where a trailing carriage return got exit 2.
+        server = self._splunk()
+        for token in ("\ufeff" + self.TOKEN, "\ufeff" + self.TOKEN + "\r\n", " \ufeff " + self.TOKEN):
+            with self.subTest(token=ascii(token)):
+                del server.seen[:]
+                (code, written, said) = self._run(server, ["--token", token])
+                self.assertEqual(code, 0, said)
+                self.assertEqual({request["headers"].get("Authorization") for request in server.seen}, {"Bearer " + self.TOKEN})
+                self.assertEqual(len(json.loads(written)["warnings"]), 1)
+        del server.seen[:]
+        (code, _, said) = self._run(server, ["--username", "\ufeffsvc_user", "--password", "\ufefffake password 0123 \n"])
+        self.assertEqual(code, 0, said)
+        sent = server.seen[0]["headers"].get("Authorization")
+        self.assertEqual(base64.b64decode(sent.split(" ", 1)[1]).decode("utf-8"), "svc_user:fake password 0123 ")
+        # The base URL too.
+        del server.seen[:]
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "dictionary.json"
+            argv = ["build_splunk_dictionary.py", "--base-url", "\ufeff" + server.url, "--allow-http", "--token", self.TOKEN,
+                    "--no-cim-coverage", "--output", str(out)]
+            with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(said), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(bsd.main(), 0, said.getvalue())
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["splunk_base_url"], server.url)
+        self.assertTrue(server.seen)
+
+    def test_a_credential_no_header_can_carry_is_refused_and_not_repeated(self) -> None:
+        # REGRESSION: the same silent empty run, for any character a header cannot be written with.
+        # The token goes into the header as it is, and a header is Latin-1: a curly quote or a long
+        # dash from a document does not fit. The user name and the password go in as the base64 of
+        # their UTF-8, which carries everything but half of a surrogate pair.
+        server = self._splunk()
+        cases = [(["--token", "fake-\u201ctoken\u201d-0123456789"], "SPLUNK_TOKEN", "0123456789"),
+                 (["--token", "fake-token\u2014 0123456789"], "SPLUNK_TOKEN", "0123456789"),
+                 (["--username", "svc\udc80user", "--password", "fake-password-0123"], "SPLUNK_USERNAME", "fake-password-0123"),
+                 (["--username", "svc_user", "--password", "fake-pass\udcffword-0123"], "SPLUNK_PASSWORD", "word-0123")]
+        for (extra, named, part) in cases:
+            with self.subTest(named=named, extra=ascii(extra)):
+                (code, written, said) = self._run(server, extra)
+                self.assertEqual(code, 2)
+                self.assertIsNone(written)
+                self.assertIn(named, said)
+                self.assertNotIn(part, said)
+        self.assertEqual(server.seen, [])
+
+    def test_a_password_outside_latin_1_is_sent_as_it_always_was(self) -> None:
+        # Not refused: Basic carries the UTF-8 of the pair, and such a password worked before.
+        server = self._splunk()
+        password = "p\u00e4ss\u20acw\u00f6rd-0123"
+        (code, _, said) = self._run(server, ["--username", "svc_u\u0161er", "--password", password])
+        self.assertEqual(code, 0, said)
+        sent = server.seen[0]["headers"].get("Authorization")
+        self.assertEqual(base64.b64decode(sent.split(" ", 1)[1]).decode("utf-8"), "svc_u\u0161er:" + password)
+
     def test_a_base_url_that_ends_in_a_line_break_is_read_without_it(self) -> None:
         server = self._splunk()
         said = io.StringIO()
@@ -1010,6 +1180,21 @@ class CredentialTextTests(unittest.TestCase):
         self.assertTrue(raised.exception.__suppress_context__)
         self.assertEqual(server.seen, [])
 
+    def test_an_error_whose_text_is_withheld_names_no_cause(self) -> None:
+        # REGRESSION: the message said that a credential held a character HTTP does not allow, whatever
+        # the ValueError was. A base URL whose path holds a letter outside ASCII raises one too, and
+        # the credential has nothing to do with it.
+        server = self._splunk()
+        for (url, token) in ((server.url + "/caf\u00e9", self.TOKEN), (server.url, "fake-token-9876543210\r")):
+            with self.subTest(url=ascii(url)):
+                client = bsd.SplunkClient(url, token, None, None, True, allow_http=True)
+                with self.assertRaises(RuntimeError) as raised:
+                    client.get("/services/data/indexes")
+                self.assertIn("is withheld", str(raised.exception))
+                self.assertNotIn("a credential holds", str(raised.exception))
+                self.assertNotIn(token.strip(), str(raised.exception))
+        self.assertEqual(server.seen, [])
+
     def test_a_token_the_server_repeats_does_not_reach_the_output_file(self) -> None:
         def echo(request):
             body = ("<html>Internal error. Request headers: Authorization: %s</html>" % request["headers"].get("Authorization"))
@@ -1047,6 +1232,10 @@ class CredentialTextTests(unittest.TestCase):
         self.assertEqual(bsd.scrub("an error on a page", ["a", "on"]), "an error on a page")
         self.assertEqual(bsd.scrub("token abcd and abcdef", ["abcd", "abcdef"]), "token [credential removed] and [credential removed]")
 
+    def test_scrub_replaces_a_credential_wherever_it_stands(self) -> None:
+        self.assertEqual(bsd.scrub("a abcd b abcd c abcd", ["abcd"]),
+                         "a [credential removed] b [credential removed] c [credential removed]")
+
 
 class NumberAndDepthTests(unittest.TestCase):
     """REGRESSION: two answers that ended the run or made its file unreadable.
@@ -1076,7 +1265,7 @@ class NumberAndDepthTests(unittest.TestCase):
         def answer(request):
             if "oneshot" in request["path"] and "tstats+count+where" in request["body"]:
                 return (200, {}, b'{"results": [{"index": "firewall", "sourcetype": "cisco:asa", "count": 1e999, '
-                                 b'"other": [NaN, -Infinity, Infinity, 2.5]}]}')
+                                 b'"a": NaN, "b": -Infinity, "c": Infinity, "d": 2.5}]}')
             return (200, {}, b'{"entry": [], "results": []}')
 
         (code, written) = self._run(answer)
@@ -1088,7 +1277,7 @@ class NumberAndDepthTests(unittest.TestCase):
         document = json.loads(written, parse_constant=refuse)
         row = document["sourcetypes"][0]
         self.assertIsNone(row["count"])
-        self.assertEqual(row["other"], [None, None, None, 2.5])
+        self.assertEqual([row["a"], row["b"], row["c"], row["d"]], [None, None, None, 2.5])
 
     def test_loads_reads_ordinary_numbers_as_they_are(self) -> None:
         self.assertEqual(bsd._loads('{"a": 1, "b": 2.5, "c": -1e3, "d": "1e999"}'), {"a": 1, "b": 2.5, "c": -1000.0, "d": "1e999"})
@@ -1117,6 +1306,413 @@ class NumberAndDepthTests(unittest.TestCase):
         (code, written) = self._run(answer)
         self.assertEqual(code, 0)
         self.assertTrue(any("non-JSON" in warning for warning in json.loads(written)["warnings"]))
+
+class SourcetypeRowTests(unittest.TestCase):
+    """REGRESSION: a sourcetype row went into the output as the server sent it.
+
+    The bound on what is read of an answer did not bound what was written.
+    Written with an indent, a value nested d deep takes some d * d * 2 bytes:
+    a 54,000-byte answer holding three values nested 9,000 deep became a 486 MB
+    file. Before Python 3.13 the writer calls itself once for each level, so a
+    value nested 1,500 deep raised RecursionError out of main(): a traceback
+    and no file, after every request had been made. (Python 3.11 refuses such
+    an answer where it is read; 3.12 reads it.) A row now keeps its text, its
+    numbers, true, false and null, which is all a row of that search is made of.
+    """
+
+    HINTS = ["Network_Traffic", "Network_Sessions", "Authentication"]
+
+    def setUp(self) -> None:
+        _straight_to_loopback(self)
+
+    def test_a_row_keeps_text_and_numbers_and_loses_lists_and_objects(self) -> None:
+        rows = [{"index": "firewall", "sourcetype": "cisco:asa", "count": "5", "n": 3, "f": 2.5, "b": True, "z": None,
+                 "list": [1], "object": {"a": 1}, "empty": []},
+                {"index": "proxy", "sourcetype": "squid:access", "deep": [[[]]]}]
+        warnings: list[str] = []
+        kept = bsd.discover_sourcetypes(_RecordingClient({"results": rows}), ["firewall"], "-24h", warnings)
+        self.assertEqual(kept, [{"index": "firewall", "sourcetype": "cisco:asa", "count": "5", "n": 3, "f": 2.5, "b": True, "z": None},
+                                {"index": "proxy", "sourcetype": "squid:access"}])
+        # One warning for all of them, with how many.
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Dropped 4 value(s)", warnings[0])
+        # And none for rows that hold nothing of the kind.
+        warnings = []
+        bsd.discover_sourcetypes(_RecordingClient({"results": [{"index": "firewall", "sourcetype": "cisco:asa", "count": "5"}]}),
+                                 ["firewall"], "-24h", warnings)
+        self.assertEqual(warnings, [])
+
+    def test_a_row_nested_deep_costs_a_warning_and_neither_the_run_nor_the_disk(self) -> None:
+        for depth in (500, 1500):
+            with self.subTest(depth=depth):
+                nest = b"[" * depth + b"]" * depth
+                row = (b'{"results": [{"index": "firewall", "sourcetype": "cisco:asa", "count": "1", "a": ' + nest
+                       + b', "b": ' + nest + b', "c": ' + nest + b'}]}')
+
+                def answer(request):
+                    if "oneshot" in request["path"] and "tstats+count+where" in request["body"]:
+                        return (200, {}, row)
+                    return (200, {}, b'{"entry": [], "results": []}')
+
+                (code, written, said, _) = _main_over_loopback(
+                    self, answer, ["--token", "fake-token-for-test", "--index", "firewall", "--no-cim-coverage"])
+                self.assertEqual(code, 0, said)
+                document = json.loads(written)
+                self.assertLess(len(written), len(row))
+                for kept in document["sourcetypes"]:
+                    self.assertEqual(set(kept) - {"index", "sourcetype", "count", "cim_datamodel_hints"}, set())
+                if depth == 500:
+                    # Every Python this runs on reads an answer nested that deep, so the row is there.
+                    self.assertEqual(document["sourcetypes"], [{"index": "firewall", "sourcetype": "cisco:asa", "count": "1",
+                                                                "cim_datamodel_hints": self.HINTS}])
+                    self.assertEqual(sum("Dropped 3 value(s)" in warning for warning in document["warnings"]), 1)
+
+
+class WriteTests(unittest.TestCase):
+    """What main() does when the dictionary cannot be written as JSON: one line, exit 1, no file.
+
+    Nothing known puts a number that is not finite or a value nested too deep
+    into the output: _loads reads the first as null and a sourcetype row keeps
+    no list. These hold the line behind both, by handing main() such a value
+    through a discovery function.
+    """
+
+    def _main(self, row: dict) -> tuple[int, bool, str]:
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "dictionary.json"
+            argv = ["build_splunk_dictionary.py", "--base-url", "https://splunk.example:8089", "--token", "fake-token-for-test",
+                    "--index", "firewall", "--no-cim-coverage", "--max-sourcetypes", "0", "--output", str(out)]
+            with mock.patch.object(bsd.SplunkClient, "request", lambda *a, **k: {"entry": [], "results": []}), \
+                    mock.patch.object(bsd, "discover_sourcetypes", lambda *a, **k: [row]), \
+                    mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(said), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = bsd.main()
+            return (code, out.exists(), said.getvalue())
+
+    def test_a_number_that_is_not_finite_is_not_written_as_a_word(self) -> None:
+        for value in (float("inf"), float("-inf"), float("nan")):
+            with self.subTest(value=value):
+                (code, exists, said) = self._main({"index": "firewall", "sourcetype": "cisco:asa", "count": value})
+                self.assertEqual(code, 1)
+                self.assertFalse(exists, "a file that is not JSON was written")
+                self.assertEqual(said.count("\n"), 1, said)
+                self.assertIn("ValueError", said)
+
+    def test_a_value_the_writer_cannot_follow_is_one_line_and_no_file(self) -> None:
+        # The writer's own failure, put in its place: how deep it can go differs from one Python to the next.
+        with mock.patch.object(bsd.json, "dumps", side_effect=RecursionError("maximum recursion depth exceeded")):
+            (code, exists, said) = self._main({"index": "firewall", "sourcetype": "cisco:asa"})
+        self.assertEqual(code, 1)
+        self.assertFalse(exists)
+        self.assertEqual(said.count("\n"), 1, said)
+        self.assertIn("RecursionError", said)
+
+
+class ScrubTests(unittest.TestCase):
+    """REGRESSION: four ways a credential the server repeated still reached the output file.
+
+    The server's text was cut before it was scrubbed, so a credential that
+    stood across the cut was no longer whole, was not found, and all of it
+    before the cut was written out: 26 of a token's 27 characters. Only the
+    warnings were scrubbed, so a credential in a sourcetype row, a sampled
+    event, a data model's name or the name of a field was written as it came.
+    Three exact forms were looked for, so the Basic value without its padding,
+    the pair `user:password` with a short password, and either one
+    percent-encoded or HTML-escaped went through. And the finished warning
+    was scrubbed, this script's own words with it, so a password that was one
+    of those words was shown by the hole it left.
+
+    What the server says is now scrubbed where request() reads it, before any
+    cut, and nothing else is.
+    """
+
+    TOKEN = "fake-token-0123456789abcdef"
+    USER = "svc_user"
+    MARK = "[credential removed]"
+
+    def setUp(self) -> None:
+        _straight_to_loopback(self)
+
+    def _warnings(self, answer, extra: list[str]) -> tuple[list[str], str]:
+        (code, written, said, _) = _main_over_loopback(self, answer, extra + ["--index", "firewall", "--no-cim-coverage"])
+        self.assertEqual(code, 0, said)
+        return (json.loads(written)["warnings"], written)
+
+    def test_said_scrubs_and_then_cuts(self) -> None:
+        for start in range(150, 232):
+            text = "x" * start + self.TOKEN + "y" * 50
+            with self.subTest(start=start):
+                self.assertEqual(bsd._said(text.encode("utf-8"), True, [self.TOKEN], 200),
+                                 ("x" * start + self.MARK + "y" * 50)[:200])
+
+    def test_said_takes_off_a_credential_that_the_end_of_the_text_cut(self) -> None:
+        for kept in range(1, len(self.TOKEN)):
+            raw = ("x" * 100 + self.TOKEN[:kept]).encode("utf-8")
+            with self.subTest(kept=kept):
+                self.assertEqual(bsd._said(raw, False, [self.TOKEN], 200), "x" * 100)
+                # When the text is all there was, its end is not the start of anything.
+                self.assertEqual(bsd._said(raw, True, [self.TOKEN], 200), "x" * 100 + self.TOKEN[:kept])
+        # Scrubbing shortens the text, and a cut credential at its end moves before the cut.
+        raw = (self.TOKEN * 3 + "x" * 10 + self.TOKEN[:12]).encode("utf-8")
+        self.assertEqual(bsd._said(raw, False, [self.TOKEN], 100), self.MARK * 3 + "x" * 10)
+        # A cut inside a character of more than one byte leaves no half of it behind to hide the cut.
+        password = "p\u00e4ssw\u00f6rd-0123"
+        raw = ("x" * 10 + password).encode("utf-8")[:12]
+        self.assertEqual(bsd._said(raw, False, [password], 200), "x" * 10)
+
+    def test_a_token_across_the_cut_of_a_page_that_is_not_json(self) -> None:
+        for past in (1, 9, 20):
+            with self.subTest(past=past):
+                def page(request):
+                    sent = request["headers"].get("Authorization")
+                    lead = "<html><body>Request headers: "
+                    fill = 200 - len(lead) - len("Authorization: ") - len(sent) + past
+                    return (200, {"Content-Type": "text/html"},
+                            (lead + "x" * fill + "Authorization: " + sent + "</body></html>").encode("utf-8"))
+
+                (warnings, written) = self._warnings(page, ["--token", self.TOKEN])
+                pages = [warning for warning in warnings if "non-JSON" in warning]
+                self.assertEqual(len(pages), 2, warnings)
+                self.assertNotIn(self.TOKEN[:7], written)
+                for warning in pages:
+                    self.assertIn("Authorization: Bearer [cred", warning)
+
+    def test_a_token_across_the_cut_of_an_error_body(self) -> None:
+        for kept in (1, 7, 19):
+            with self.subTest(kept=kept):
+                def page(request):
+                    sent = request["headers"].get("Authorization")
+                    fill = bsd.MAX_ERROR_BODY_BYTES - len("Authorization: Bearer ") - kept
+                    return (500, {}, ("y" * fill + "Authorization: " + sent + " end").encode("utf-8"))
+
+                (warnings, written) = self._warnings(page, ["--token", self.TOKEN])
+                errors = [warning for warning in warnings if "Splunk API error 500" in warning]
+                self.assertEqual(len(errors), 2, [warning[:80] for warning in warnings])
+                self.assertNotIn(self.TOKEN[:7], written)
+                # The credential began `kept` characters before the cut. It was read whole, past
+                # the cut, so the reader is shown that one stood there.
+                for warning in errors:
+                    self.assertTrue(warning.endswith("Authorization: Bearer " + self.MARK[:kept]), warning[-60:])
+
+    def test_a_credential_in_a_row_a_sample_a_name_or_a_key_is_replaced(self) -> None:
+        token = self.TOKEN
+        # A data model's definition is JSON inside a string of the answer. Spelled with escapes in
+        # there, the credential is not in the string: it appears when the definition is read.
+        spelled = "".join("\\u%04x" % ord(letter) for letter in token)
+        definition = '{"objects": [{"objectName": "' + spelled + '", "parentName": "BaseEvent"}]}'
+
+        def answer(request):
+            sent = request["headers"].get("Authorization")
+            if "/services/data/indexes" in request["path"]:
+                return (200, {}, json.dumps({"entry": [{"name": "proxy", "content": {"disabled": False}}]}).encode("utf-8"))
+            if "/services/datamodel/model" in request["path"]:
+                return (200, {}, json.dumps({"entry": [{"name": token, "content": {"description": definition}}]}).encode("utf-8"))
+            if "tstats+count+where" in request["body"]:
+                return (200, {}, json.dumps({"results": [{"index": "proxy", "sourcetype": "squid:access", "count": "3",
+                                                          "note": "hdr " + sent, "k " + token: "1"}]}).encode("utf-8"))
+            if "search+index" in request["body"]:
+                return (200, {}, json.dumps({"results": [{"_raw": "GET /services/search/jobs/oneshot Authorization: " + sent,
+                                                          "_time": "t", "f " + token: [{"deep": [sent]}]}]}).encode("utf-8"))
+            return (200, {}, b'{"entry": [], "results": [], "messages": [{"type": "ERROR", "text": "denied: %s"}]}'
+                    % sent.encode("utf-8"))
+
+        (code, written, said, _) = _main_over_loopback(self, answer, ["--token", token])
+        self.assertEqual(code, 0, said)
+        self.assertNotIn(token, written)
+        document = json.loads(written)
+        row = document["sourcetypes"][0]
+        self.assertEqual(row["note"], "hdr Bearer " + self.MARK)
+        self.assertEqual(row["k " + self.MARK], "1")
+        fields = document["field_samples"][0]["fields"]
+        self.assertEqual(fields["_raw"]["sample_values"], ["GET /services/search/jobs/oneshot Authorization: Bearer " + self.MARK])
+        self.assertEqual(fields["f " + self.MARK]["sample_values"], [str({"deep": ["Bearer " + self.MARK]})])
+        self.assertEqual(document["cim_datamodels"], [{"name": self.MARK, "accelerated": False, "root_datasets": [self.MARK]}])
+        # This script's own words are as they were written.
+        self.assertIn("named in splunk_base_url", document["warnings"][0])
+
+    def test_an_answer_nested_deeper_than_python_calls_itself_is_scrubbed(self) -> None:
+        bottom = {"k " + self.TOKEN: "Bearer " + self.TOKEN}
+        answer: object = bottom
+        for level in range(100000):
+            answer = [answer] if level % 2 else {"n": answer, "s": self.TOKEN}
+        bsd._scrub_answer(answer, [self.TOKEN])
+        node = answer
+        for level in reversed(range(100000)):
+            if not level % 2:
+                self.assertEqual(node["s"], self.MARK)
+            node = node[0] if level % 2 else node["n"]
+        self.assertEqual(node, {"k " + self.MARK: "Bearer " + self.MARK})
+        # With nothing to look for, and with an answer that is no list and no object, it does nothing.
+        untouched = {"a": [self.TOKEN]}
+        bsd._scrub_answer(untouched, ["abc"])
+        bsd._scrub_answer(self.TOKEN, [self.TOKEN])
+        self.assertEqual(untouched, {"a": [self.TOKEN]})
+
+    def test_the_other_forms_a_server_repeats_a_credential_in(self) -> None:
+        padded = "fake-password-01234"
+        awkward = "p&ss/w<rd+0123?"
+        self.assertTrue(base64.b64encode((self.USER + ":" + padded).encode("utf-8")).endswith(b"=="))
+        cases = [
+            ("the Basic value without its padding", padded, lambda header: header.rstrip("=")),
+            ("the header, percent-encoded", awkward, lambda header: urllib.parse.quote(header, safe="")),
+            ("the password, percent-encoded", awkward, lambda header: urllib.parse.quote(awkward, safe="")),
+            ("the pair, HTML-escaped", awkward, lambda header: html.escape(self.USER + ":" + awkward)),
+            ("the password, HTML-escaped", awkward, lambda header: "password=" + html.escape(awkward)),
+            ("the pair with a password too short to look for by itself", "ab1", lambda header: "bad login for svc_user:ab1"),
+        ]
+        for (label, password, form) in cases:
+            with self.subTest(form=label):
+                said_by_server = []
+
+                def page(request):
+                    said_by_server.append(form(request["headers"].get("Authorization")))
+                    return (500, {}, ("request was: " + said_by_server[-1]).encode("utf-8"))
+
+                (warnings, written) = self._warnings(page, ["--username", self.USER, "--password", password])
+                self.assertNotIn(said_by_server[-1].split(" ")[-1], written)
+                self.assertEqual(sum(warning.endswith(self.MARK) for warning in warnings), 2, warnings)
+
+    def test_secrets_lists_each_form_once_asked(self) -> None:
+        client = bsd.SplunkClient("https://host:8089", None, "u", "p&1", True)
+        self.assertEqual(set(client.secrets()),
+                         {"p&1", "p%261", "p&amp;1", "u:p&1", "u%3Ap%261", "u:p&amp;1", "dTpwJjE=", "dTpwJjE%3D", "dTpwJjE"})
+        self.assertEqual(set(bsd.SplunkClient("https://host:8089", "t/k", None, None, True).secrets()), {"t/k", "t%2Fk"})
+
+    def test_a_password_that_is_one_of_this_script_s_own_words_leaves_them_whole(self) -> None:
+        for password in ("splunk", "error", "base_url", "Splunk API error"):
+            with self.subTest(password=password):
+                (warnings, written) = self._warnings(
+                    lambda request: (401, {}, b'{"messages":[{"type":"ERROR","text":"Unauthorized"}]}'),
+                    ["--username", "admin", "--password", password])
+                self.assertNotIn(self.MARK, written)
+                self.assertIn("came from the server named in splunk_base_url.", warnings[0])
+                self.assertEqual(sum(warning.startswith("Splunk API error 401 for /services/") for warning in warnings), 2)
+
+    def test_a_status_line_that_repeats_the_credential(self) -> None:
+        # http.client repeats a status line it cannot read in the error it raises, and that error's
+        # text goes into the warning.
+        def raw(handler, request):
+            handler.wfile.write(("Authorization: %s\r\n\r\n" % request["headers"].get("Authorization")).encode("utf-8"))
+
+        server = _LoopbackServer(None, raw=raw)
+        self.addCleanup(server.close)
+        client = bsd.SplunkClient(server.url, self.TOKEN, None, None, True, allow_http=True)
+        with self.assertRaises(RuntimeError) as raised:
+            client.get("/services/data/indexes")
+        self.assertIn("Splunk read error", str(raised.exception))
+        self.assertIn("Bearer " + self.MARK, str(raised.exception))
+        self.assertNotIn(self.TOKEN, str(raised.exception))
+        # The system's own words in such an error are left alone.
+        client = bsd.SplunkClient("https://host:8089", None, "admin", "timed", True)
+        with mock.patch.object(bsd, "_open", return_value=_RaisingResponse(TimeoutError("timed out"))):
+            with self.assertRaises(RuntimeError) as raised:
+                client.request("/x")
+        self.assertIn("TimeoutError('timed out')", str(raised.exception))
+
+
+class TlsAndTimeoutTests(unittest.TestCase):
+    """REGRESSION: nothing failed when the certificate check was taken out.
+
+    Every test stubbed _open or spoke http:// to this machine, so the suite
+    stayed green with verification off for every run, with _open dropping the
+    context it was given, and with no timeout on the socket, while main()
+    went on writing `tls_verified: true`. And one read of the socket had a
+    timeout where one request had none: a server that sent a byte at a time
+    held a request for as long as it liked.
+    """
+
+    def _client(self, verify: bool = True) -> bsd.SplunkClient:
+        return bsd.SplunkClient("https://host:8089", "fake-token-for-test", None, None, verify)
+
+    def test_the_context_checks_the_certificate_and_the_name_unless_told_not_to(self) -> None:
+        checked = self._client(True).context
+        self.assertEqual(checked.verify_mode, ssl.CERT_REQUIRED)
+        self.assertIs(checked.check_hostname, True)
+        unchecked = self._client(False).context
+        self.assertEqual(unchecked.verify_mode, ssl.CERT_NONE)
+        self.assertIs(unchecked.check_hostname, False)
+
+    def test_request_hands_open_its_own_context_and_the_socket_s_timeout(self) -> None:
+        for verify in (True, False):
+            with self.subTest(verify=verify):
+                client = self._client(verify)
+                with mock.patch.object(bsd, "_open", return_value=_FakeResponse(b"{}")) as opened:
+                    client.request("/x")
+                self.assertIs(opened.call_args.kwargs["context"], client.context)
+                self.assertEqual(opened.call_args.kwargs["timeout"], 30)
+
+    def test_open_sends_with_that_context_and_that_timeout(self) -> None:
+        context = ssl.create_default_context()
+        request = urllib.request.Request("https://host:8089/x")
+        with mock.patch.object(urllib.request.OpenerDirector, "open", autospec=True, return_value="the response") as opened:
+            self.assertEqual(bsd._open(request, context=context, timeout=12.5), "the response")
+        (opener, sent) = opened.call_args.args
+        self.assertIs(sent, request)
+        self.assertEqual(opened.call_args.kwargs, {"timeout": 12.5})
+        https = [handler for handler in opener.handlers if isinstance(handler, urllib.request.HTTPSHandler)]
+        self.assertEqual(len(https), 1)
+        self.assertIs(https[0]._context, context)
+        redirects = [handler for handler in opener.handlers if isinstance(handler, urllib.request.HTTPRedirectHandler)]
+        self.assertEqual([type(handler) for handler in redirects], [bsd._NoRedirect])
+
+    def test_a_request_is_given_up_on_after_its_time_however_the_bytes_come(self) -> None:
+        self.assertEqual(bsd.REQUEST_SECONDS, 300)
+        payload = json.dumps({"entry": [{"name": "firewall"}] * 50}).encode("utf-8")
+        clock = _FakeClock()
+        # One byte for each read of the socket, each a second after the last.
+        slow = _FakeResponse(payload, step=1, clock=clock, wait=1.0)
+        with mock.patch.object(bsd.time, "monotonic", clock), mock.patch.object(bsd, "_open", return_value=slow):
+            with self.assertRaises(RuntimeError) as raised:
+                self._client().request("/x")
+        self.assertIn("Splunk read error for /x", str(raised.exception))
+        self.assertIn("not complete 300 seconds after", str(raised.exception))
+        # Given up on at the first look at the clock past 300 seconds, not once the whole answer had come.
+        self.assertGreater(len(payload), 301)
+        self.assertEqual(slow.handed, 301)
+        # The body of an error is held to the same clock.
+        clock = _FakeClock()
+        slow = _FakeResponse(b"denied " * 100, step=1, clock=clock, wait=1.0)
+        with mock.patch.object(bsd.time, "monotonic", clock), mock.patch.object(bsd, "_open", side_effect=_http_error(503, slow)):
+            with self.assertRaises(RuntimeError) as raised:
+                self._client().request("/x")
+        self.assertIn("Splunk API error 503 for /x: <error body unreadable: TimeoutError(", str(raised.exception))
+        self.assertEqual(slow.handed, 301)
+        # An answer that comes in pieces inside its time is read whole.
+        clock = _FakeClock()
+        pieces = _FakeResponse(payload, step=7, clock=clock, wait=1.0)
+        with mock.patch.object(bsd.time, "monotonic", clock), mock.patch.object(bsd, "_open", return_value=pieces):
+            self.assertEqual(self._client().request("/x"), json.loads(payload))
+
+    def test_over_a_socket_an_answer_sent_a_piece_at_a_time_is_given_up_on(self) -> None:
+        # The same through http.client, in real time, because the stub above is what this file
+        # believes about read1() and this is what it does: twelve pieces a quarter of a second
+        # apart, three seconds in all, against three tenths of a second allowed.
+        _straight_to_loopback(self)
+
+        def drip(handler, request):
+            pieces = [b'{"entry": []}'] + [b" "] * 11
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(sum(map(len, pieces))))
+            handler.end_headers()
+            try:
+                for piece in pieces:
+                    handler.wfile.write(piece)
+                    handler.wfile.flush()
+                    time.sleep(0.25)
+            except OSError:
+                pass  # the client went away, which is the point
+
+        server = _LoopbackServer(None, raw=drip)
+        self.addCleanup(server.close)
+        client = bsd.SplunkClient(server.url, "fake-token-for-test", None, None, True, allow_http=True)
+        began = time.monotonic()
+        with mock.patch.object(bsd, "REQUEST_SECONDS", 0.3):
+            with self.assertRaises(RuntimeError) as raised:
+                client.get("/services/data/indexes")
+        took = time.monotonic() - began
+        self.assertIn("not complete", str(raised.exception))
+        self.assertLess(took, 2.0)
 
 
 class TestDocumentedUsage(unittest.TestCase):
@@ -1476,6 +2072,9 @@ class MainOverLoopbackTests(unittest.TestCase):
             if "tstats count where" in search:
                 return {"messages": 5,
                         "results": ["text", {"index": "firewall", "sourcetype": 12}, {"index": ["x"], "sourcetype": "squid:access"},
+                                    # A list is dropped from a row where the row is read; a number is kept,
+                                    # and is not a name to search by.
+                                    {"index": 7, "sourcetype": "squid:access"},
                                     {"index": "firewall", "sourcetype": "cisco:asa", "count": "5"}]}
             if "from datamodel=" in search:
                 # Not json.dumps: 1e999 is the text json.loads reads as infinity.

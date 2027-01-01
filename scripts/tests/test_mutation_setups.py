@@ -31,8 +31,9 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+ROOT =pathlib.Path(__file__).resolve().parents[2]
 HARNESS = ROOT / "scripts" / "tests" / "mutation-check.py"
 
 
@@ -153,6 +154,9 @@ class HarnessTests(unittest.TestCase):
         self.assigned = {node.targets[0].id: node.value for node in self.tree.body
                          if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)}
 
+    # The command that writes the behavior list again, as the stand-in for sh() below records it.
+    WRITE = "python scripts/export_behaviors.py --write"
+
     def _suite(self):
         """The harness's grader_suite and what it reads, lifted out of the file and run over stand-ins:
         three modules that all pass. Returns the function and the list of modules it ran."""
@@ -184,12 +188,13 @@ class HarnessTests(unittest.TestCase):
         """REGRESSION: the harness ran this module for every mutation, and this module is red on every
         applied mutation by construction, so 'CAUGHT' was printed whatever the other tests did."""
         (suite, ran) = self._suite()
-        # A mutation of one file, and one made by a function, which names no file.
-        for path in ("scripts/grade_golden_output.py", None):
+        # A mutation of one file, and one made by a function, which names no file. Before the second the
+        # behavior list is written again (see the test of that below): a command, and not a test module.
+        for (path, first) in (("scripts/grade_golden_output.py", []), (None, [self.WRITE])):
             del ran[:]
             self.assertEqual(suite(path), "OK")
-            self.assertEqual(ran, ["test_a.py", "test_b.py"], path)
-        # It still runs whole at the baseline.
+            self.assertEqual(ran, first + ["test_a.py", "test_b.py"], path)
+        # It still runs whole at the baseline, where nothing is written first.
         del ran[:]
         suite(None, baseline=True)
         self.assertEqual(ran, ["test_a.py", pathlib.Path(__file__).name, "test_b.py"])
@@ -206,10 +211,15 @@ class HarnessTests(unittest.TestCase):
     def test_the_behavior_list_is_written_again_under_a_mutated_query(self):
         """REGRESSION: a mutation of a hunt or a rule left the committed behavior list stale, and the
         test that compares the two was red on 185 of 329 mutations whatever they broke. For 176 it was
-        the module at which the run stopped."""
+        the module at which the run stopped.
+
+        REGRESSION, again: a mutation made by a function names no file, and for it the list was still left
+        stale. Six of the fourteen change a hunt or a rule, and each stopped at the comparison: with the one
+        test aimed at such a mutation switched off, the harness still printed CAUGHT. No file now means the
+        list is written again, which changes nothing where no query was changed."""
         (suite, ran) = self._suite()
-        write = "python scripts/export_behaviors.py --write"
-        for path in ("examples/agentic-ai-attacks/hunting.kql", "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf"):
+        write = self.WRITE
+        for path in ("examples/agentic-ai-attacks/hunting.kql", "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf", None):
             del ran[:]
             suite(path)
             self.assertEqual(ran[0], write, path)
@@ -217,10 +227,38 @@ class HarnessTests(unittest.TestCase):
         # Not for the list itself or the exporter, where the comparison is the test, and not for a file
         # the list is not written from.
         for path in ("examples/agentic-ai-attacks/behaviors.csv", "examples/agentic-ai-attacks/behaviors.json",
-                     "scripts/export_behaviors.py", "scripts/grade_golden_output.py", None):
+                     "scripts/export_behaviors.py", "scripts/grade_golden_output.py"):
             del ran[:]
             suite(path)
             self.assertNotIn(write, ran, path)
+        # And never at the baseline, which names no file either: there the committed list is compared as
+        # it was committed, and a list written again first would hide one that is stale.
+        for path in (None, "examples/agentic-ai-attacks/hunting.kql"):
+            del ran[:]
+            suite(path, baseline=True)
+            self.assertNotIn(write, ran, path)
+
+    def test_the_count_of_mutation_texts_judges_no_mutation_it_reads(self):
+        """REGRESSION: the one mutation judged by the count alone was a text mutation of the harness's own
+        list. Applied, its text was gone from the harness, and the count reports every mutation whose text
+        is gone from its file: it was red on that mutation itself, whatever it made of the list the
+        mutation was aimed at, so the mutation could not be missed. It is made by a function now, which
+        the count does not read, and what the function changes is a file that a text mutation names."""
+        judged = [node for node in ast.walk(self.tree)
+                  if isinstance(node, ast.Call) and any(isinstance(a, ast.Name) and a.id == "count_suite" for a in node.args)]
+        self.assertEqual([getattr(call.func, "id", "") for call in judged], ["function_mutation"])
+        (read, _) = read_mutations(HARNESS.read_text())
+        self.assertNotIn(ast.literal_eval(judged[0].args[0]), [mutation[1] for mutation in read])
+        # The breaker: one call of edit() on a file, with the text it takes away. Some text mutation must
+        # name that text in that file, or the count has nothing to find and the mutation is missed.
+        edits = [node for node in ast.walk(judged[0].args[1]) if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "edit"]
+        self.assertEqual(len(edits), 1)
+        (path, old, new) = (ast.literal_eval(argument) for argument in edits[0].args)
+        self.assertNotEqual(path, ast.literal_eval(self.assigned["HARNESS_FILE"]))
+        aimed_at = [mutation for mutation in read if mutation[2] == path and old in mutation[3]]
+        self.assertEqual(len(aimed_at), 1, "the breaker takes away the text of no mutation, or of several")
+        self.assertNotIn(new, aimed_at[0][3])
+        self.assertEqual((ROOT / path).read_text().count(old), 1)
 
     def test_the_harness_names_what_the_exporter_reads_and_writes(self):
         sys.path.insert(0, str(HARNESS.parents[1]))
@@ -314,6 +352,28 @@ class HarnessTests(unittest.TestCase):
         os.chmod(plain, stat.S_IREAD)
         hook(os.unlink, plain, None)
         self.assertFalse(os.path.exists(plain))
+
+    def test_the_error_hook_asks_whether_a_path_is_a_link_before_it_changes_a_mode(self):
+        """REGRESSION, the same defect, where the test above cannot see it. On Windows chmod changes
+        nothing about a directory's mode, so the mode was the same before and after whatever the hook did,
+        and where a link may not be made the test is skipped: the harness, which also runs there, put the
+        defect back and printed MISSED. Here no link is made and no mode is read: islink and chmod are
+        stood in for, and what the hook asked and did is recorded."""
+        (_, hook) = self._removers()
+        for (is_a_link, changes) in ((True, []), (False, [("some-path", stat.S_IWRITE)])):
+            (asked, changed, retried) = ([], [], [])
+
+            def islink(path, answer=is_a_link, asked=asked):
+                asked.append(path)
+                return answer
+
+            with mock.patch.object(os.path, "islink", islink), \
+                    mock.patch.object(os, "chmod", lambda path, mode, changed=changed: changed.append((path, mode))):
+                hook(retried.append, "some-path", None)
+            self.assertEqual(asked, ["some-path"])
+            self.assertEqual(changed, changes, "a link" if is_a_link else "not a link")
+            # Either way the removal that failed is tried again.
+            self.assertEqual(retried, ["some-path"])
 
 
 if __name__ == "__main__":

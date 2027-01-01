@@ -450,8 +450,11 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   `RecursionError`, which is not a `ValueError`.
 - A pattern that looks from a keyword to the end of its line or its text is
   tried again from every repeat of the keyword: `re.finditer` over `union `
-  written 16,000 times cost the square of its length. Three of the grader's
-  readers were of that kind. Find the keyword, then the end, each once.
+  written 16,000 times cost the square of its length. Four of the grader's
+  readers were of that kind, the one that reads fenced blocks among them.
+  Find the keyword, then the end, each once. Two runs of the same characters
+  side by side with something optional between them (`[ \t]*(\()?[ \t]*`)
+  cost the same: one run of blanks is shared out between them every way.
 - `json.loads` returns whatever the text holds: a list, a string, a number or
   `null` as readily as an object. Test `isinstance(value, dict)` where an
   object is what the code goes on to use; the dictionary builder now does, and
@@ -552,13 +555,23 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   to its export, so it was red on 185 of 329 mutations whatever they broke,
   and for 176 it was where the run stopped. The harness now writes the list
   again in the scratch copy before it tests a mutated file of
-  `examples/agentic-ai-attacks/`, so a test of that file has to catch the
-  mutation. **A test that is red on every mutation of a kind must never
-  decide one**: when a new test compares a committed file with something
-  generated, ask what it does under every mutation of the source. The scratch
-  copy now stands in a private directory from `mkdtemp`, not at one fixed name
-  under the shared temporary directory, so two runs at once no longer share
-  it.
+  `examples/agentic-ai-attacks/`, and before every function mutation, which
+  names no file, so a test of what was mutated has to catch the mutation.
+  **A test that is red on every mutation of a kind must never decide one**:
+  when a new test compares a committed file with something generated, ask
+  what it does under every mutation of the source. The scratch copy now
+  stands in a private directory from `mkdtemp`, not at one fixed name under
+  the shared temporary directory, so two runs at once no longer share it.
+- **A mutation must be caught by a test that runs on Windows.** The harness
+  runs on windows-latest and nowhere else in CI, and three mutations added on
+  2027-01-01 were CAUGHT on Linux and MISSED there: one whose test runs a
+  step's script and so skips without a POSIX shell, one whose test compares
+  a file mode that `chmod` does not change on Windows, and one whose test
+  makes a file name holding a line feed, which Windows refuses. Give such a
+  mutation a second test that reads the text or stubs the call (`os.chmod`,
+  `os.path.islink`), beside the one that runs the real thing. A local run
+  cannot show this: read each new test for a skip, a mode, a shell, a link
+  or a file name before calling its mutation covered.
 - The validator runs only on windows-latest, which checks out CRLF while your
   tree is almost certainly LF. Three checks have now been silently no-ops on CI
   for exactly this reason. The mutation-check script exercises a CRLF checkout,

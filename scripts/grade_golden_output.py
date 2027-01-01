@@ -73,9 +73,16 @@ SKILLS = (
 
 # `## 3. Sentinel known-table optimization`
 _FIXTURE_HEADING_RE = re.compile(r"(?m)^## (\d+)\. (.+?)[ \t]*$")
-# Fenced blocks, any language, CRLF-tolerant. The closing fence is anchored the
-# same way the validator anchors it.
-_FENCE_RE = re.compile(r"(?ms)^[ \t]*```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$")
+# Fenced blocks, any language, CRLF-tolerant: the line that opens one, and the
+# bare line that closes it, anchored the same way the validator anchors it.
+#
+# Two patterns, each looked for once (see _fences). They were one,
+#   (?ms)^[ \t]*```([A-Za-z0-9_-]*)[ \t]*\r?\n(.*?)^[ \t]*```[ \t]*\r?$
+# and where no bare fence followed, that pattern read from every opening fence
+# to the end of the answer: the line "```x" 19,200 times, 96 KB, took 29
+# seconds of CPU for one fixture, in the job that holds the API key.
+_FENCE_OPEN_RE = re.compile(r"(?m)^[ \t]*```([A-Za-z0-9_-]*)[ \t]*\r?\n")
+_FENCE_CLOSE_RE = re.compile(r"(?m)^[ \t]*```[ \t]*\r?$")
 # `Use $splunk-sentinel-query-builder to ...`
 _SKILL_RE = re.compile(r"\$(splunk-[a-z-]+builder)")
 # Numbered output-shape items in a SKILL.md: `3. Why efficient` or
@@ -109,6 +116,38 @@ def _label_match(line: str):
     pattern ends at the last token, so that no run of blanks is left for it to
     share out (see the note above it)."""
     return _LABEL_LINE_RE.match(line.rstrip(" \t"))
+
+
+def _fences(text: str) -> list[tuple[int, int, str, str]]:
+    """(start, end, label, body) of every fenced block, in order.
+
+    A block runs from the start of its opening line to the end of the next
+    bare fence line, that line's own line end left out; the body is what
+    stands between the two lines. The opening line is found, then the closing
+    one, and the search goes on after it, so each part of the text is read
+    once by each pattern. An opening with no closing ends the search: a bare
+    fence that would close a later opening would have closed this one.
+    """
+    (found, pos) = ([], 0)
+    while True:
+        opening = _FENCE_OPEN_RE.search(text, pos)
+        if opening is None:
+            return found
+        closing = _FENCE_CLOSE_RE.search(text, opening.end())
+        if closing is None:
+            return found
+        found.append((opening.start(), closing.end(), opening.group(1), text[opening.end():closing.start()]))
+        pos = closing.end()
+
+
+def _without_fences(text: str) -> str:
+    """`text` with every fenced block taken out, fence lines included."""
+    (kept, pos) = ([], 0)
+    for (start, end, _label, _body) in _fences(text):
+        kept.append(text[pos:start])
+        pos = end
+    kept.append(text[pos:])
+    return "".join(kept)
 
 # Positional identifier reads, mirroring the validator's.
 _INDEX_VALUE_RE = re.compile(r'(?i)\bindex[ \t]*=[ \t]*"?([^\s"|),`\]]+)"?')
@@ -258,7 +297,7 @@ def block_recommendations(text: str, names: list[str]) -> list[str]:
 
     offending: list[str] = []
     under_heading = False
-    for line in _FENCE_RE.sub("", text).split("\n"):
+    for line in _without_fences(text).split("\n"):
         if not line.strip():
             continue
         if under_heading and _BULLET_RE.match(line):
@@ -329,7 +368,12 @@ _KQL_UNION_HEAD_RE = re.compile(r"\bunion\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ 
 # one followed by `=` is an option, so neither is an operand. Both the trailing
 # \b and the lookahead are needed: without the \b the name backtracks to one
 # letter less, which the lookahead then accepts.
-_KQL_OPERAND_RE = re.compile(r"[ \t\r\n]*(\()?[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
+#
+# The blanks after the parenthesis belong to the parenthesis. Written as two
+# runs of blanks with an optional `(` between them, a run of N blanks that no
+# name follows was shared out between the two in N ways, each tried: `union A,`
+# and 96,000 blanks took 71 seconds of CPU for one fixture.
+_KQL_OPERAND_RE = re.compile(r"[ \t\r\n]*(?:(\()[ \t\r\n]*)?([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
 # re.DOTALL so `join (` followed by the table on the NEXT line is still seen.
 _KQL_JOIN_REF_RE = re.compile(r"\bjoin\b[^(\r\n]*\([ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)", re.S)
 # `let recent = SigninLogs;` binds a table, and so does a let whose value
@@ -396,9 +440,9 @@ def fenced_blocks(text: str) -> list[tuple[str, str]]:
     """(language, body) for every fenced block, in order. The language is
     lower-cased and an alias is read as the language it names."""
     out = []
-    for m in _FENCE_RE.finditer(text):
-        lang = m.group(1).lower()
-        out.append((_LANG_ALIASES.get(lang, lang), m.group(2)))
+    for (_start, _end, label, body) in _fences(text):
+        lang = label.lower()
+        out.append((_LANG_ALIASES.get(lang, lang), body))
     return out
 
 
@@ -462,7 +506,7 @@ def find_sections(text: str, declared: set[str]) -> list[str]:
     'Query' inside SPL cannot pose as a label.
     """
     lowered = {name.lower(): name for name in declared}
-    stripped = _FENCE_RE.sub("", text)
+    stripped = _without_fences(text)
     order: list[str] = []
     for line in stripped.splitlines():
         m = _label_match(line)

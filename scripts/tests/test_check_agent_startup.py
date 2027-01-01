@@ -913,6 +913,15 @@ class WaysPastTheReworkedCheck(unittest.TestCase):
             self.assertNotIn("\n", found[0])
             self.assertIn("\\u000a::warning::", found[0])
 
+        # A line separator ends a line for whoever reads the log as text, and unlike a line feed it can stand in a
+        # file name on Windows too (a colon cannot, so this name has none). On Windows the run above is left out,
+        # and this check's own mutation run had nothing there to tell a name printed as it is from one escaped.
+        found = Tree({".claude/x\u2028y.json": {}}).problems()
+
+        self.assertEqual(len(found), 1, found)
+        self.assertNotIn("\u2028", found[0])
+        self.assertIn("x\\u2028y.json", found[0])
+
         self.assertEqual(guard._shown("a\udc80b\x1b"), "a\\udc80b\\u001b")
         # REGRESSION: a root that is not there held no files, so nothing was wrong with it.
         self.assertEqual(guard.main(["--root", os.path.join(tempfile.gettempdir(), "no-such-folder-for-this-test")]), 2)

@@ -168,15 +168,22 @@ class SectionDetectionTests(unittest.TestCase):
 
 
 class ReadingCostTests(unittest.TestCase):
-    """REGRESSION: three readers that cost the square of what they read.
+    """REGRESSION: readers that cost the square of what they read.
 
-    Each looked from a keyword to the end of its statement, its line or the
+    Three looked from a keyword to the end of its statement, its line or the
     text, and a text that repeated the keyword and never closed it was read
     to that end once for every repeat: `union ` 16,000 times, 96 KB, took 216
     seconds of CPU for one fixture, and the model's answer to each of 22
     fixtures may be that long. The job that grades the answers holds the API
     key. The bounds are on this process's own CPU time: each reader as shipped
     takes under 0.03 s here and the one it replaced took five seconds or more.
+
+    Two more were found by the review of that change (2027-01-01). The union
+    operand pattern had two runs of blanks side by side, so one run that no
+    name follows was shared out between them every way: `union A,` and 96,000
+    blanks took 71 seconds for one fixture. And the fence pattern read from
+    every opening fence to the end of the answer where nothing closed it: the
+    line "```x" 19,200 times took 29 seconds.
     """
 
     def _spent(self, read, text):
@@ -198,6 +205,36 @@ class ReadingCostTests(unittest.TestCase):
             spent = self._spent(read, text)
             self.assertLess(spent, 1.0, "reading %d characters took %.2fs of CPU" % (len(text), spent))
 
+    def test_blanks_that_no_union_operand_follows_cost_no_more_than_their_length(self):
+        # After a comma, and after the keyword itself (tabs, which the union's head does not take).
+        for text in ("union A," + " " * 40000 + "|", "union" + "\t" * 40000 + ",x"):
+            spent = self._spent(g.kql_tables, text)
+            self.assertLess(spent, 1.0, "reading a union and 40,000 blanks took %.2fs of CPU" % spent)
+
+    def test_an_opening_fence_repeated_and_never_closed_costs_no_more_than_its_length(self):
+        for (read, text) in ((g.fenced_blocks, "```x\n" * 16000),
+                             (lambda text: g.find_sections(text, DECLARED), "```spl\n" * 18000),
+                             (lambda text: g.block_recommendations(text, ["claude.ai"]), " ```kql \r\n" * 12000)):
+            spent = self._spent(read, text)
+            self.assertLess(spent, 1.0, "reading %d characters of opening fences took %.2fs of CPU" % (len(text), spent))
+
+    def test_fences_are_read_as_the_one_pattern_read_them(self):
+        # The two-pattern reader against what the single pattern gave: a bare fence closes one block and
+        # does not open the next, an opening fence inside a block is the block's text, an opening with no
+        # closing is no block and ends the reading, and a CRLF answer keeps its carriage returns.
+        self.assertEqual(g.fenced_blocks("```\na\n```\n```\nb\n```\n"), [("", "a\n"), ("", "b\n")])
+        self.assertEqual(g.fenced_blocks("```spl\n```kql\nT\n```\n"), [("spl", "```kql\nT\n")])
+        self.assertEqual(g.fenced_blocks("```\na\n```\n```kql\nT\n"), [("", "a\n")])
+        self.assertEqual(g.fenced_blocks("```kql\nT\n```spl\nindex=a\n"), [])
+        self.assertEqual(g.fenced_blocks("  ```SPL  \r\nindex=a\r\n\t``` \r\nafter\r\n"), [("spl", "index=a\r\n")])
+        self.assertEqual(g.fenced_blocks("```spl\nindex=a\n```"), [("spl", "index=a\n")])
+        self.assertEqual(g.fenced_blocks("```spl\nindex=a\n``` x\n````\n```\r"), [("spl", "index=a\n``` x\n````\n")])
+        # What is taken out of the text before its labels are read: the two fence lines and all between
+        # them, and not the line end after the closing fence.
+        self.assertEqual(g._without_fences("Query\n```\nTuning\n```\nAssumptions\n"), "Query\n\nAssumptions\n")
+        self.assertEqual(g._without_fences("a\r\n ```x\r\nb\r\n```\r\nc\r\n```y\r\nd"), "a\r\n\nc\r\n```y\r\nd")
+        self.assertEqual(g.find_sections("```\nQuery\n```\n```\nTuning\n```\n```\nAssumptions\n", DECLARED), ["Assumptions"])
+
     def test_the_readers_still_read_what_they_read(self):
         # What the one-pass readers must agree with the old ones on, beyond the cases of the shared corpus:
         # a union inside a union's operand, a union after one at the same level, a parenthesis the union did
@@ -210,6 +247,9 @@ class ReadingCostTests(unittest.TestCase):
         self.assertEqual(g.index_values("index IN (a, b) OR index IN (c"), {"a", "b"})
         self.assertEqual(g.index_values("index IN (a index IN (b, c) index in(d)"), {"a index IN (b", "c", "d"})
         self.assertEqual(g.sourcetype_values('sourcetype IN ("cisco:asa", pan:traffic) sourcetype IN ('), {"cisco:asa", "pan:traffic"})
+        # Blanks before an operand, before its parenthesis and after it, and a parenthesis no name follows.
+        self.assertEqual(g.kql_tables("union\n  A ,\r\n\t(  B | take 1),  (\n C), ( | take 1), D"), {"A", "B", "C", "D"})
+        self.assertEqual(g._union_operands("union ( \n A), (B), ( ), C ( x"), ["A", "B"])
 
 
 class QueryBlockTests(unittest.TestCase):

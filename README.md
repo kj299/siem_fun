@@ -721,7 +721,7 @@ Build a local Splunk data dictionary with:
 python .\splunk-data-dictionary-builder\scripts\build_splunk_dictionary.py --base-url https://splunk.example.com:8089 --output .\out\splunk-data-dictionary.json
 ```
 
-The script takes the token from `SPLUNK_TOKEN`, or the user name and password from `SPLUNK_USERNAME` and `SPLUNK_PASSWORD`, in the environment. Keep them off the command line: an argument, even one the shell fills in from a variable, can be read by every other user of the host while the script runs. The base URL must begin `https://` and hold no user name or password. An `http://` URL is refused unless you add `--allow-http`, and `--no-verify-ssl` turns certificate checking off; each prints a warning and is recorded in the file. A redirect is not followed, so nothing in the file comes from a server other than the one named. A line break at the end of a credential or of the URL is removed, a credential holding any other control character is refused, and a credential the server repeats in an error is replaced in the warning before the file is written.
+The script takes the token from `SPLUNK_TOKEN`, or the user name and password from `SPLUNK_USERNAME` and `SPLUNK_PASSWORD`, in the environment. Keep them off the command line: an argument, even one the shell fills in from a variable, can be read by every other user of the host while the script runs. The base URL must begin `https://` and hold no user name or password. An `http://` URL is refused unless you add `--allow-http`, and `--no-verify-ssl` turns certificate checking off; each prints a warning and is recorded in the file. A redirect is not followed, so nothing in the file comes from a server other than the one named. A line break at the end of a credential or of the URL is removed, a credential holding any other control character is refused, and a credential the server repeats anywhere in its answers is replaced before the file is written.
 
 The script writes one JSON file describing the instance:
 
@@ -877,7 +877,7 @@ correction, and that one real
 finding was in a fixture, not a skill: it asserted `index IN (firewall,
 proxy)` and failed an answer that had correctly followed the skill's rule to
 filter per index when the sourcetypes' schemas differ. By 2027-01-01,
-thirty-seven runs had found sixteen fixture defects and three gaps in what the
+thirty-eight runs had found sixteen fixture defects and three gaps in what the
 skills say. Details are in
 [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md).
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import codecs
+import html
 import http.client
 import json
 import math
@@ -31,16 +33,40 @@ _CREDENTIALS_MESSAGE = "Provide SPLUNK_TOKEN or SPLUNK_USERNAME/SPLUNK_PASSWORD.
 # far smaller: the largest is the data model list, a few megabytes. The bound is
 # there so that an endpoint that is not Splunk, or a search that returns far
 # more than it was asked for, becomes one warning and not a full memory.
+#
+# It bounds the bytes read, not the memory they cost once parsed. An answer of
+# rows of text costs a few times its length. The worst shape found is the
+# smallest value JSON has, written over and over ({"entry":[{},{},...]}): at
+# this bound that took about 1.8 GB of memory, measured on CPython 3.13, 64-bit,
+# some 27 times its length. Whoever answers on the port can ask for that much.
+# The number is also stated to the reader in references/workflow.md, and a test
+# holds the two together: change them in one commit.
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 # An error's body is kept for the warning it becomes. Splunk's are a few hundred bytes.
 MAX_ERROR_BODY_BYTES = 64 * 1024
+# How long one read of the socket may wait. urllib's timeout is this and no
+# more: it starts again with every read, so by itself it bounds no request. A
+# server that sent one byte at a time, each inside it, held a request for as
+# long as it liked.
+SOCKET_SECONDS = 30
+# How long one request may take, from before it is sent to the last byte of its
+# answer. The clock is looked at between the reads of the body, so a request
+# ends at most one read's wait after this. The status line and the headers are
+# read by http.client, which this cannot interrupt: they are bounded by the
+# socket's timeout for each read, by http.client's limits on their length, and
+# by nothing else.
+REQUEST_SECONDS = 300
+# The body is asked for this much at a time, so that the clock is looked at often.
+_CHUNK_BYTES = 64 * 1024
 
 # A character no HTTP header and no URL may hold. A token copied out of a file saved with CRLF line ends
 # carries a carriage return, and http.client then raises an error whose text is the header, token and all.
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-# Shorter than this, a password is not looked for in the warnings: it would be found in ordinary words.
+# Shorter than this, a credential is not looked for in what the server says: it would be found in ordinary words.
 _MIN_SCRUBBED = 4
 _REMOVED = "[credential removed]"
+# The byte order mark that a file saved as "UTF-8 with BOM" begins with. It is not white space, so strip() leaves it.
+_BOM = "\ufeff"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -51,16 +77,43 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     checked certificate could answer 302 to a plain http:// address, and the
     dictionary then held that address's indexes under `tls_verified: true`.
     Splunk's management API redirects none of these calls.
+
+    Each such answer is declined before its Location is looked at, and the
+    opener then raises the HTTPError it raises for any status nobody handled.
+    Declining in redirect_request was too late: urllib reads Location and
+    joins it to the URL first, and a Location that is not a URL
+    ("http://[::1/x") raised ValueError there, which was reported as a
+    credential that could not be sent, after the server had received it.
     """
 
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102 - the signature is urllib's
+    def http_error_302(self, req, fp, code, msg, headers):  # noqa: D102 - the signature is urllib's
         return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _open(request: urllib.request.Request, context: ssl.SSLContext, timeout: float):
     """Send one request and return the response. The one place a connection is made."""
     opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
     return opener.open(request, timeout=timeout)
+
+
+def _read(response: Any, limit: int, deadline: float) -> bytes:
+    """Up to `limit` bytes of a response's body, given up on once `deadline` has passed.
+
+    read(n) waits until n bytes have come or the body has ended, one read of
+    the socket after another, each with the socket's whole timeout to itself.
+    read1 returns what one read brought, so the clock is looked at after each.
+    """
+    body = bytearray()
+    while len(body) < limit:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"the answer was not complete {REQUEST_SECONDS} seconds after the request was made")
+        part = response.read1(min(limit - len(body), _CHUNK_BYTES))
+        if not part:
+            break
+        body += part
+    return bytes(body)
 
 
 def _finite(text: str) -> float | None:
@@ -82,27 +135,114 @@ def _loads(text: str) -> Any:
     return json.loads(text, parse_float=_finite, parse_constant=_not_a_number)
 
 
+def _stripped(value: str) -> str:
+    """`value` without the white space around it and without a byte order mark before it."""
+    return value.strip().lstrip(_BOM).strip()
+
+
 def credential_problem(token: str | None, username: str | None, password: str | None) -> str | None:
     """Why a credential cannot be sent, or None. No message repeats a value."""
     for (name, value) in (("SPLUNK_TOKEN", token), ("SPLUNK_USERNAME", username), ("SPLUNK_PASSWORD", password)):
         if value and _CONTROL_RE.search(value):
             return (f"{name} holds a line break or another control character, which no HTTP header can carry. "
                     "A value read from a file often ends in one; remove it.")
+    # What the header is written in decides what it can carry. The token goes
+    # into it as it is, and http.client writes a header in Latin-1. The user
+    # name and the password go in as the base64 of their UTF-8, which carries
+    # every character but half of a surrogate pair. One that cannot be carried
+    # made every request fail, and the run wrote a dictionary with nothing in it.
+    for (name, value, encoding) in (("SPLUNK_TOKEN", token, "latin-1"), ("SPLUNK_USERNAME", username, "utf-8"),
+                                    ("SPLUNK_PASSWORD", password, "utf-8")):
+        try:
+            (value or "").encode(encoding)
+        except UnicodeEncodeError:
+            return (f"{name} holds a character that no HTTP header can carry. A value copied from a document "
+                    "often holds one, such as a curly quote or a long dash; type it again.")
     return None
+
+
+def _looked_for(secrets: list[str]) -> list[str]:
+    """The credentials long enough to look for, each once, the longest first."""
+    return sorted({secret for secret in secrets if len(secret) >= _MIN_SCRUBBED}, key=lambda secret: (-len(secret), secret))
 
 
 def scrub(text: str, secrets: list[str]) -> str:
     """`text` with each credential in `secrets` replaced.
 
-    A warning repeats what the server said, and a server that answers with the
-    request it was sent (an error page, a proxy's debug page) said the
-    credential. The warning is written to the output file, which is meant to
-    be passed on.
+    A server that answers with the request it was sent (an error page, a
+    proxy's debug page, an index that holds the logs of a proxy) said the
+    credential, and what it says is written to the output file, which is meant
+    to be passed on. Only what the server said is passed through here, where
+    SplunkClient.request() reads it. The script's own words are not: a
+    password that happened to be one of them was shown by the hole it left.
+
+    SplunkClient.secrets() lists the forms looked for: the token; the
+    password; `username:password`, which is found where a short password by
+    itself is not; the value of the Basic header, with its `=` padding and
+    without; and each of those percent-encoded and HTML-escaped. No other form
+    is looked for: not one broken across lines, not a hex dump, not another
+    base64, not one spelled with JSON escapes in an error's body (which is not
+    parsed; a parsed answer has none left), not a part of a credential, and
+    not a password shorter than four characters standing by itself.
     """
-    for secret in sorted(set(secrets), key=len, reverse=True):
-        if len(secret) >= _MIN_SCRUBBED:
-            text = text.replace(secret, _REMOVED)
+    for secret in _looked_for(secrets):
+        text = text.replace(secret, _REMOVED)
     return text
+
+
+def _said(raw: bytes, whole: bool, secrets: list[str], length: int) -> str:
+    """What a server said in `raw`, scrubbed and then cut to `length` characters.
+
+    In that order. Cut first, a credential that stood across the cut was no
+    longer whole, was not found, and every character of it before the cut was
+    written out. `whole` says that `raw` is all there was. When it is not,
+    `raw` may itself end inside a credential, which is taken off before the
+    rest is scrubbed: scrubbing shortens the text, and what stood past the cut
+    moves before it.
+    """
+    text = codecs.getincrementaldecoder("utf-8")(errors="replace").decode(raw, final=whole)
+    needles = _looked_for(secrets)
+    if not whole and needles:
+        # The longest end of the text that is the start of a credential. Any
+        # credential cut off by the end of `raw` begins inside it.
+        for size in range(min(len(text), len(needles[0]) - 1), 0, -1):
+            if any(needle.startswith(text[-size:]) for needle in needles):
+                text = text[:-size]
+                break
+    return scrub(text, needles)[:length]
+
+
+def _scrub_answer(answer: Any, secrets: list[str]) -> None:
+    """scrub() for every string of a parsed answer, each name and each value, where it stands.
+
+    With a list of where it is and no call of itself for each level: an answer
+    may nest deeper than Python lets a function call itself.
+    """
+    needles = _looked_for(secrets)
+    if not needles or not isinstance(answer, (dict, list)):
+        return
+    # One search for all of them. Nearly every string holds none, and this says so in one pass.
+    holds = re.compile("|".join(re.escape(needle) for needle in needles)).search
+
+    def members(node: Any) -> Any:
+        if isinstance(node, dict):
+            for name in [name for name in node if holds(name)]:
+                node[scrub(name, needles)] = node.pop(name)
+            return iter(node.items())
+        return enumerate(node)
+
+    stack = [(answer, members(answer))]
+    while stack:
+        (node, rest) = stack[-1]
+        for (place, value) in rest:
+            if isinstance(value, str):
+                if holds(value):
+                    node[place] = scrub(value, needles)
+            elif isinstance(value, (dict, list)) and value:
+                stack.append((value, members(value)))
+                break
+        else:
+            stack.pop()
 
 
 _TRUTHY_STRINGS = {"1", "true", "yes", "on"}
@@ -211,21 +351,31 @@ class SplunkClient:
         else:
             # main() validates credentials up front; this guards direct library use.
             raise ValueError(_CREDENTIALS_MESSAGE)
+        # Everything the server says comes in through this function, and nothing
+        # of it leaves before scrub() has been over it: the body of an error,
+        # the start of a page that is not JSON, the text of a malformed status
+        # line, and every string of a parsed answer.
+        secrets = self.secrets()
+        deadline = time.monotonic() + REQUEST_SECONDS
         try:
             try:
-                response = _open(request, context=self.context, timeout=30)
+                response = _open(request, context=self.context, timeout=SOCKET_SECONDS)
             except ValueError:
                 # http.client refuses a header holding a control character
                 # with a ValueError whose text is the whole header, and for the
                 # Authorization header that is the credential. The text is not
-                # repeated, and the error is not chained to this one. Only the
-                # sending is covered: a ValueError from reading the answer is
-                # another matter and has its own handling below.
+                # repeated, and the error is not chained to this one. Two
+                # things are known to raise one here: such a header, and a path
+                # in the base URL that holds a character outside ASCII. The
+                # wait for the answer's status line and headers happens in the
+                # same call, so the message names neither a cause nor a side:
+                # the one thing that would tell them apart is the text withheld.
                 raise RuntimeError(
-                    f"The request for {path} could not be sent: a credential holds a character HTTP does not allow"
+                    f"The request for {path} could not be sent, or the start of its answer could not be read; "
+                    "the text of the error is withheld because it can hold the credential"
                 ) from None
             with response:
-                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                raw = _read(response, MAX_RESPONSE_BYTES + 1, deadline)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise RuntimeError(
                     f"Splunk's answer for {path} is larger than {MAX_RESPONSE_BYTES} bytes and was not read; "
@@ -235,7 +385,10 @@ class SplunkClient:
                 body = raw.decode("utf-8")
                 payload = _loads(body)
             except (UnicodeDecodeError, ValueError, RecursionError) as error:
-                preview = raw.decode("utf-8", errors="replace")[:200]
+                # No character of UTF-8 is longer than four bytes, so this many
+                # bytes hold the 200 characters and a credential that begins in them.
+                start = raw[: 4 * (200 + max((len(secret) for secret in secrets), default=0))]
+                preview = _said(start, len(start) == len(raw), secrets, 200)
                 raise RuntimeError(
                     f"Splunk returned non-JSON for {path} (is this the management port, usually 8089?): {preview}"
                 ) from error
@@ -248,15 +401,21 @@ class SplunkClient:
                     f"Splunk returned JSON that is not an object for {path} (a {type(payload).__name__}); "
                     "is this the management port, usually 8089?"
                 )
+            _scrub_answer(payload, secrets)
             return payload
         except urllib.error.HTTPError as error:
             # An exception raised inside an except handler is NOT routed to a
             # sibling clause, so this read needs its own guard: a 503 followed by
             # a slow body drain would otherwise escape as a bare OSError.
+            # Read past the cut by the length of the longest credential, so
+            # that one standing across it is seen whole and replaced.
+            asked = MAX_ERROR_BODY_BYTES + 4 * max((len(secret) for secret in secrets), default=0)
             try:
-                body = error.read(MAX_ERROR_BODY_BYTES).decode("utf-8", errors="replace")
+                raw = _read(error, asked, deadline)
             except (OSError, http.client.HTTPException) as read_error:
                 body = f"<error body unreadable: {read_error!r}>"
+            else:
+                body = _said(raw, len(raw) < asked, secrets, MAX_ERROR_BODY_BYTES)
             raise RuntimeError(f"Splunk API error {error.code} for {path}: {body}") from error
         except urllib.error.URLError as error:
             raise RuntimeError(f"Splunk connection error for {path}: {error.reason}") from error
@@ -268,15 +427,27 @@ class SplunkClient:
             # already collected. A oneshot search that outlives the socket timeout
             # is the common path here. HTTPError and URLError must stay above this
             # clause: both subclass OSError.
-            raise RuntimeError(f"Splunk read error for {path}: {error!r}") from error
+            said = repr(error)
+            if isinstance(error, http.client.HTTPException):
+                # An OSError's text is the system's. This one's can be the
+                # server's: a status line that is not one is repeated in it.
+                said = scrub(said, secrets)
+            raise RuntimeError(f"Splunk read error for {path}: {said}") from error
 
     def secrets(self) -> list[str]:
-        """Each form in which a credential of this client can be read back out of what a server says."""
+        """Each form in which a credential of this client is looked for in what a server says.
+
+        scrub() says which they are and what is not among them.
+        """
         found = [value for value in (self.token, self.password) if value]
         if self.username and self.password:
-            raw = f"{self.username}:{self.password}".encode("utf-8")
-            found.append(base64.b64encode(raw).decode("ascii"))
-        return found
+            pair = f"{self.username}:{self.password}"
+            basic = base64.b64encode(pair.encode("utf-8")).decode("ascii")
+            found += [pair, basic, basic.rstrip("=")]
+        forms = []
+        for value in found:
+            forms += [value, urllib.parse.quote(value, safe="", errors="replace"), html.escape(value)]
+        return forms
 
     def get(self, endpoint: str, params: dict[str, str] | None = None) -> dict[str, Any]:
         query = {"output_mode": "json"}
@@ -473,8 +644,15 @@ def cim_hints_for_sourcetype(sourcetype: str) -> list[str]:
 BASE_DATASET_PARENTS = {"BaseEvent", "BaseTransaction", "BaseSearch"}
 
 
-def parse_json_attribute(value: Any, warnings: list[str] | None = None, context: str = "") -> dict[str, Any]:
-    """Normalize a Splunk REST content attribute that may be a JSON string or a dict."""
+def parse_json_attribute(value: Any, warnings: list[str] | None = None, context: str = "",
+                         secrets: list[str] | None = None) -> dict[str, Any]:
+    """Normalize a Splunk REST content attribute that may be a JSON string or a dict.
+
+    `secrets` is SplunkClient.secrets(). The attribute came through request()
+    as one string and was scrubbed as one. Read as JSON it is strings again,
+    and an escape inside it spells a credential that the first pass could not
+    see, so what is read here is scrubbed here.
+    """
     if isinstance(value, str):
         if not value.strip():
             # Blank means the attribute is unset, not malformed. Warning here
@@ -495,6 +673,7 @@ def parse_json_attribute(value: Any, warnings: list[str] | None = None, context:
             if warnings is not None:
                 warnings.append(f"Could not parse JSON for {context!r}: {error}; skipping")
             return {}
+        _scrub_answer(value, secrets or [])
     if isinstance(value, dict):
         return value
     if value is not None and warnings is not None:
@@ -509,15 +688,18 @@ def discover_datamodels(client: SplunkClient, warnings: list[str]) -> list[dict[
         warnings.append(str(error))
         return []
     models = []
+    secrets = client.secrets()
     for entry in entries(payload, "the data model list", warnings):
         name = _text_field(entry, "name", "a data model", warnings)
         if not name:
             continue
         content = _dict_field(entry, "content", f"data model {name!r}", warnings)
-        acceleration = parse_json_attribute(content.get("acceleration"), warnings=warnings, context="acceleration")
+        acceleration = parse_json_attribute(content.get("acceleration"), warnings=warnings, context="acceleration",
+                                            secrets=secrets)
         # The model definition (objects, fields) is carried in the
         # "description" content attribute as a JSON document.
-        definition = parse_json_attribute(content.get("description"), warnings=warnings, context="description")
+        definition = parse_json_attribute(content.get("description"), warnings=warnings, context="description",
+                                          secrets=secrets)
         root_datasets = []
         for obj in _dict_items(definition.get("objects"), f"the objects of data model {name!r}", warnings):
             object_name = _text_field(obj, "objectName", f"a dataset of data model {name!r}", warnings)
@@ -599,7 +781,23 @@ def discover_sourcetypes(client: SplunkClient, indexes: list[str], earliest: str
     payload = _run_search(client, search, earliest, "sourcetype discovery", warnings)
     if payload is None:
         return []
-    return _dict_items(payload.get("results"), "the results of sourcetype discovery", warnings)
+    # A row goes into the output as it stands, so only what a row of this
+    # search is made of is kept: text, numbers, true, false and null. A list or
+    # an object is not, and the server decides how deep one goes. Written with
+    # an indent, a value nested d deep takes some d * d * 2 bytes, so a
+    # 54,000-byte answer became a 486 MB file; and before Python 3.13 the
+    # writer calls itself once for each level and raised RecursionError at about
+    # a thousand, after every request had been made and with nothing written.
+    rows = []
+    dropped = 0
+    for row in _dict_items(payload.get("results"), "the results of sourcetype discovery", warnings):
+        kept = {name: value for (name, value) in row.items() if value is None or isinstance(value, (str, int, float))}
+        dropped += len(row) - len(kept)
+        rows.append(kept)
+    if dropped:
+        warnings.append(f"Dropped {dropped} value(s) of the sourcetype discovery rows that were lists or objects; "
+                        "a row keeps its text, numbers, true, false and null")
+    return rows
 
 
 def sample_fields(client: SplunkClient, index: str, sourcetype: str, earliest: str, sample_size: int, warnings: list[str]) -> dict[str, Any]:
@@ -634,11 +832,12 @@ def main() -> int:
         print("Missing --base-url or SPLUNK_BASE_URL.", file=sys.stderr)
         return 2
     # White space around a value is not part of it: a URL or a token read from a file ends in a line
-    # break. A password keeps its blanks, which may be meant, and loses only the line ends.
-    args.base_url = args.base_url.strip()
-    args.token = args.token.strip() if args.token else args.token
-    args.username = args.username.strip() if args.username else args.username
-    args.password = args.password.strip("\r\n") if args.password else args.password
+    # break, and begins with a byte order mark when the file was saved with one. A password keeps its
+    # blanks, which may be meant, and loses only the line ends and that mark.
+    args.base_url = _stripped(args.base_url)
+    args.token = _stripped(args.token) if args.token else args.token
+    args.username = _stripped(args.username) if args.username else args.username
+    args.password = args.password.strip("\r\n").lstrip(_BOM) if args.password else args.password
     problem = base_url_problem(args.base_url, args.allow_http)
     if problem:
         print(problem, file=sys.stderr)
@@ -698,17 +897,26 @@ def main() -> int:
         "cim_datamodels": datamodels,
         "cim_coverage": cim_coverage,
         "field_samples": samples,
-        "warnings": [scrub(warning, client.secrets()) for warning in warnings],
+        # Not scrubbed here. What the server said was scrubbed where request() read it; the rest of a
+        # warning is this script's own words, and scrubbing those showed a password that was one of them.
+        "warnings": warnings,
         "permission_notes": [
             "Missing indexes, sourcetypes, or fields may reflect role permissions rather than true absence."
         ],
     }
 
+    # allow_nan=False: every number here came through _loads, so none is NaN or infinite, and if one
+    # ever is the run says so and does not write a file that is not JSON. Nothing here nests deeper
+    # than the script itself makes it, either. Should one of the two ever be untrue, that is one line
+    # and no file, not a traceback.
+    try:
+        written = json.dumps(output, indent=2, allow_nan=False)
+    except (RecursionError, ValueError) as error:
+        print(f"The dictionary could not be written as JSON ({type(error).__name__}); nothing was written.", file=sys.stderr)
+        return 1
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    # allow_nan=False: every number here came through _loads, so none is NaN or infinite, and if one
-    # ever is the run says so and does not write a file that is not JSON.
-    output_path.write_text(json.dumps(output, indent=2, allow_nan=False), encoding="utf-8")
+    output_path.write_text(written, encoding="utf-8")
     print(f"Wrote {output_path}")
     return 0
 

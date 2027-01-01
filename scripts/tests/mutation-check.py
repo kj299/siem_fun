@@ -161,13 +161,19 @@ HARNESS_FILE = "scripts/tests/mutation-check.py"
 # query and regenerated the list would have left it, so what is left to catch the mutation is
 # a test of what was mutated. A mutation of the list itself, or of the exporter, is left as
 # it is: there the comparison is the test.
+#
+# A mutation made by a function names no file, and six of the fourteen change a hunt or a rule.
+# Until 2027-01-01 the list was left stale under those, and each stopped at the comparison, so
+# the list is written again for a mutation that names no file too; where it changed none of
+# these files, that writes the list as it stands. Never at the baseline, which tests the tree
+# as it was committed: a stale list there is what the comparison is for.
 LIST_EXPORTER = "scripts/export_behaviors.py"
 EXPORTED_FROM = "examples/agentic-ai-attacks/"
 EXPORTED_TO = ("examples/agentic-ai-attacks/behaviors.csv", "examples/agentic-ai-attacks/behaviors.json")
 
 
 def grader_suite(path: str | None = None, baseline: bool = False) -> str:
-    if path and path.startswith(EXPORTED_FROM) and path not in EXPORTED_TO:
+    if not baseline and (path is None or (path.startswith(EXPORTED_FROM) and path not in EXPORTED_TO)):
         # A mutation the exporter refuses leaves the list as it was, and the comparison red.
         sh(f"{PY_EXE} {LIST_EXPORTER} --write")
     # -f stops a module at its first failure: one red test is the whole verdict.
@@ -344,6 +350,23 @@ def unit_mutation(label: str, path: str, old: str, new: str, suite) -> None:
         return
     res = suite(path)
     caught = res in ("FAILED",) or (res != "<none>" and "passed," in res and not res.endswith(", 0 failed"))
+    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
+    if not caught:
+        fails.append(label)
+
+
+def function_mutation(label: str, breaker, suite) -> None:
+    """unit_mutation for a defect one text replacement cannot express: two files changed together
+    so that only the check under test sees a difference, or a JSON edit that must not depend on the
+    numbers the file happens to hold today. The suite is told no file, so grader_suite runs every
+    module in its usual order, after writing the behavior list again (see LIST_EXPORTER)."""
+    reset()
+    if not breaker():
+        print(f"  SETUP-FAIL     {label}")
+        fails.append(f"setup: {label}")
+        return
+    res = suite()
+    caught = res == "FAILED"
     print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
     if not caught:
         fails.append(label)
@@ -606,14 +629,14 @@ PY_MUTS = [
     # with objects in it and names that are text. Each shape that is none of those ended the
     # run with an AttributeError or a TypeError that no caller catches.
     ("builder: an answer is read whole, whatever its length",
-     "                raw = response.read(MAX_RESPONSE_BYTES + 1)",
-     "                raw = response.read()"),
+     "                raw = _read(response, MAX_RESPONSE_BYTES + 1, deadline)",
+     "                raw = _read(response, math.inf, deadline)"),
     ("builder: an answer past the bound is parsed all the same",
      "            if len(raw) > MAX_RESPONSE_BYTES:",
      "            if False:"),
     ("builder: an error body is read whole, whatever its length",
-     "body = error.read(MAX_ERROR_BODY_BYTES).decode(",
-     "body = error.read().decode("),
+     "                raw = _read(error, asked, deadline)",
+     "                raw = _read(error, math.inf, deadline)"),
     ("builder: JSON that is not an object is handed to the callers",
      "            if not isinstance(payload, dict):",
      "            if False:"),
@@ -674,11 +697,11 @@ PY_MUTS = [
     # refused the header with an error whose text is the header, and the run ended in a traceback
     # that printed the token.
     ("builder: a token keeps the line break it was read with",
-     "    args.token = args.token.strip() if args.token else args.token\n", ""),
+     "    args.token = _stripped(args.token) if args.token else args.token\n", ""),
     ("builder: a password keeps the line break it was read with",
-     '    args.password = args.password.strip("\\r\\n") if args.password else args.password\n', ""),
+     '    args.password = args.password.strip("\\r\\n").lstrip(_BOM) if args.password else args.password\n', ""),
     ("builder: the base URL keeps the line break it was read with",
-     "    args.base_url = args.base_url.strip()\n", ""),
+     "    args.base_url = _stripped(args.base_url)\n", ""),
     ("builder: a credential holding a control character is not refused before the first request",
      "    problem = credential_problem(args.token, args.username, args.password)\n",
      "    problem = None\n"),
@@ -686,16 +709,16 @@ PY_MUTS = [
      "            except ValueError:\n                # http.client refuses a header",
      "            except ZeroDivisionError:\n                # http.client refuses a header"),
     ("builder: the error of a header that cannot be sent keeps the one that holds the credential as its cause",
-     "HTTP does not allow\"\n                ) from None", "HTTP does not allow\"\n                )"),
+     "it can hold the credential\"\n                ) from None", "it can hold the credential\"\n                )"),
     # A server that answers with the request it was sent put the token in a warning, and the
     # warnings are written to the output file.
     ("builder: a credential the server repeats is written to the output file",
-     '        "warnings": [scrub(warning, client.secrets()) for warning in warnings],',
-     '        "warnings": warnings,'),
+     "    return scrub(text, needles)[:length]",
+     "    return text[:length]"),
     ("builder: the password is looked for in a warning, its Basic form is not",
-     '            found.append(base64.b64encode(raw).decode("ascii"))\n', ""),
+     '            found += [pair, basic, basic.rstrip("=")]', "            found += [pair]"),
     ("builder: a password of one letter is replaced wherever the letter stands",
-     "        if len(secret) >= _MIN_SCRUBBED:\n", "        if secret:\n"),
+     "for secret in secrets if len(secret) >= _MIN_SCRUBBED}", "for secret in secrets if secret}"),
     # 1e999 in a row was kept as infinity and written as the bare word, which is not JSON; a
     # description or an answer of brackets nested deep raised RecursionError and nothing was written.
     ("builder: a number that is not finite is kept as Python reads it",
@@ -710,6 +733,106 @@ PY_MUTS = [
     ("builder: an answer nested too deeply ends the run",
      "            except (UnicodeDecodeError, ValueError, RecursionError) as error:",
      "            except (UnicodeDecodeError, ValueError) as error:"),
+    # A third review of the same day, of what the builder does with what the server says.
+    # A sourcetype row went into the output as it came: a value nested deep in one made a
+    # 54,000-byte answer a 486 MB file, and before Python 3.13 ended the run in a RecursionError.
+    ("builder: a sourcetype row keeps the lists and objects the server put in it",
+     " if value is None or isinstance(value, (str, int, float))}", "}"),
+    ("builder: values are dropped from a sourcetype row without a word",
+     '    if dropped:\n        warnings.append(f"Dropped', '    if False:\n        warnings.append(f"Dropped'),
+    ("builder: a dictionary the writer cannot follow ends the run in a traceback",
+     "    except (RecursionError, ValueError) as error:", "    except ValueError as error:"),
+    ("builder: a number that cannot be written as JSON ends the run in a traceback",
+     "    except (RecursionError, ValueError) as error:", "    except RecursionError as error:"),
+    ("builder: a number that is not finite is written as a bare word",
+     "        written = json.dumps(output, indent=2, allow_nan=False)", "        written = json.dumps(output, indent=2)"),
+    # The server's text was cut before it was scrubbed, so a credential across the cut was
+    # written out up to the cut; only the warnings were scrubbed, and for three exact forms;
+    # and this script's own words were scrubbed with them.
+    ("builder: the start of a page that is not JSON is cut before it is scrubbed",
+     "preview = _said(start, len(start) == len(raw), secrets, 200)",
+     'preview = scrub(raw.decode("utf-8", errors="replace")[:200], secrets)'),
+    ("builder: an error body is cut before it is scrubbed",
+     "body = _said(raw, len(raw) < asked, secrets, MAX_ERROR_BODY_BYTES)",
+     'body = scrub(raw[:MAX_ERROR_BODY_BYTES].decode("utf-8", errors="replace"), secrets)'),
+    ("builder: an error body is read no further than the cut, so a credential across it leaves no mark",
+     "asked = MAX_ERROR_BODY_BYTES + 4 * max((len(secret) for secret in secrets), default=0)",
+     "asked = MAX_ERROR_BODY_BYTES"),
+    ("builder: what the server said is cut first and scrubbed second",
+     "    return scrub(text, needles)[:length]", "    return scrub(text[:length], needles)"),
+    ("builder: a credential cut off by the end of what was read is left there",
+     "    if not whole and needles:", "    if False:"),
+    ("builder: a cut inside a character leaves half of it after the start of a credential",
+     "decode(raw, final=whole)", "decode(raw, final=True)"),
+    ("builder: a parsed answer is handed on as the server sent it",
+     "            _scrub_answer(payload, secrets)\n", ""),
+    ("builder: the names in a parsed answer are not scrubbed, its values are",
+     "for name in [name for name in node if holds(name)]:", "for name in []:"),
+    ("builder: a definition read out of a string of the answer is not scrubbed again",
+     "        _scrub_answer(value, secrets or [])\n", ""),
+    ("builder: a status line the server made up is repeated in the warning as it came",
+     "                said = scrub(said, secrets)\n", "                pass\n"),
+    ("builder: the Basic value without its padding is not looked for",
+     'found += [pair, basic, basic.rstrip("=")]', "found += [pair, basic]"),
+    ("builder: user:password is not looked for, so a short password goes through",
+     'found += [pair, basic, basic.rstrip("=")]', 'found += [basic, basic.rstrip("=")]'),
+    ("builder: a percent-encoded credential is not looked for",
+     'forms += [value, urllib.parse.quote(value, safe="", errors="replace"), html.escape(value)]',
+     "forms += [value, html.escape(value)]"),
+    ("builder: an HTML-escaped credential is not looked for",
+     'forms += [value, urllib.parse.quote(value, safe="", errors="replace"), html.escape(value)]',
+     'forms += [value, urllib.parse.quote(value, safe="", errors="replace")]'),
+    ("builder: the finished warnings are scrubbed, this script's own words with them",
+     '        "warnings": warnings,', '        "warnings": [scrub(warning, client.secrets()) for warning in warnings],'),
+    # A redirect was declined after urllib had read its Location, and one that is no URL raised
+    # there; the error was reported as a credential HTTP does not allow.
+    ("builder: a 301, 303, 307 or 308 is followed",
+     "    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302\n", ""),
+    ("builder: Location is read before a redirect is declined, and one that is no URL is reported as a fault of the request",
+     "        return None\n\n    http_error_301 = ",
+     "        return super().http_error_302(req, fp, code, msg, headers)\n\n"
+     "    def redirect_request(self, req, fp, code, msg, headers, newurl):\n        return None\n\n    http_error_301 = "),
+    ("builder: an error whose text is withheld is blamed on the credential",
+     'could not be sent, or the start of its answer could not be read; "\n'
+     '                    "the text of the error is withheld because it can hold the credential"',
+     'could not be sent: a credential holds a character HTTP does not allow"'),
+    # A token from a file saved with a byte order mark, or holding a character no header carries,
+    # made every request fail, and the run exited 0 with an empty dictionary.
+    ("builder: a byte order mark before a token, a user name or the base URL is kept",
+     "    return value.strip().lstrip(_BOM).strip()", "    return value.strip()"),
+    ("builder: a byte order mark before a password is kept",
+     '.strip("\\r\\n").lstrip(_BOM) if args.password', '.strip("\\r\\n") if args.password'),
+    ("builder: a credential no header can carry is not refused, and every request fails",
+     '            (value or "").encode(encoding)\n', "            pass\n"),
+    ("builder: a user name outside Latin-1 is refused, though Basic carries it",
+     '("SPLUNK_USERNAME", username, "utf-8"),', '("SPLUNK_USERNAME", username, "latin-1"),'),
+    ("builder: a user name keeps the line break it was read with",
+     "    args.username = _stripped(args.username) if args.username else args.username\n", ""),
+    ("builder: a credential is replaced where it first stands and left everywhere after",
+     "        text = text.replace(secret, _REMOVED)", "        text = text.replace(secret, _REMOVED, 1)"),
+    # No test failed with the certificate check taken out: every one stubbed _open or spoke http.
+    ("builder: the certificate is never checked",
+     "self.context = ssl.create_default_context() if verify_ssl else ssl._create_unverified_context()",
+     "self.context = ssl._create_unverified_context()"),
+    ("builder: --no-verify-ssl leaves the certificate check on",
+     "self.context = ssl.create_default_context() if verify_ssl else ssl._create_unverified_context()",
+     "self.context = ssl.create_default_context()"),
+    ("builder: _open drops the TLS context it was given",
+     "build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))", "build_opener(_NoRedirect)"),
+    ("builder: request() sends with a context of its own making, not the client's",
+     "_open(request, context=self.context, timeout=SOCKET_SECONDS)",
+     "_open(request, context=ssl.create_default_context(), timeout=SOCKET_SECONDS)"),
+    ("builder: a read of the socket has no timeout",
+     "    return opener.open(request, timeout=timeout)", "    return opener.open(request)"),
+    ("builder: a read of the socket may wait fifty minutes",
+     "SOCKET_SECONDS = 30\n", "SOCKET_SECONDS = 3000\n"),
+    # The timeout was for one read of the socket, so a server that sent a byte at a time held a
+    # request for as long as it liked.
+    ("builder: a request has no limit of its own, only each read of the socket has",
+     "        if time.monotonic() > deadline:", "        if False:"),
+    ("builder: the body is read with read(), which waits for the whole amount before the clock is looked at",
+     "part = response.read1(min(limit - len(body), _CHUNK_BYTES))",
+     "part = response.read(min(limit - len(body), _CHUNK_BYTES))"),
 ]
 for label, old, new in PY_MUTS:
     unit_mutation(label, SRC, old, new, py_suite)
@@ -876,8 +999,19 @@ GRADER_MUTS = [
      "            source = _KQL_LET_SOURCE_RE.match(statement, let.end())",
      "            source = None"),
     ("grader: a parenthesized union operand is a table reference",
-     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(\\()?[ \\t\\r\\n]*([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")',
-     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(ZZZ)?[ \\t\\r\\n]*([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")'),
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(?:(\\()[ \\t\\r\\n]*)?([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")',
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(?:(ZZZ)[ \\t\\r\\n]*)?([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")'),
+    # The pattern as it was until 2027-01-01: two runs of blanks with an optional parenthesis between
+    # them, so a run that no name follows is shared out between the two every way. `union A,` and
+    # 96,000 blanks took 71 seconds for one fixture. The test bounds CPU time, and spends a few
+    # seconds of it once under this mutation.
+    ("grader: blanks that no union operand follows are shared out between two runs again",
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(?:(\\()[ \\t\\r\\n]*)?([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")',
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(\\()?[ \\t\\r\\n]*([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")'),
+    # And the other way to be rid of the second run: the blanks after the parenthesis are still read.
+    ("grader: a union operand is not read after blanks that follow its parenthesis",
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(?:(\\()[ \\t\\r\\n]*)?([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")',
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(\\()?([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")'),
     ("grader: a union statement is not ended by a pipe inside its parentheses",
      '            elif ch == "|":\n                open_.pop()',
      '            pass\n        if open_ and ch == "|":\n            open_.pop()'),
@@ -909,8 +1043,8 @@ GRADER_MUTS = [
      "    for statement in _kql_statements(body):",
      "    for statement in [body]:"),
     ("grader: a union operand on the line after the keyword is a table reference",
-     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(\\()?[ \\t\\r\\n]*([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")',
-     '_KQL_OPERAND_RE = re.compile(r"[ \\t]*(\\()?[ \\t]*([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")'),
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t\\r\\n]*(?:(\\()[ \\t\\r\\n]*)?([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")',
+     '_KQL_OPERAND_RE = re.compile(r"[ \\t]*(?:(\\()[ \\t]*)?([A-Za-z_][A-Za-z0-9_]*)\\b(?![ \\t]*[=(])")'),
     ("grader: a let whose value starts on the next line binds a table",
      '_KQL_LET_SOURCE_RE = re.compile(r"""[ \\t\\r\\n(]*',
      '_KQL_LET_SOURCE_RE = re.compile(r"""[ \\t(]*'),
@@ -936,8 +1070,8 @@ GRADER_MUTS = [
      '_LANG_ALIASES = {"kusto": "kql"}',
      "_LANG_ALIASES = {}"),
     ("grader: a fence label is read lower-cased",
-     "        lang = m.group(1).lower()",
-     "        lang = m.group(1)"),
+     "        lang = label.lower()",
+     "        lang = label"),
     ("grader: a union option name may carry a dot",
      '_KQL_UNION_HEAD_RE = re.compile(r"\\bunion\\b(?:[ \\t\\r\\n]+[A-Za-z_][\\w.]*[ \\t]*=',
      '_KQL_UNION_HEAD_RE = re.compile(r"\\bunion\\b(?:[ \\t\\r\\n]+\\w+[ \\t]*='),
@@ -948,8 +1082,21 @@ GRADER_MUTS = [
      "        if positions == sorted(positions):",
      "        if True:"),
     ("grader: labels inside fenced blocks ignored",
-     '    stripped = _FENCE_RE.sub("", text)',
+     "    stripped = _without_fences(text)",
      "    stripped = text"),
+    # The fence reader of 2027-01-01. It was one pattern, and where no bare fence followed, that
+    # pattern read from every opening fence to the end of the answer: the line "```x" 19,200
+    # times took 29 seconds for one fixture. Under the first mutation the test spends a few
+    # seconds of CPU once.
+    ("grader: a closing fence is looked for again from every opening fence that has none",
+     "        if closing is None:\n            return found\n",
+     "        if closing is None:\n            pos = opening.end()\n            continue\n"),
+    ("grader: the fence that closes one block is read as opening the next",
+     "        pos = closing.end()\n",
+     "        pos = closing.start()\n"),
+    ("grader: a block's opening fence may close it",
+     "        closing = _FENCE_CLOSE_RE.search(text, opening.end())",
+     "        closing = _FENCE_CLOSE_RE.search(text, opening.start())"),
     # The label pattern as it shipped until 2027-01-01: four optional runs of blanks side by
     # side, tried every way on a line of N blanks, about N**4 steps. The answer is a model's
     # and the job that grades it holds the API key. The test bounds CPU time, and under this
@@ -1048,18 +1195,32 @@ unit_mutation("golden-run: the workflow pushes its marker to main again",
 
 # The harness's own list. A mutation whose text its file no longer holds is refused when its turn
 # comes, half an hour in; test_mutation_setups.py makes the same count in the `python` job. Here
-# the text of the mutation above is changed in the scratch copy of this file, which nothing runs.
-# The text is written in two pieces so that it stands once in this file and not twice.
-unit_mutation("harness: a mutation names text that its file no longer holds",
+# the push line that the mutation above names is changed in the scratch copy of the workflow, so
+# that mutation no longer finds its text there, and the count must say so.
+#
+# Made by a function, which the count does not read. Until 2027-01-01 this was a text mutation
+# of this file's own list, and the count is red on every text mutation it reads once that
+# mutation is applied, its own text being gone from its file: this one read CAUGHT whatever the
+# count made of the list. A count that finds nothing now reads MISSED.
+function_mutation("harness: a mutation names text that its file no longer holds",
+                  lambda: edit(".github/workflows/golden-run.yml",
+                               'origin "HEAD:refs/heads/$MARKER_BRANCH"', 'origin "HEAD:refs/heads/$OTHER_BRANCH"'),
+                  count_suite)
+# The harness itself, each text written in two pieces so that it stands once in this file and not
+# twice. The first gives the count a text mutation of this file to judge again, as the one above
+# was.
+unit_mutation("harness: the count of mutation texts judges a text mutation, on which it is red by construction",
               "scripts/tests/mutation-check.py",
-              'origin "HEAD:refs/heads/$MARKER_' + 'BRANCH"', 'origin "HEAD:refs/heads/$OTHER_BRANCH"', count_suite)
-# More of the harness itself, each text again in two pieces. The first puts the module that
-# counts mutation texts back among the tests that catch a mutation, where it made every mutation
-# read CAUGHT. The second runs that count for a mutation of the harness, where it is red by
-# construction too. The third leaves the committed behavior list stale under a mutated query, so
-# that the comparison of the two catches what a test of the query should. The fourth takes the
-# count out of the baseline, the one place it is run whole. The fifth puts the scratch copy back
-# at a fixed name anyone can take first.
+              "                  count_" + "suite)\n",
+              '                  count_suite)\nunit_mutation("as it was", HARNESS_FILE, "HARNESS" + "_FILE", "", count_suite)\n',
+              grader_suite)
+# More of it. The first puts the module that counts mutation texts back among the tests that
+# catch a mutation, where it made every mutation read CAUGHT. The second runs that count for a
+# mutation of the harness, where it is red by construction too. The third leaves the committed
+# behavior list stale under a mutated query, so that the comparison of the two catches what a
+# test of the query should; two more about that list follow it. Then one takes the count out of
+# the baseline, the one place it is run whole, and one puts the scratch copy back at a fixed
+# name anyone can take first.
 unit_mutation("harness: the module that counts mutation texts is run for every mutation, so none can be missed",
               "scripts/tests/mutation-check.py",
               "            if path != HARNESS" + "_FILE:\n                continue\n",
@@ -1070,6 +1231,16 @@ unit_mutation("harness: the count of mutation texts is run for a mutation of the
 unit_mutation("harness: the behavior list is left stale under a mutated query, and its comparison catches everything",
               "scripts/tests/mutation-check.py",
               '        sh(f"{PY_EXE} {LIST_EXPORTER} ' + '--write")\n', "        pass\n", grader_suite)
+# The same under a mutation made by a function, which names no file: six of the fourteen change a
+# hunt or a rule, and each stopped at the stale list until 2027-01-01. And the other way: a list
+# written again at the baseline would hide a committed list that is stale.
+unit_mutation("harness: the behavior list is left stale under a mutation made by a function, which names no file",
+              "scripts/tests/mutation-check.py",
+              "(path is " + "None or (path.startswith(EXPORTED_FROM) and path not in EXPORTED_TO))",
+              "(path and path.startswith(EXPORTED_FROM) and path not in EXPORTED_TO)", grader_suite)
+unit_mutation("harness: the behavior list is written again at the baseline, before it is compared with the committed one",
+              "scripts/tests/mutation-check.py",
+              "    if not base" + "line and (path is None", "    if (path is None", grader_suite)
 unit_mutation("harness: the baseline no longer runs the count of mutation texts",
               "scripts/tests/mutation-check.py",
               "py_suite(), grader_suite(" + "baseline=True)", "py_suite(), grader_suite()", grader_suite)
@@ -1131,12 +1302,33 @@ unit_mutation("golden-run: the issue's code block is fenced with three tildes wh
               'print("~" * max(3, 1 + max(map(len, runs), default=0)))', 'print("~~~")', grader_suite)
 unit_mutation("golden-run: the log is filed in the issue as markdown again",
               ".github/workflows/golden-run.yml",
-              "%s\\n%s\\n%s\\n' \"$fence\" \"$(cat golden-run-issue.log)\" \"$fence\")\"",
-              "%s\\n' \"$(cat golden-run-issue.log)\")\"", grader_suite)
+              "printf '%s\\n%s\\n%s\\n' \"$fence\" \"$(cat golden-run-issue.log)\" \"$fence\"",
+              "printf '%s\\n' \"$(cat golden-run-issue.log)\"", grader_suite)
 unit_mutation("golden-run: the fence is counted in a log that still holds the NUL bytes the shell drops",
               ".github/workflows/golden-run.yml",
-              "tr -d '\\000' < golden-run-output.log > golden-run-issue.log", "cp golden-run-output.log golden-run-issue.log",
+              "tr -d '\\000' < golden-run-output.log > golden-run-whole.log", "cp golden-run-output.log golden-run-whole.log",
               grader_suite)
+# The body was an argument, and the kernel passes a program no argument over 131,072 bytes: on a
+# longer log gh was not started and no issue named the failure (2027-01-01). It is a file now,
+# holding the end of a log that is longer than an issue may be, and saying so. Each of these is
+# caught by the text of the step, on every platform, and by running the step where there is a shell.
+unit_mutation("golden-run: the body of the issue is handed to gh as one argument again",
+              ".github/workflows/golden-run.yml",
+              "--body-file golden-run-issue-body.md", '--body "$(cat golden-run-issue-body.md)"', grader_suite)
+unit_mutation("golden-run: the issue holds the whole log, however long it is",
+              ".github/workflows/golden-run.yml",
+              'tail -c "$keep" golden-run-whole.log > golden-run-issue.log', "cp golden-run-whole.log golden-run-issue.log",
+              grader_suite)
+unit_mutation("golden-run: the issue keeps more of a long log than GitHub takes in an issue",
+              ".github/workflows/golden-run.yml",
+              "keep=20000\n", "keep=600000\n", grader_suite)
+unit_mutation("golden-run: the issue's title is the log's last line, however long it is",
+              ".github/workflows/golden-run.yml",
+              "summary=$(tail -n 1 golden-run-issue.log | cut -c 1-200)", "summary=$(tail -n 1 golden-run-issue.log)",
+              grader_suite)
+unit_mutation("golden-run: an issue that leaves out the start of the log does not say so",
+              ".github/workflows/golden-run.yml",
+              '-gt "$keep" ]; then', "-gt 60000000 ]; then", grader_suite)
 unit_mutation("workflows: the PowerShell module is installed at whatever is newest again",
               ".github/workflows/validate.yml",
               "Install-Module powershell-yaml -RequiredVersion 0.4.12 ", "Install-Module powershell-yaml ", grader_suite)
@@ -2242,22 +2434,6 @@ ASSET_MUTS = [
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)
-
-
-def function_mutation(label: str, breaker, suite) -> None:
-    """unit_mutation for a defect one text replacement cannot express: two files changed together
-    so that only the check under test sees a difference, or a JSON edit that must not depend on the
-    numbers the file happens to hold today."""
-    reset()
-    if not breaker():
-        print(f"  SETUP-FAIL     {label}")
-        fails.append(f"setup: {label}")
-        return
-    res = suite()
-    caught = res == "FAILED"
-    print(f"  {'CAUGHT ' if caught else '*** MISSED ***'} {label}")
-    if not caught:
-        fails.append(label)
 
 
 def _edit_layer(change) -> bool:
