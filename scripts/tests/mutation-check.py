@@ -45,25 +45,37 @@ share the work out, and none changes what a mutation is or how it is judged:
     --jobs N        run the mutations in N processes, each with a scratch copy
                     of its own; `auto` is one for each core os.cpu_count()
                     reports. The results are printed in the registered order.
-    --validator     leave out every mutation that is not one of the validator's
-                    (section [C]: the checks and the freshness notices). With
-                    --part the rule is the same one, a place's remainder, so
-                    part I of K of the validator mutations is the validator
-                    mutations of part I of K, and the K restricted parts hold
-                    each of them once. The count of what ran is held against
-                    that, [E] is still held over everything registered, and a
-                    restricted run that owes nothing fails: it would have
+    --powershell    leave out every mutation that is not judged by running
+                    PowerShell. That leaves two groups: the mutations of the
+                    repository that the validator must report (section [C]:
+                    the checks and the freshness notices), and the mutations
+                    of the validator's own code that its PowerShell suite must
+                    catch. What judges a mutation is recorded on it when it is
+                    registered (its judge), so the choice is a rule and not a
+                    list of labels. With --part the rule is the same one, a
+                    place's remainder, so part I of K of these mutations is
+                    these mutations of part I of K, and the K restricted parts
+                    hold each of them once. The run says how many of each
+                    group are registered and how many it owes, the count of
+                    what ran is held against that, [E] is still held over
+                    everything registered, and a restricted run fails before
+                    it runs anything when it owes nothing or when a group that
+                    is registered is not in its choice at all: it would have
                     nothing to be wrong about.
     --list          print every registered mutation (place, part, section,
-                    kind, label) and run nothing; with --part, that part's,
-                    and with --validator, the validator's.
+                    kind, judge, label) and run nothing; with --part, that
+                    part's, and with --powershell, the ones PowerShell judges.
 
-CI runs the K parts as K jobs on Linux, the K parts again with --validator on
-Windows, and --environment on Windows (see .github/workflows/validate.yml).
-The validator runs in CI on Windows, and only a run there shows that each of
-its checks fires there. All K parts and --environment together are one run
-with no argument. A mutation added to the end of a list is in the part its
-place gives it; nothing else has to be told about it.
+CI runs the K parts as K jobs on Linux, the K parts again with --powershell on
+Windows, and --environment on both (see .github/workflows/validate.yml).
+The validator and its suite run on both platforms in CI (as steps of their own
+in the Windows job, and in the baseline of every run of this script), and only
+a run of the mutations they judge on Windows shows that each of the
+validator's checks fires there and that its tests catch what they are for
+there.
+All K parts and --environment together are one run with no argument. A
+mutation added to the end of a list is in the part its place gives it; nothing
+else has to be told about it.
 """
 from __future__ import annotations
 
@@ -267,6 +279,38 @@ def validator_output() -> str:
     return sh(f"pwsh -NoProfile -File ./{VAL}").stdout
 
 
+class Judge:
+    """What decides whether a mutation was caught, and whether deciding it runs PowerShell.
+
+    Recorded on a mutation when it is registered (Mutation.judge, Mutation.powershell), from the
+    suite the registration names or, for a check and a notice, from the validator. Nothing works
+    it out afterwards from a label or from the list a mutation stands in. The validator and its
+    own suite are PowerShell, and in CI they run on Windows as well as on Linux: a run of the
+    mutations they judge (--powershell) is what shows on Windows that each is caught there too.
+    """
+
+    def __init__(self, name: str, powershell: bool) -> None:
+        (self.name, self.powershell) = (name, powershell)
+
+
+# The validator itself, run over a repository broken in one way: what check_mutation and
+# check_notice register.
+VALIDATOR_JUDGE = Judge("validator", True)
+# The suite a unit mutation names. A suite that is not listed here registers nothing: the line
+# that names it raises, so a new suite cannot be added without saying whether it runs PowerShell.
+SUITE_JUDGES = {
+    ps_suite: Judge("powershell-suite", True),
+    py_suite: Judge("builder-suite", False),
+    grader_suite: Judge("scripts-tests", False),
+    count_suite: Judge("text-count", False),
+}
+
+
+def judged_by(suite) -> Judge:
+    """The judge that a suite is, for the registration that names the suite."""
+    return SUITE_JUDGES[suite]
+
+
 def edit(path: str, old: str, new: str) -> bool:
     p = os.path.join(WORK, path)
     t = open(p).read()
@@ -377,12 +421,21 @@ def reset() -> None:
     tree is still not exactly the commit afterwards, rebuild it rather than
     trust it. The validator sections keep fresh(): their breakers stage,
     rename and re-encode files, which this does not set out to undo.
+
+    A git command that ended with an error has said nothing about the tree,
+    and the question that is asked last answers with no lines both for a tree
+    that is the commit and when it could not be asked. Until 2027-01-01 only
+    its lines were read, so a tree still holding the last mutation would have
+    been taken for a clean one, and the next mutation judged CAUGHT by the
+    defect of the one before. On Windows git cannot replace a file that
+    another program holds, and several processes now put trees back at once.
     """
     if not os.path.exists(os.path.join(WORK, ".git")):
         fresh()
         return
-    sh("git reset -q --hard HEAD && git clean -qfdx")
-    if sh("git status --porcelain --ignored").stdout.strip():
+    put_back = sh("git reset -q --hard HEAD && git clean -qfdx")
+    asked = sh("git status --porcelain --ignored")
+    if put_back.returncode != 0 or asked.returncode != 0 or asked.stdout.strip():
         fresh()
 
 
@@ -396,10 +449,12 @@ def edit_pattern(path: str, pattern: str, new: str) -> bool:
 
 
 class Mutation:
-    """One registered mutation: its place in the order, and what running it takes."""
+    """One registered mutation: its place in the order, what judges it, and what running it takes."""
 
-    def __init__(self, index: int, section: str, kind: str, label: str, run, expect_text: str | None = None) -> None:
+    def __init__(self, index: int, section: str, kind: str, judge: Judge, label: str, run, expect_text: str | None = None) -> None:
         (self.index, self.section, self.kind, self.label, self.run, self.expect_text) = (index, section, kind, label, run, expect_text)
+        # The judge by its name, and whether judging runs PowerShell: see Judge.
+        (self.judge, self.powershell) = (judge.name, judge.powershell)
 
 
 # Everything sections [B] and [C] run or print, in the order it is written below: a Mutation, or a
@@ -422,8 +477,8 @@ def note(text: str) -> None:
     SCRIPT.append(text)
 
 
-def _register(kind: str, label: str, run, expect_text: str | None = None) -> None:
-    MUTATIONS.append(Mutation(len(MUTATIONS), _current_section[0], kind, label, run, expect_text))
+def _register(kind: str, judge: Judge, label: str, run, expect_text: str | None = None) -> None:
+    MUTATIONS.append(Mutation(len(MUTATIONS), _current_section[0], kind, judge, label, run, expect_text))
     SCRIPT.append(MUTATIONS[-1])
 
 
@@ -438,46 +493,85 @@ def part_of(index: int, parts: int) -> int:
 def share_of(total: int, part: int, parts: int, among: list[int] | None = None) -> list[int]:
     """The places part `part` of `parts` must run, out of `total` registered, by that rule.
 
-    `among` is given by a run that leaves some kinds of mutation out (--validator): the places
-    that are left in. The rule does not change, a place goes to the part its remainder names,
-    so the parts of a restricted run are the parts of a whole one with the other kinds taken
-    out, and nothing is in two of them or in none.
+    `among` is given by a run that leaves some mutations out (--powershell): the places that
+    are left in. The rule does not change, a place goes to the part its remainder names, so the
+    parts of a restricted run are the parts of a whole one with the other mutations taken out,
+    and nothing is in two of them or in none.
     """
     return [index for index in (range(total) if among is None else among) if part_of(index, parts) == part]
 
 
-# The kinds of mutation that are the validator's: what check_mutation and check_notice register.
-# They are written under section [C], and a run of them alone (--validator) is what shows on
-# Windows, where the validator runs in CI, that each of its checks fires there.
-VALIDATOR_KINDS = ("check", "notice")
+# The mutations a run of --powershell takes: the ones whose judge runs PowerShell, which is
+# recorded on each when it is registered. These are the groups there are, by the name of the judge,
+# with what the run's first lines say of each. They are written here a second time on purpose:
+# restriction_problems holds what the rule picked against these names, and against where a
+# mutation stands in this file, so that a judge which stops being marked (or a new one that is
+# marked and not named here) is refused before a leg runs a share that is short of a whole group.
+POWERSHELL_GROUPS = (
+    ("validator", "that the validator must report"),
+    ("powershell-suite", "of the validator's own code that its PowerShell suite must catch"),
+)
+# The validator's are also the ones written under this section, whatever registered them.
 VALIDATOR_SECTION = "C"
 
 
-def validator_places(mutations: list) -> list[int]:
-    """The places of the validator mutations, by kind: the rule --validator picks with."""
-    return [mutation.index for mutation in mutations if mutation.kind in VALIDATOR_KINDS]
+def powershell_places(mutations: list) -> list[int]:
+    """The places of the mutations that are judged by running PowerShell: the rule --powershell picks with."""
+    return [mutation.index for mutation in mutations if mutation.powershell]
+
+
+def restriction_statement(mutations: list, among: list[int], owed: list[int]) -> str:
+    """What a restricted run says before it runs anything: how many mutations of each group are
+    registered, and how many of them this run owes."""
+    lines = [f"PowerShell-judged mutations only: {len(among)} of the {len(mutations)} registered are judged by running PowerShell, "
+             f"and this run owes {len(owed)} of them"]
+    (picked, owing) = (set(among), set(owed))
+    for (name, what) in POWERSHELL_GROUPS:
+        group = [mutation for mutation in mutations if mutation.judge == name]
+        kinds = [mutation.kind for mutation in group]
+        made_of = (f" ({kinds.count('check')} checks, {kinds.count('notice')} freshness notices)" if name == "validator" else "")
+        lines.append(f"  {name}: {len(group)} registered {what}{made_of}; "
+                     f"{len([m for m in group if m.index in picked])} are in this choice and this run owes "
+                     f"{len([m for m in group if m.index in owing])} of them")
+    lines.append("  every other mutation of section [B] is left out")
+    return "\n".join(lines)
 
 
 def restriction_problems(mutations: list, among: list[int], owed: list[int]) -> list[str]:
-    """What is wrong with a run of the validator mutations alone, judged before it runs anything
-    and from outside the rule that picked them.
+    """What is wrong with a run of the PowerShell-judged mutations alone, judged before it runs
+    anything and from outside the rule that picked them.
 
     The count of what ran (share_problems) is held against `among`, and `among` is what the rule
     picked. If the rule picked nothing, the run would owe nothing, run nothing and find nothing
-    wrong with that. So two things are asked that the rule cannot answer for itself. The
-    mutations it picked by kind must be the ones written under section [C], which is decided by
-    where a mutation stands in this file and not by which function registered it. And the run
-    must owe at least one: a part that no validator mutation falls in proves nothing, and the
-    job that ran it would be green.
+    wrong with that; if it picked one group and not the other, every leg would be green with the
+    other group run nowhere on Windows. So four things are asked that the rule cannot answer for
+    itself. A group that has mutations registered, by the name of their judge, must have some in
+    the choice. The choice must be exactly the mutations of those groups. The validator's must
+    be the ones written under section [C], which is decided by where a mutation stands in this
+    file and not by which function registered it. And the run must owe at least one: a part that
+    none of these mutations falls in proves nothing, and the job that ran it would be green.
     """
     out = []
+    picked = set(among)
+    named = []
+    for (name, what) in POWERSHELL_GROUPS:
+        group = [mutation.index for mutation in mutations if mutation.judge == name]
+        named += group
+        if group and not picked.intersection(group):
+            out.append(f"--powershell: {len(group)} mutations {what} are registered (judge {name}) "
+                       f"and the run's choice holds none of them")
+    if sorted(among) != sorted(named):
+        apart = sorted(picked ^ set(named))
+        out.append(f"--powershell picks {len(among)} mutations by what is recorded of their judge and the groups it names hold {len(named)}: "
+                   f"places {apart[:20]} are in one and not in the other")
     written = [mutation.index for mutation in mutations if mutation.section == VALIDATOR_SECTION]
-    if sorted(among) != written:
-        apart = sorted(set(among) ^ set(written))
-        out.append(f"--validator picks {len(among)} mutations by kind and section [{VALIDATOR_SECTION}] holds {len(written)}: "
+    validators = [mutation.index for mutation in mutations if mutation.index in picked and mutation.judge == "validator"]
+    if validators != written:
+        apart = sorted(set(validators) ^ set(written))
+        out.append(f"--powershell picks {len(validators)} mutations judged by the validator and section [{VALIDATOR_SECTION}] holds {len(written)}: "
                    f"places {apart[:20]} are in one and not in the other")
     if not owed:
-        out.append("--validator: this run owes no validator mutation, so it would run none and call that all of them caught")
+        out.append("--powershell: this run owes no mutation, so it would run none and call that all of them caught")
     return out
 
 
@@ -532,11 +626,11 @@ def pattern_mutation(label: str, path: str, pattern: str, new: str, suite) -> No
     nothing. Both of Dependabot's first pull requests here that touched such a line went red that way
     (#103 and #104, 2026-12-24). `pattern` is a regular expression, read a line at a time, that must
     match exactly once; `new` may name its groups."""
-    _register("pattern", label, lambda: _suite_mutation(label, lambda: edit_pattern(path, pattern, new), suite, path))
+    _register("pattern", judged_by(suite), label, lambda: _suite_mutation(label, lambda: edit_pattern(path, pattern, new), suite, path))
 
 
 def unit_mutation(label: str, path: str, old: str, new: str, suite) -> None:
-    _register("text", label, lambda: _suite_mutation(label, lambda: edit(path, old, new), suite, path))
+    _register("text", judged_by(suite), label, lambda: _suite_mutation(label, lambda: edit(path, old, new), suite, path))
 
 
 def function_mutation(label: str, breaker, suite) -> None:
@@ -544,7 +638,7 @@ def function_mutation(label: str, breaker, suite) -> None:
     so that only the check under test sees a difference, or a JSON edit that must not depend on the
     numbers the file happens to hold today. The suite is told no file, so grader_suite runs every
     module in its usual order, after writing the behavior list again (see LIST_EXPORTER)."""
-    _register("function", label, lambda: _suite_mutation(label, breaker, suite, None))
+    _register("function", judged_by(suite), label, lambda: _suite_mutation(label, breaker, suite, None))
 
 
 def _tree_fingerprint() -> str:
@@ -631,7 +725,7 @@ def check_mutation(label: str, breaker, expect_text: str) -> None:
     returns False and changes nothing, which would otherwise read as a MISSED
     check against an unmodified repo rather than as the harness bug it is.
     """
-    _register("check", label, lambda: _validator_mutation(label, breaker, expect_text, must_pass=False), expect_text)
+    _register("check", VALIDATOR_JUDGE, label, lambda: _validator_mutation(label, breaker, expect_text, must_pass=False), expect_text)
 
 
 def check_notice(label: str, breaker, expect_text: str) -> None:
@@ -643,7 +737,7 @@ def check_notice(label: str, breaker, expect_text: str) -> None:
     passed" must still appear -- while the reason must still be named, under
     both line endings like every other validator mutation.
     """
-    _register("notice", label, lambda: _validator_mutation(label, breaker, expect_text, must_pass=True))
+    _register("notice", VALIDATOR_JUDGE, label, lambda: _validator_mutation(label, breaker, expect_text, must_pass=True))
 
 
 def _validator_mutation(label: str, breaker, expect_text: str, must_pass: bool) -> str:
@@ -1508,7 +1602,7 @@ HARNESS_MUTS = [
     ("harness: a validator mutation is run under LF only",
      '    for ending, to_crlf in (("LF", False), ' + '("CRLF", True)):\n', '    for ending, to_crlf in (("LF", False),):\n'),
     ("harness: a freshness notice is put on no list, and never runs",
-     '    _register("notice", label, lambda: _validator_mutation(label, breaker, expect_text, must_' + 'pass=True))\n', "    pass\n"),
+     '    _register("notice", VALIDATOR_' + 'JUDGE, label, lambda: _validator_mutation(label, breaker, expect_text, must_pass=True))\n', "    pass\n"),
     ("harness: an environment case that does not hold is printed and fails nothing",
      "        if not ok:\n            fails.append(" + "label)\n", "        if not ok:\n            pass\n"),
     ("harness: a validator slower than its budget fails nothing",
@@ -1516,35 +1610,86 @@ HARNESS_MUTS = [
     ("harness: one process runs every mutation, its part's or not",
      "            elif item.index in mine:\n                ran[item.index] = item" + ".run()\n",
      "            else:\n                ran[item.index] = item.run()\n"),
-    # The validator mutations alone (--validator): how the parts run a second time on Windows, where the
-    # validator runs in CI. What the restriction picks, what a restricted part owes and counts, and that
-    # it cannot pick nothing and be green.
-    ("harness: --validator leaves nothing out, and a restricted part runs its whole part",
+    # The mutations PowerShell judges, alone (--powershell): how the parts run a second time on Windows,
+    # where the validator and its suite have steps of their own in CI. What the choice picks, what a
+    # restricted part owes and counts, and that it cannot pick nothing, or one group and not the other,
+    # and be green.
+    ("harness: --powershell leaves nothing out, and a restricted part runs its whole part",
      "        owned = [mutation for mutation in owned if mutation.index" + " in among]\n", "        pass\n"),
-    ("harness: --validator picks the checks and leaves the freshness notices to no Windows leg",
-     'VALIDATOR_KINDS = ("check",' + ' "notice")\n', 'VALIDATOR_KINDS = ("check",)\n'),
+    ("harness: a worker makes its list without the choice, and runs its share of the whole part",
+     "    if among is not" + " None:\n        owned = [mutation for mutation in owned",
+     "    if among is not None and not options.worker:\n        owned = [mutation for mutation in owned"),
     ("harness: a restricted part is held to the share of a whole part",
      "    return [index for index in (range(total) if among is" + " None else among) if part_of(index, parts) == part]\n",
      "    return [index for index in range(total) if part_of(index, parts) == part]\n"),
-    ("harness: a run of the validator mutations alone that owes none runs none and is green",
+    ("harness: a run of the PowerShell-judged mutations alone that owes none runs none and is green",
      "    if not" + " owed:\n", "    if False:\n"),
-    ("harness: the validator mutations are not held to the ones written under section [C]",
-     "    if sorted(among) !=" + " written:\n", "    if False:\n"),
+    ("harness: the validator's mutations are not held to the ones written under section [C]",
+     "    if validators !=" + " written:\n", "    if False:\n"),
     ("harness: a restricted run that is refused goes on and runs",
      '            print(f"RESULT: {len(refused)} PROBLEM(S), and nothing was run")\n' + "            return 1\n",
      '            print(f"RESULT: {len(refused)} PROBLEM(S), and nothing was run")\n'),
-    ("harness: a restricted run does not say how many validator mutations there are or how many it owes",
-     "        print(f\"validator mutations only: {len(among)} of the {len(MUTATIONS)} registered are the" + " validator's \"\n"
-     "              f\"({chosen.count('check')} checks, {chosen.count('notice')} freshness notices), and this run owes {len(owed)} of them; \"\n"
-     "              f\"the unit mutations of section [B] are left out\")\n", "        pass\n"),
-    ("harness: a worker is not told that the other kinds are left out, and runs every mutation of its part",
-     ' + (["--validator"] if options' + ".validator else [])\n", "\n"),
-    ("harness: a run of the validator mutations alone does not hold the coverage section",
+    ("harness: a restricted run does not say how many mutations of each group there are or how many it owes",
+     "        print(restriction_" + "statement(MUTATIONS, among, owed))\n", "        pass\n"),
+    ("harness: a restricted run says what the choice holds of a group where it should say what the run owes of it",
+     "                     f\"{len([m for m in group if m.index in" + " owing])} of them\")\n",
+     "                     f\"{len([m for m in group if m.index in picked])} of them\")\n"),
+    ("harness: a worker is not told that the other mutations are left out, and runs every mutation of its part",
+     ' + (["--powershell"] if options' + ".powershell else [])\n", "\n"),
+    ("harness: a run of the PowerShell-judged mutations alone does not hold the coverage section",
      "    if not options.environment:\n        coverage_" + "section(owned, ran)\n",
-     "    if not options.environment and not options.validator:\n        coverage_section(owned, ran)\n"),
-    ("harness: --environment takes --validator, and a leg so written runs no mutation",
-     "    if options.environment and (options.part or options.list or options.worker" + " or options.validator):\n",
+     "    if not options.environment and not options.powershell:\n        coverage_section(owned, ran)\n"),
+    ("harness: --environment takes --powershell, and a leg so written runs no mutation",
+     "    if options.environment and (options.part or options.list or options.worker" + " or options.powershell):\n",
      "    if options.environment and (options.part or options.list or options.worker):\n"),
+    # The same in several processes, which is how every leg in CI runs (--jobs auto). Until a review on
+    # 2027-01-01 the refusal, the count of what ran and section [E] were asked of a run in one process only,
+    # and each of these left every test green.
+    ("harness: a restricted run in several processes is not refused, whatever it owes and whatever its choice lacks",
+     "        if" + " refused:\n", "        if refused and options.jobs <= 1:\n"),
+    ("harness: what a run in several processes ran is not counted against what it owes",
+     "        for problem in share_problems(len(MUTATIONS), part, parts," + " places, among):\n",
+     "        for problem in (share_problems(len(MUTATIONS), part, parts, places, among) if options.jobs <= 1 else []):\n"),
+    ("harness: a restricted run in several processes does not hold the coverage section",
+     "    if not options.environment:\n        coverage_" + "section(owned, ran)\n",
+     "    if not options.environment and not (options.powershell and options.jobs > 1):\n        coverage_section(owned, ran)\n"),
+    ("harness: a part run in several processes does not hold the coverage section",
+     "    if not options.environment:\n        coverage_" + "section(owned, ran)\n",
+     "    if not options.environment and not (options.jobs > 1 and not options.powershell):\n        coverage_section(owned, ran)\n"),
+    # What judges a mutation, recorded when it is registered, and the two groups the choice must hold whole.
+    # Until 2027-01-01 the choice was the validator's mutations alone (--validator), and the 30 that the
+    # PowerShell suite judges ran on Linux only.
+    ("harness: the PowerShell suite is not marked as running PowerShell, and no Windows leg runs what it judges",
+     '    ps_suite: Judge("powershell-suite",' + " True),\n", '    ps_suite: Judge("powershell-suite", False),\n'),
+    ("harness: the validator is not marked as running PowerShell, and no Windows leg runs a check or a notice",
+     'VALIDATOR_JUDGE = Judge("validator",' + " True)\n", 'VALIDATOR_JUDGE = Judge("validator", False)\n'),
+    ("harness: a freshness notice is recorded as judged by a suite of scripts/tests, and is left to no Windows leg",
+     '    _register("notice", VALIDATOR_JUDGE' + ", label,", '    _register("notice", judged_by(grader_suite), label,'),
+    ("harness: a suite that says nothing of itself judges a mutation, and is taken for one that runs no PowerShell",
+     "    return SUITE_" + "JUDGES[suite]\n", '    return SUITE_JUDGES.get(suite, Judge("undeclared", False))\n'),
+    ("harness: a mutation does not record what judges it, and the choice is of everything or nothing",
+     "        (self.judge, self.powershell) = (judge.name," + " judge.powershell)\n",
+     "        (self.judge, self.powershell) = (judge.name, True)\n"),
+    ("harness: a group that is registered and is not in the choice at all is not refused",
+     "        if group and not picked" + ".intersection(group):\n", "        if False:\n"),
+    ("harness: the choice is not held to the groups the run names",
+     "    if sorted(among) != sorted(" + "named):\n", "    if False:\n"),
+    ("harness: the choice is of the validator's mutations alone, as it was, and the suite's are left to Linux",
+     "    return [mutation.index for mutation in mutations if mutation" + ".powershell]\n",
+     '    return [mutation.index for mutation in mutations if mutation.judge == "validator"]\n'),
+    ("harness: the list does not say what judges a mutation",
+     "{mutation.kind}\\t{mutation" + ".judge}\\t{mutation.label}", "{mutation.kind}\\t{mutation.label}"),
+    ("harness: the old name of the choice is taken as well, and a leg still written with it runs",
+     '    reader.add_argument("--power' + 'shell", action="store_true",', '    reader.add_argument("--powershell", "--validator", action="store_true",'),
+    # The tree between two unit mutations, put back and not rebuilt. The mutations the PowerShell suite
+    # judges are the first unit mutations to run in several processes on Windows, where git cannot replace
+    # a file that is held: a tree that was not put back must be rebuilt, however that shows.
+    ("harness: a tree that is not the commit after it was put back is used as it stands",
+     "    if put_back.returncode != 0 or asked.returncode != 0 or asked.stdout" + ".strip():\n", "    if False:\n"),
+    ("harness: a git command that failed while the tree was put back is taken for a tree that is the commit",
+     "    if put_back.returncode != 0 or asked.returncode != 0 or" + " asked.stdout.strip():\n", "    if asked.stdout.strip():\n"),
+    ("harness: a unit mutation is applied to a scratch copy that was never made",
+     '    if not os.path.exists(os.path.join(WORK, ".git' + '")):\n        fresh()\n        return\n', ""),
     # Several processes on a machine whose encoding is not UTF-8 and where a file that is held cannot be
     # removed: the Windows legs are the first to run workers there. Nothing here can be run on Windows, so
     # each is written in the form that cannot fail, and each test stands in for what would.
@@ -1578,19 +1723,25 @@ VALIDATE_YML = ".github/workflows/validate.yml"
 # mutation's text must stand once in its file, so each is named with the job it belongs to.
 LINUX_LEGS = "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n"
 WINDOWS_LEGS = "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n"
-WINDOWS_LEG_RUN = "        run: python scripts/tests/mutation-check.py --validator --part ${{ matrix.part }}/3 --jobs auto\n"
+WINDOWS_LEG_RUN = "        run: python scripts/tests/mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto\n"
+# The gate's list of the jobs it stands for, and the two steps that run the environment section: the
+# command is the same in both, so each is named with the line above it.
+GATE_NEEDS = "    needs: [windows, linux-environment, mutations, windows-powershell-mutations]\n"
+WINDOWS_ENVIRONMENT_RUN = "        shell: pwsh\n        run: python scripts/tests/mutation-check.py --environment\n"
+LINUX_ENVIRONMENT_RUN = "section, on Linux\n        run: python scripts/tests/mutation-check.py --environment\n"
+LINUX_ENVIRONMENT_JOB = "  linux-environment:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"
 # A job's `env:` that git reads as configuration (GIT_CONFIG_COUNT and the rest), checkout action included.
 GIT_WITHOUT_CRLF = '    env:\n      GIT_CONFIG_COUNT: 1\n      GIT_CONFIG_KEY_0: core.autocrlf\n      GIT_CONFIG_VALUE_0: "false"\n'
 VALIDATE_MUTS = [
     ("workflows: a part of the mutations is run by no job",
-     LINUX_LEGS + "        part: [0, 1, 2]\n", LINUX_LEGS + "        part: [0, 1]\n"),
+     LINUX_LEGS + "        part: [0, 1, 2, 3]\n", LINUX_LEGS + "        part: [0, 1, 2]\n"),
     ("workflows: the command names more parts than there are jobs",
-     "mutation-check.py --part ${{ matrix.part }}/3 ", "mutation-check.py --part ${{ matrix.part }}/4 "),
+     "mutation-check.py --part ${{ matrix.part }}/4 ", "mutation-check.py --part ${{ matrix.part }}/5 "),
     ("workflows: one red part of the mutations cancels the others",
      "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n",
      "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n"),
     ("workflows: the validate check no longer needs the parts of the mutation run",
-     "    needs: [windows, mutations, windows-validator-mutations]\n", "    needs: [windows, windows-validator-mutations]\n"),
+     GATE_NEEDS, "    needs: [windows, linux-environment, windows-powershell-mutations]\n"),
     ("workflows: the validate check is skipped when a job it needs fails, which GitHub counts as passed",
      "    if: ${{ always() }}\n", ""),
     ("workflows: the validate check passes when a job it needs was skipped or cancelled",
@@ -1604,7 +1755,9 @@ VALIDATE_MUTS = [
     ("workflows: a failed part of the mutations is reported as passed",
      "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n", "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    continue-on-error: true\n"),
     ("workflows: the Windows job no longer runs the harness's environment section",
-     "mutation-check.py --environment\n", "mutation-check.py --list\n"),
+     WINDOWS_ENVIRONMENT_RUN, "        shell: pwsh\n        run: python scripts/tests/mutation-check.py --list\n"),
+    ("workflows: the Windows job runs the harness under another shell than the PowerShell its other steps run under",
+     WINDOWS_ENVIRONMENT_RUN, "        shell: bash\n        run: python scripts/tests/mutation-check.py --environment\n"),
     ("workflows: the Windows job no longer runs the validator",
      "        run: ./scripts/validate-skill-pack.ps1\n", "        run: echo skipped\n"),
     ("workflows: the mutation job runs the validator with no YAML module installed",
@@ -1616,33 +1769,33 @@ VALIDATE_MUTS = [
     ("workflows: a part of the mutations prints its command and does not run it",
      "        run: python scripts/tests/mutation-check.py --part", "        run: echo python scripts/tests/mutation-check.py --part"),
     ("workflows: a part of the mutations goes on after its command failed, and ends green",
-     "        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/3 --jobs auto\n",
-     "        run: |\n          set +e\n          python scripts/tests/mutation-check.py --part ${{ matrix.part }}/3 --jobs auto\n          true\n"),
+     "        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/4 --jobs auto\n",
+     "        run: |\n          set +e\n          python scripts/tests/mutation-check.py --part ${{ matrix.part }}/4 --jobs auto\n          true\n"),
     ("workflows: a part of the mutations runs under a shell that does not stop at a failure",
      "one part\n        run: python", "one part\n        shell: bash {0}\n        run: python"),
     ("workflows: a job of the validate workflow has no time limit",
      "    timeout-minutes: 10\n", ""),
-    # The Windows legs of the validator mutations: what was lost when every mutation moved to Linux, and
-    # each way the job could stop showing it while staying green.
-    ("workflows: the validate check no longer needs the Windows legs of the validator mutations",
-     "    needs: [windows, mutations, windows-validator-mutations]\n", "    needs: [windows, mutations]\n"),
-    ("workflows: the validator mutations are run a second time on Linux, and no longer on Windows",
+    # The Windows legs of the mutations PowerShell judges: what was lost when every mutation moved to
+    # Linux, and each way the job could stop showing it while staying green.
+    ("workflows: the validate check no longer needs the Windows legs of the mutations PowerShell judges",
+     GATE_NEEDS, "    needs: [windows, linux-environment, mutations]\n"),
+    ("workflows: the mutations PowerShell judges are run a second time on Linux, and no longer on Windows",
      WINDOWS_LEGS, LINUX_LEGS),
-    ("workflows: a part of the validator mutations is run by no Windows leg",
-     WINDOWS_LEGS + "        part: [0, 1, 2]\n", WINDOWS_LEGS + "        part: [0, 1]\n"),
+    ("workflows: a part of the mutations PowerShell judges is run by no Windows leg",
+     WINDOWS_LEGS + "        part: [0, 1, 2, 3]\n", WINDOWS_LEGS + "        part: [0, 1, 2]\n"),
     ("workflows: the Windows legs' command names more parts than there are legs",
-     "--validator --part ${{ matrix.part }}/3 ", "--validator --part ${{ matrix.part }}/4 "),
+     "--powershell --part ${{ matrix.part }}/4 ", "--powershell --part ${{ matrix.part }}/5 "),
     ("workflows: one red Windows leg cancels the others",
      "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n",
      "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n"),
-    ("workflows: a Windows leg is not restricted to the validator mutations",
-     "mutation-check.py --validator --part", "mutation-check.py --part"),
+    ("workflows: a Windows leg is not restricted to the mutations PowerShell judges",
+     "mutation-check.py --powershell --part", "mutation-check.py --part"),
     ("workflows: a Windows leg runs the harness's environment section and no mutation",
-     "mutation-check.py --validator --part ${{ matrix.part }}/3 --jobs auto\n", "mutation-check.py --environment\n"),
+     "mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto\n", "mutation-check.py --environment\n"),
     ("workflows: a Windows leg prints its command and does not run it",
-     "        run: python scripts/tests/mutation-check.py --validator", "        run: echo python scripts/tests/mutation-check.py --validator"),
+     "        run: python scripts/tests/mutation-check.py --powershell", "        run: echo python scripts/tests/mutation-check.py --powershell"),
     ("workflows: a Windows leg goes on after its command failed, and ends green",
-     WINDOWS_LEG_RUN, "        run: |\n          python scripts/tests/mutation-check.py --validator --part ${{ matrix.part }}/3 --jobs auto\n          exit 0\n"),
+     WINDOWS_LEG_RUN, "        run: |\n          python scripts/tests/mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto\n          exit 0\n"),
     ("workflows: a Windows leg runs under a shell that is not the one the Windows job runs the harness under",
      "one part\n        shell: pwsh\n        run: python", "one part\n        shell: bash {0}\n        run: python"),
     ("workflows: a Windows leg runs the validator with no YAML module installed",
@@ -1650,6 +1803,29 @@ VALIDATE_MUTS = [
      "        shell: pwsh\n        run: ./scripts/install-powershell-yaml.ps1\n\n", ""),
     ("workflows: a Windows leg is skipped when a condition says so, and a skipped job has passed",
      WINDOWS_LEGS, "    if: ${{ github.event_name == 'schedule' }}\n" + WINDOWS_LEGS),
+    # The environment section on Linux (2027-01-01): the one thing the harness does that ran on Windows
+    # only. A job of its own that the gate needs, and each way it could stop running the section while green.
+    ("workflows: the validate check no longer needs the Linux run of the environment section",
+     GATE_NEEDS, "    needs: [windows, mutations, windows-powershell-mutations]\n"),
+    ("workflows: the Linux run of the environment section is taken out, and the section runs on Windows only again",
+     LINUX_ENVIRONMENT_RUN, "section, on Linux\n        run: python scripts/tests/mutation-check.py --list\n"),
+    ("workflows: the environment section's Linux job runs on Windows, where the section runs already",
+     LINUX_ENVIRONMENT_JOB, "  linux-environment:\n    runs-on: windows-latest\n    timeout-minutes: 15\n"),
+    ("workflows: the environment section's Linux job prints its command and does not run it",
+     "section, on Linux\n        run: python", "section, on Linux\n        run: echo python"),
+    ("workflows: the environment section's Linux job goes on after its command failed, and ends green",
+     LINUX_ENVIRONMENT_RUN, "section, on Linux\n        run: |\n          python scripts/tests/mutation-check.py --environment || true\n"),
+    ("workflows: the environment section's Linux job runs under a shell that does not stop at a failure",
+     "section, on Linux\n        run: python", "section, on Linux\n        shell: bash {0}\n        run: python"),
+    ("workflows: the environment section's Linux job is skipped when a condition says so, and a skipped job has passed",
+     LINUX_ENVIRONMENT_JOB, "  linux-environment:\n    if: ${{ github.event_name == 'schedule' }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n"),
+    ("workflows: the environment section's Linux job fails and is reported as passed",
+     LINUX_ENVIRONMENT_JOB, LINUX_ENVIRONMENT_JOB + "    continue-on-error: true\n"),
+    ("workflows: the environment section's Linux job runs the validator with no YAML module installed",
+     "      # As the other jobs install it.\n      - name: Install powershell-yaml\n        shell: pwsh\n"
+     "        run: ./scripts/install-powershell-yaml.ps1\n\n", ""),
+    ("workflows: the environment section's Linux job has no time limit",
+     "  linux-environment:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n", "  linux-environment:\n    runs-on: ubuntu-latest\n"),
     # The files as git checks them out on Windows, with CR LF line ends, are what these legs and the
     # Windows job are for: three checks of the validator were silent on exactly that. The test had the
     # assertion and no mutation behind it until a review took the assertion out and all 782 stayed caught.
@@ -1669,12 +1845,31 @@ for label, old, new in VALIDATE_MUTS:
 def _windows_legs_in_two_parts() -> bool:
     """Both places of the Windows legs changed together, so that the job agrees with itself and
     only the comparison with the Linux legs sees a difference."""
-    return (edit(VALIDATE_YML, WINDOWS_LEGS + "        part: [0, 1, 2]\n", WINDOWS_LEGS + "        part: [0, 1]\n")
-            and edit(VALIDATE_YML, "--validator --part ${{ matrix.part }}/3 ", "--validator --part ${{ matrix.part }}/2 "))
+    return (edit(VALIDATE_YML, WINDOWS_LEGS + "        part: [0, 1, 2, 3]\n", WINDOWS_LEGS + "        part: [0, 1]\n")
+            and edit(VALIDATE_YML, "--powershell --part ${{ matrix.part }}/4 ", "--powershell --part ${{ matrix.part }}/2 "))
 
 
 function_mutation("workflows: the Windows legs run in another number of parts than the Linux legs",
                   _windows_legs_in_two_parts, grader_suite)
+
+# What a job checks out. A checkout handed `ref: main` runs every step of its job on another commit
+# than the one the run was started for, and the job is green whatever the pull request holds. The
+# Windows jobs were held on it; the four Linux jobs that check out were not (a review, 2027-01-01,
+# of the Linux run of the environment section). By pattern: the line above the place is the
+# action's commit, which Dependabot moves.
+CHECKOUT_OF = r"(^  %s:\n(?:    .*\n)+?      - name: Checkout\n        uses: actions/checkout@\S+ # \S+\n)"
+CHECKOUT_MUTS = [
+    ("workflows: the environment section's Linux job checks out another commit than the one its run was started for",
+     CHECKOUT_OF % "linux-environment"),
+    ("workflows: a part of the mutations checks out another commit than the one its run was started for",
+     CHECKOUT_OF % "mutations"),
+    ("workflows: the python job checks out another commit than the one its run was started for",
+     CHECKOUT_OF % "python"),
+    ("workflows: the job that runs the WAF rules checks out another commit than the one its run was started for",
+     CHECKOUT_OF % "waf-engines"),
+]
+for label, pattern in CHECKOUT_MUTS:
+    pattern_mutation(label, VALIDATE_YML, pattern, r"\1        with:\n          ref: main\n", grader_suite)
 
 # A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
 pattern_mutation("workflows: an action is named by its tag again",
@@ -3002,7 +3197,7 @@ def _empty_the_corpus() -> None:
 
 
 def corpus_mutation(label: str, suite) -> None:
-    _register("function", label, lambda: _suite_mutation(label, lambda: (_empty_the_corpus(), True)[1], suite, CORPUS))
+    _register("function", judged_by(suite), label, lambda: _suite_mutation(label, lambda: (_empty_the_corpus(), True)[1], suite, CORPUS))
 
 
 for label, suite in (("corpus: gutted case lists fail the python reader", grader_suite),
@@ -3868,12 +4063,13 @@ def main(arguments: list[str]) -> int:
     reader.add_argument("--environment", action="store_true", help="run the baseline and the environment section only")
     reader.add_argument("--jobs", type=_a_number_of_jobs, default=1, metavar="N",
                         help="run the mutations in N processes; 'auto' for one per core")
-    reader.add_argument("--validator", action="store_true",
-                        help="leave out every mutation but the validator's (section [C]); with --part, those of that part")
+    reader.add_argument("--powershell", action="store_true",
+                        help="leave out every mutation that is not judged by running PowerShell (the validator, and its own "
+                             "suite); with --part, those of that part")
     reader.add_argument("--list", action="store_true", help="print the registered mutations and run nothing")
     reader.add_argument("--worker", type=_a_part, help=argparse.SUPPRESS)
     options = reader.parse_args(arguments)
-    if options.environment and (options.part or options.list or options.worker or options.validator):
+    if options.environment and (options.part or options.list or options.worker or options.powershell):
         reader.error("--environment runs the baseline and section [D] and takes no other choice of what to run")
 
     labels = [mutation.label for mutation in MUTATIONS]
@@ -3885,14 +4081,15 @@ def main(arguments: list[str]) -> int:
 
     (part, parts) = options.part or (0, 1)
     owned = [mutation for mutation in MUTATIONS if part_of(mutation.index, parts) == part]
-    # --validator: the part is made as it always is, by place, and the other kinds are then left
-    # out of it. `among` goes to the count of what ran, which is held against the same places.
-    among = validator_places(MUTATIONS) if options.validator else None
+    # --powershell: the part is made as it always is, by place, and the mutations that PowerShell
+    # does not judge are then left out of it. `among` goes to the count of what ran, which is held
+    # against the same places.
+    among = powershell_places(MUTATIONS) if options.powershell else None
     if among is not None:
         owned = [mutation for mutation in owned if mutation.index in among]
     if options.list:
         for mutation in owned:
-            print(f"{mutation.index}\t{part_of(mutation.index, parts)}/{parts}\t{mutation.section}\t{mutation.kind}\t{mutation.label}")
+            print(f"{mutation.index}\t{part_of(mutation.index, parts)}/{parts}\t{mutation.section}\t{mutation.kind}\t{mutation.judge}\t{mutation.label}")
         return 0
     if options.worker:
         worker(owned, *options.worker)
@@ -3901,20 +4098,17 @@ def main(arguments: list[str]) -> int:
     started = time.time()
     print("=" * 74)
     print("MUTATION CHECK" + (f" - part {part} of {parts}" if options.part else "")
-          + (" - validator mutations only" if options.validator else "")
+          + (" - PowerShell-judged mutations only" if options.powershell else "")
           + (" - environment only" if options.environment else ""))
     print("=" * 74)
     # Which interpreter and how many cores: a verdict that differs between two machines is read
     # against this line first, and the number of processes `--jobs auto` starts is the second.
     print(f"python {sys.version.split()[0]} on {sys.platform}, {os.cpu_count()} core(s) by os.cpu_count()")
     if among is not None:
-        # How many there are and how many are this run's, said before anything runs, and the two
-        # questions the rule that picked them cannot answer for itself. See restriction_problems.
+        # How many there are of each group and how many are this run's, said before anything runs,
+        # and the questions the rule that picked them cannot answer for itself. See restriction_problems.
         owed = share_of(len(MUTATIONS), part, parts, among)
-        chosen = [MUTATIONS[index].kind for index in among]
-        print(f"validator mutations only: {len(among)} of the {len(MUTATIONS)} registered are the validator's "
-              f"({chosen.count('check')} checks, {chosen.count('notice')} freshness notices), and this run owes {len(owed)} of them; "
-              f"the unit mutations of section [B] are left out")
+        print(restriction_statement(MUTATIONS, among, owed))
         refused = restriction_problems(MUTATIONS, among, owed)
         if refused:
             for problem in refused:
@@ -3930,9 +4124,9 @@ def main(arguments: list[str]) -> int:
         if options.jobs > 1:
             print(f"\n{options.jobs} processes, each with its own scratch copy")
         # What a worker must be told to make the same list of its own: the part, and that the
-        # other kinds are left out. One that was not told the second would run every third
-        # mutation of the whole part.
-        passed_on = ([f"--part={part}/{parts}"] if options.part else []) + (["--validator"] if options.validator else [])
+        # mutations PowerShell does not judge are left out. One that was not told the second
+        # would run its share of the whole part.
+        passed_on = ([f"--part={part}/{parts}"] if options.part else []) + (["--powershell"] if options.powershell else [])
         (ran, places) = run_mutations(owned, options.jobs, passed_on)
         # The count, from what ran. See share_problems.
         for problem in share_problems(len(MUTATIONS), part, parts, places, among):
@@ -3958,9 +4152,11 @@ def main(arguments: list[str]) -> int:
         print(f"RESULT: the baseline is green and all {run_counts['environment']} environment cases hold "
               f"(no mutation was run: the {len(MUTATIONS)} registered run in parts)")
     elif among is not None:
-        print(f"RESULT: {f'part {part} of {parts}, ' if options.part else ''}validator mutations only: "
-              f"all {len(ran)} of its mutations caught, of {len(among)} validator mutations among {len(MUTATIONS)} registered "
-              f"({kinds.count('check')} validator checks, {kinds.count('notice')} freshness notices; "
+        judges = [MUTATIONS[index].judge for index in ran]
+        print(f"RESULT: {f'part {part} of {parts}, ' if options.part else ''}PowerShell-judged mutations only: "
+              f"all {len(ran)} of its mutations caught, of {len(among)} PowerShell-judged mutations among {len(MUTATIONS)} registered "
+              f"({kinds.count('check')} validator checks, {kinds.count('notice')} freshness notices, "
+              f"{judges.count('powershell-suite')} of the validator's code by its PowerShell suite; "
               + ("the environment section is not run by a part)" if options.part else f"{run_counts['environment']} environment)"))
     elif options.part:
         print(f"RESULT: part {part} of {parts}: all {len(ran)} of its mutations caught, of {len(MUTATIONS)} registered "
