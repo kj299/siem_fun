@@ -1656,8 +1656,11 @@ that an invented table written there passed both. They now read the source of
 a query inside any bracket, a whole table handed to `materialize` or
 `toscalar`, a `join` or `lookup` operand without brackets, the list after
 `search in` and `find in`, and a table of another workspace; the shared
-corpus has sixteen cases for it. No query in the reference files or the hunts
-names a table the wider reader refuses. Second grading, with no answer
+corpus has eighteen cases for it. Two of those are queries that only an older
+reader can read: the first version of this change hid that reader's breakage,
+so four older mutations no longer failed a test, which CI found and the suites
+did not. No query in the reference files or the hunts names a table the wider
+reader refuses. Second grading, with no answer
 changed: 22 of 22.
 
 Seventeen fixture defects and three skill-content gaps across thirty-nine runs,

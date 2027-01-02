@@ -395,13 +395,14 @@ _KQL_INNER_SOURCE_RE = re.compile(r"[({][ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)[ \t\r
 # The two functions that take a query, given a whole table: `materialize(T)`.
 _KQL_TABULAR_CALL_RE = re.compile(
     r"""\b(?:materialize|toscalar)[ \t\r\n]*\([ \t\r\n(]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(.:\["'])""")
-# What a join or a lookup joins with, in brackets or bare: `| join kind=inner T on Id`.
-# The name must follow a blank or a bracket, or `kind=inner` with no operand gives its last letter up as one.
-_KQL_JOINED_RE = re.compile(r"\|[ \t\r\n]*(?:join|lookup)\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*"
-                            r"[ \t\r\n(]*(?<=[ \t\r\n(])([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
+# What a lookup joins with, in brackets or bare, and what a join does when it has no brackets: `| join kind=inner T on
+# Id`. A join's operand in brackets is read by _join_operands. The name must follow a blank or a bracket, or
+# `kind=inner` with no operand gives its last letter up as one.
+_KQL_OPTIONS = r"(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*"
+_KQL_JOINED_RE = re.compile(r"\|[ \t\r\n]*(?:lookup\b" + _KQL_OPTIONS + r"[ \t\r\n(]*|join\b" + _KQL_OPTIONS +
+                            r"[ \t\r\n]*)(?<=[ \t\r\n(])([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
 # The tables `search in (A, B)` and `find in (A, B)` are told to read.
-_KQL_SEARCHED_RE = re.compile(r"\b(?:search|find)\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*"
-                              r"[ \t\r\n]+in[ \t\r\n]*\(([^()]*)\)")
+_KQL_SEARCHED_RE = re.compile(r"\b(?:search|find)\b" + _KQL_OPTIONS + r"[ \t\r\n]+in[ \t\r\n]*\(([^()]*)\)")
 # A table of another workspace: `workspace("name").T`. The name in quotes is emptied before this is read.
 _KQL_WORKSPACE_RE = re.compile(r"\bworkspace\([^()]*\)[ \t\r\n]*\.[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)")
 # A function's parameter that is itself a table, `(T:(*)) { T | ... }`: a local of that function.

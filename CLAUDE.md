@@ -1011,6 +1011,13 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   change to a fixture's spec alone is re-graded, not re-run, and files under
   `examples/agentic-ai-attacks/` are not hashed by the marker, so asset and
   test fixes need no run.
+- **A reader that covers more can hide that an older one is broken.** When both
+  tools learned to read a table inside another query (2027-01-02), four older
+  mutations stopped failing any test: each broke one reader, and the new one
+  found the same table. CI said so and the suites did not. Give each form one
+  reader where that is possible, give the corpus a case that only the older
+  reader can read where it is not, and run every mutation of the rule, not
+  only the new ones, before pushing a change to either tool.
 - **Every validator mutation runs under both line endings**, normalised
   explicitly rather than inherited from the checkout. Without that the harness
   tests a different thing on each platform: a Linux run only ever exercises LF,

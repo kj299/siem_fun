@@ -571,12 +571,14 @@ $script:kqlJoinRefRegex   = [regex]'(?s)\bjoin\b[^(\r\n]*\([ \t\r\n]*([A-Za-z_][
 $script:kqlInnerSourceRegex = [regex]'[({][ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]*\|'
 # The two functions that take a query, given a whole table: 'materialize(T)'.
 $script:kqlTabularCallRegex = [regex]'\b(?:materialize|toscalar)[ \t\r\n]*\([ \t\r\n(]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(.:\["''])'
-# What a join or a lookup joins with, in brackets or bare.
-# The name must follow a blank or a bracket, or 'kind=inner' with no operand
-# gives its last letter up as one.
-$script:kqlJoinedRegex      = [regex]'\|[ \t\r\n]*(?:join|lookup)\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*[ \t\r\n(]*(?<=[ \t\r\n(])([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])'
+# What a lookup joins with, in brackets or bare, and what a join does when it has
+# no brackets. A join's operand in brackets is read by $kqlJoinRefRegex. The name
+# must follow a blank or a bracket, or 'kind=inner' with no operand gives its
+# last letter up as one.
+$script:kqlOptions          = '(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*'
+$script:kqlJoinedRegex      = [regex]('\|[ \t\r\n]*(?:lookup\b' + $script:kqlOptions + '[ \t\r\n(]*|join\b' + $script:kqlOptions + '[ \t\r\n]*)(?<=[ \t\r\n(])([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])')
 # The tables 'search in (A, B)' and 'find in (A, B)' are told to read.
-$script:kqlSearchedRegex    = [regex]'\b(?:search|find)\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*[ \t\r\n]+in[ \t\r\n]*\(([^()]*)\)'
+$script:kqlSearchedRegex    = [regex]('\b(?:search|find)\b' + $script:kqlOptions + '[ \t\r\n]+in[ \t\r\n]*\(([^()]*)\)')
 # A table of another workspace: 'workspace("name").T'.
 $script:kqlWorkspaceRegex   = [regex]'\bworkspace\([^()]*\)[ \t\r\n]*\.[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)'
 # A function's parameter that is itself a table, '(T:(*)) { T | ... }': a local.

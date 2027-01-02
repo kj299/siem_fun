@@ -200,6 +200,18 @@
       "tables": ["SigninLogs"]
     },
     {
+      "name": "a let bound to a table in brackets, with nothing after it",
+      "why": "No pipe follows the name, so nothing but the reader named here can find it: the reader of a query inside brackets would otherwise hide that this one is broken.",
+      "query": "let recent = (DeviceProcessEvents);\nrecent | take 5",
+      "tables": ["DeviceProcessEvents"]
+    },
+    {
+      "name": "a bare union operand after a query in brackets",
+      "why": "No pipe follows the name, so nothing but the reader named here can find it: the reader of a query inside brackets would otherwise hide that this one is broken.",
+      "query": "union (SigninLogs | take 5), AuditLogs",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
       "name": "a whole table handed to materialize()",
       "query": "let recent = materialize(SigninLogs);\nrecent | take 5",
       "tables": ["SigninLogs"]
