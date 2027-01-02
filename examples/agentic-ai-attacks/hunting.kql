@@ -1591,10 +1591,14 @@ _Im_WebSession(starttime=ago(7d))
 // deprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's
 // and Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and
 // --yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts
-// --dangerously-skip-permissions, so that flag alone does not prove the program is claude. Left out:
-// Gemini's -y and Aider's --yes abbreviation, which other programs take (apt-get -y, --yes); Copilot's
-// bare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on;
-// Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before
+// --dangerously-skip-permissions, so that flag alone does not prove the program is claude. Added
+// 2027-01-02, each read that day in its vendor's reference: Claude Code's
+// --allow-dangerously-skip-permissions, which puts that mode in reach of a session without starting in
+// it and which the flag without "allow" does not match; Codex's --dangerously-bypass-hook-trust, which
+// runs hooks without their recorded trust; and Copilot's --allow-all-urls. Left out: Kiro's -a, short
+// for --trust-all-tools, Gemini's -y and Aider's --yes abbreviation, which other programs take (ls -a,
+// apt-get -y, --yes); Copilot's bare --allow-all, which Deno takes too; Codex's --full-auto, removed,
+// and it kept the sandbox on; Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before
 // running tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE.
 DeviceProcessEvents
 | where TimeGenerated > ago(14d)
@@ -1605,10 +1609,12 @@ DeviceProcessEvents
     cmd contains "--dangerously-bypass-approvals-and-sandbox", "codex with approvals and sandbox bypassed",
     cmd contains "--dangerously-skip-permissions", "claude or grok with permissions skipped",
     cmd contains "--permission-mode bypasspermissions" or cmd contains "--permission-mode=bypasspermissions", "claude in bypassPermissions mode",
+    cmd contains "--allow-dangerously-skip-permissions", "claude with bypassPermissions in reach of the session",
     cmd contains "danger-full-access" or cmd contains "--ask-for-approval never" or cmd contains "--ask-for-approval=never", "codex with its sandbox or approvals off",
     cmd contains "codex" and cmd contains " -a never", "codex with its sandbox or approvals off",
+    cmd contains "--dangerously-bypass-hook-trust", "codex running hooks without their recorded trust",
     cmd contains "--approval-mode yolo" or cmd contains "--approval-mode=yolo", "gemini approving every action",
-    cmd contains "--allow-all-tools" or cmd contains "--allow-all-paths", "copilot with its tool or path checks off",
+    cmd contains "--allow-all-tools" or cmd contains "--allow-all-paths" or cmd contains "--allow-all-urls", "copilot with its tool, path or URL checks off",
     cmd contains "--trust-all-tools", "kiro or q trusting every tool",
     cmd contains "--yes-always", "aider saying yes to everything",
     cmd contains "--always-approve", "grok build approving every tool",

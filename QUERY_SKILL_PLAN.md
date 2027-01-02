@@ -6,7 +6,8 @@ rather than as a roadmap. For what the pack does today, read
 [README.md](README.md); for the rules that keep it correct, read
 [CLAUDE.md](CLAUDE.md). What the model runs found and what checking the
 catalogues against the vendors found follow the plan. No decision is open; the
-scheduled golden run still waits for its `ANTHROPIC_API_KEY` secret.
+scheduled golden run still waits for its `ANTHROPIC_API_KEY` secret (in the
+environment `model`, limited to `main`: see README.md).
 
 ## Goal
 
@@ -217,6 +218,7 @@ siem_fun/
 |   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
+|   |   |-- test_imports.py
 |   |   |-- test_mutation_setups.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py

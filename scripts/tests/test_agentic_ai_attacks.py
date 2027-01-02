@@ -1268,7 +1268,10 @@ class TwinHuntTests(unittest.TestCase):
     def test_the_signals_of_h_agt_067_are_the_same_and_the_base_search_admits_each(self):
         k, s = self.kql["H-AGT-067"], self.spl["H-AGT-067"]
         kql_terms = self._case_terms(k, "cmd", r' contains "([^"]+)"')
-        self.assertEqual(len(kql_terms), 22)
+        self.assertEqual(len(kql_terms), 25)
+        # REGRESSION: Morpheus's own hunt for this (AAH-011) had these three for two weeks before this one did. The first is
+        # not found by the term without "allow": the two dashes stand elsewhere.
+        self.assertLessEqual({"--allow-dangerously-skip-permissions", "--dangerously-bypass-hook-trust", "--allow-all-urls"}, kql_terms)
         self.assertEqual({v.strip("%") for v in self._case_terms(s, "like(cmd", r', "(%[^"%]+%)"\)')}, kql_terms)
         self.assertEqual(set(re.findall(r'cmd contains "[^"]+", "([^"]+)"', k)),
                          set(re.findall(r'like\(cmd, "%[^"%]+%"\), "([^"]+)"', s)))
@@ -1276,7 +1279,7 @@ class TwinHuntTests(unittest.TestCase):
         # term there, a branch joined by "and" needs one of them.
         base = {v.lower() for v in re.findall(r'Processes\.process="\*([^"*]+)\*"', s)}
         branches = re.findall(r'^\s+(cmd contains .*?), "[^"]+",\s*$', k, re.M)
-        self.assertEqual(len(branches), 14)
+        self.assertEqual(len(branches), 16)
         for b in branches:
             terms = {v.lower() for v in re.findall(r'contains "([^"]+)"', b)}
             if " or " in b:

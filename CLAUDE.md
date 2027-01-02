@@ -34,8 +34,10 @@ python -m unittest discover -s splunk-data-dictionary-builder/tests
 python -m unittest discover -s scripts/tests -p "test_*.py"
 
 # The guard against files that make an agent or editor run something unasked
-# (its tests run with the command above)
-python3 scripts/check_agent_startup.py
+# (its tests run with the command above). With -I, as the python job runs it
+# before anything else of the tree: Python then takes no module from a folder
+# of the checkout and no setting of its own from the environment.
+python3 -I scripts/check_agent_startup.py
 
 # Mutation-check every suite (proves the REGRESSION tests and the grader's
 # checks actually catch their bugs). With no argument: every mutation, one
@@ -128,6 +130,8 @@ The branch rule on `main` asks for three checks, `validate`, `python` and
   required check" (read 2027-01-01, not seen on a run here), which is why the
   condition is written out and the results are read in a step.
 - `python` and `waf-engines` (ubuntu-latest), as before, each its own check.
+  The first step of `python` after its checkout is the startup guard, before
+  any code of the tree has run.
 
 What the harness does, and where CI runs it:
 
@@ -198,7 +202,9 @@ hand and succeeded as a whole. The run of a pull request's branch does not start
 it, and it never shows on a pull request; after a push to `main` it starts and
 its job is skipped. (A fork's branch called `main` would pass the branch filter,
 by GitHub's description of it; the job's own condition then skips the job.) It
-runs every fixture against the `ANTHROPIC_API_KEY` repository secret. A full pass
+runs every fixture against the secret `ANTHROPIC_API_KEY`, which belongs in the
+environment `model`, limited to `main` (a secret saved for the whole repository is
+handed to a workflow of any branch). A full pass
 opens a pull request holding the refreshed marker, from the workflow's own
 branch `golden-run/marker`, so a stale NOTICE never has to wait on a person
 running `record_golden_run.py` by hand; a real fixture failure opens an issue
@@ -247,7 +253,21 @@ compares the two lists.
 
   Since 2027-01-01 it works from what may pass, not from what is refused: three
   reviews found some seventy files and permission entries that a list of bad
-  names let through. A file under a folder whose name starts with a dot, or
+  names let through. Outside the dot folders it went on working from such a
+  list for one more day, and a fourth review planted 199 files that an agent,
+  an editor, Python or a tool acts on by its name, one at a time: 179 passed.
+  **So every folder here is closed: a file passes only if
+  [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) lists it
+  for the folder it stands in, under `folders`, and a new file needs its line
+  there in the same pull request.** A line is a file, the files of one kind in
+  one folder (`references/*.md`), or a folder with a slash after it, which has
+  a list of its own. The root and `.github` must be closed and take no line of
+  the second kind: that is where a tool looks for a file by its name. A test
+  fails on a folder with no list of its own and on a line that no file needs,
+  since a line left over from a file that is gone would let another file of
+  that name in with nothing said.
+
+  A file under a folder whose name starts with a dot, or
   whose own name starts with a dot, passes only if the check knows that kind
   of file, it is one of the few names that make nothing run (`.gitignore`,
   `.env.example`), or the allow file lists its digest. An entry that
@@ -261,30 +281,40 @@ compares the two lists.
   `--output=<file>`, that file can be `.git/config`, and the next git command
   runs what the configuration names. This repository pre-approved both, and
   `gh issue *`, until that day. Pre-approve the exact command instead
-  (`git log --oneline -20`). A submodule, a symbolic link under any of these
-  names, a key written twice, a plugin manifest key beyond a description, a
+  (`git log --oneline -20`). A submodule, a symbolic link that the allow file
+  does not list with where it leads (and any link under one of these names), a
+  `CLAUDE.md` below the root (an agent reads it when it opens a file there),
+  characters that do not show in a page or a skill's document (a model reads a
+  sentence written in tag characters, and a reviewer sees nothing), a
+  `.gitattributes` line that folds a file's change out of a diff, a key written
+  twice, a plugin manifest key beyond a description, a
   `CLAUDE.md` or a skill that imports a file from outside the repository or an
   untracked one under a dot (`@.env`), and a document of a skill that writes
   out one of the refused commands are refused too; a document that describes
   an attack is listed under `describes_attacks`.
 
-  Three more kinds of file came out of the third review, and each is a way to
+  Three more kinds of file are each a way to
   replace the check or a command without touching either. **A Python file
   named as a module of the standard library** (`scripts/argparse.py`) is
   imported in place of that module by any script started in its folder, which
   made it this check's own argument reader; the check now takes its folder
   off the import path before it imports anything, and refuses such a file
-  anywhere, with a compiled `.pyc`. A file named as a command (`python.cmd`)
-  is what a Windows shell runs in place of the command. A folder laid out as
-  a git repository (`HEAD`, `objects`, `refs`) has its `config` read by git.
+  anywhere, with a compiled `.pyc`. A file with an ending Windows runs
+  (`python.cmd`, `uv.exe`) is what a shell there runs in place of the command.
+  A file named `HEAD` is what makes a folder a git repository, whose `config`
+  git then reads: the check asked for `objects` and `refs` beside it until
+  2027-01-02, and git takes those from the folder a `commondir` file names.
   A file the check reads for its text is refused when it is a Git LFS pointer
   or not UTF-8: with `CLAUDE.md filter=lfs` in `.gitattributes`, a checkout
   without LFS holds a pointer that says nothing and the same commit with LFS
   holds the file. **Do not name a file here after a standard module, and do
   not put these files under LFS.** The script's docstring lists everything
   refused and, in its last paragraph, what the check does not see.
-  Its test runs with the rest of `scripts/tests`, so CI fails on one. If such
-  a file is ever meant, list it in
+  The `python` job runs it right after the checkout, before anything of the
+  tree, and its test runs with the rest of `scripts/tests`. Until 2027-01-02
+  the test was the only run in CI: it starts Python at the root, where a
+  planted `unittest.py` was imported first, took itself out of the index, and
+  left the check nothing to find. If such a file is ever meant, list it in
   [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) in the
   same pull request, where a reviewer sees it. The check reads the tree; it
   does not stop a push. Only a branch rule requiring a pull request and the
@@ -292,13 +322,26 @@ compares the two lists.
 - **No third-party packages in new code.** New scripts and tests use the
   standard library and this repository's own modules only. A guard against
   planted code must not itself pull code in, and every dependency is a path
-  for someone else's release to run here.
+  for someone else's release to run here. A test reads the imports of every
+  Python file and lists the one exception, the model's client in
+  `scripts/run_golden_prompts.py`.
 - **Every GitHub Action is pinned to a full commit**, with its release in a
   comment (`uses: actions/checkout@<40 hex> # vX.Y.Z`). A tag can be moved to
   other code; a commit cannot. A test in `scripts/tests` fails on any other
   form. To update one, read the commit of the new release's tag at its source
   (`git ls-remote https://github.com/actions/checkout refs/tags/vX.Y.Z`) and
   change the commit and the comment together.
+- **No checkout leaves its token on the disk, and no script holds an
+  expression.** `actions/checkout` writes the job's token into a file for the
+  steps after it unless it is given `persist-credentials: false`, and every
+  checkout here is: the golden run's token can write, and packages from outside
+  run in that job. Its one step that pushes runs `gh auth setup-git` first,
+  which has git ask `gh` for the token in that step's environment. And GitHub
+  writes the value of an expression into a `run:` text before a shell reads it,
+  so text a stranger writes would be commands there: pass every value through
+  the step's `env:` and write `"$NAME"` (`"$env:NAME"` under PowerShell). Tests
+  in `scripts/tests` hold both for every workflow file, and what the golden
+  run's token may do and what starts that workflow.
 - **A workflow installs nothing at "the newest release".** The golden run,
   the job that holds the API key, installs
   [.github/golden-run/requirements.txt](.github/golden-run/requirements.txt):
@@ -1045,7 +1088,8 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
    silently receiving zero checks.
 5. List the skill under `skills` in
    [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json), with
-   every file in it that is not a document (its scripts and tests).
+   every file in it that is not a document (its scripts and tests), and under
+   `folders`: its folder in the root's list, and a list of its own.
 6. Update the layout trees and file lists in [README.md](README.md) and
    [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md).
 7. Add fixtures to [examples/golden-prompts.md](examples/golden-prompts.md).

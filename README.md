@@ -125,6 +125,7 @@ siem_fun/
 |   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
+|   |   |-- test_imports.py
 |   |   |-- test_mutation_setups.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
@@ -333,7 +334,7 @@ platforms this pack ships.
 | `risk_score` | For a Splunk rule: the score it writes to the risk index; empty where the search works the score out. |
 | `waf_engines` | For a WAF rule: the engines that carry it. |
 | `waf_where`, `waf_threshold`, `evidence`, `false_positive_risk` | For a WAF rule: which part of the request it reads, its starting threshold, the reporting behind it, and what it can catch by mistake. |
-| `severity`, `atlas`, `owasp_llm`, `triage`, `grading` | For an agent hunt: its default severity, its OWASP Top 10 for LLM Applications mapping and the triage steps for what it finds, and, where the hunt has them, its MITRE ATLAS mapping and how a finding's severity is set. `false_positive_risk` holds its known benign causes. A Sentinel rule's severity is in `severity` too. |
+| `severity`, `atlas`, `owasp_llm`, `triage`, `grading` | For an agent hunt: its default severity, its OWASP Top 10 for LLM Applications mapping (the 2025 list; each entry carries the year, because the 2026 list gives the same numbers to other entries) and the triage steps for what it finds, and, where the hunt has them, its MITRE ATLAS mapping and how a finding's severity is set. `false_positive_risk` holds its known benign causes. A Sentinel rule's severity is in `severity` too. |
 | `source_files` | Where the behavior lives, for the full context: a file in this repository, or for an agent hunt the snapshot and Morpheus's catalog at the commit it was taken from. |
 
 ### Porting the behaviors to a new environment
@@ -406,7 +407,10 @@ when they fall behind. The agent hunts come from
 [morpheus-agent-hunts.json](examples/agentic-ai-attacks/morpheus-agent-hunts.json),
 a snapshot of Morpheus's catalog that names the Morpheus commit it was taken
 from; the JSON's `morpheus` field carries that commit to whoever downloads
-the list. When Morpheus's hunts change, take a new snapshot from a Morpheus
+the list. The text of those records (`AAH-`) is from
+[kj299/Morpheus](https://github.com/kj299/Morpheus), which is under the
+[Apache License 2.0](https://github.com/kj299/Morpheus/blob/main/LICENSE).
+When Morpheus's hunts change, take a new snapshot from a Morpheus
 checkout with `--refresh-morpheus`, which runs that checkout's own `hunt.py`
 and then rewrites both files; with `MORPHEUS_DIR` set to the checkout, the
 tests also fail while the snapshot differs from it. A workflow,
@@ -862,10 +866,12 @@ Run the golden prompts against a model and grade the answers. `validate`,
 `python` and `waf-engines`, the checks every pull request has to pass, cannot
 run this: a pull_request or a push holds no model credential. A separate
 workflow, `golden-run`, runs it after each scheduled (or manually dispatched)
-validate run on `main` that passed, with a repository secret instead, opening
+validate run on `main` that passed, with a saved secret instead, opening
 a pull request with the refreshed marker on a full pass or an issue on a real
 failure. It needs two things from the repository's owner first: the secret
-`ANTHROPIC_API_KEY`, without which the job fails and files no issue, and the
+`ANTHROPIC_API_KEY`, without which the job fails and files no issue (Settings,
+Environments: make `model`, allow only the branch `main` to use it, and add the
+secret there; saved for the whole repository it is handed to any branch), and the
 setting "Allow GitHub Actions to create and approve pull requests". GitHub then
 holds that pull request's checks until a person approves them. Run
 it locally too after changing a `SKILL.md` or reference file rather than
@@ -979,15 +985,15 @@ To report a security problem without making it public, see [SECURITY.md](SECURIT
 
 This public repo has GitHub secret scanning, push protection, Dependabot alerts, and Dependabot security updates enabled. Local secret-like files are ignored by `.gitignore`; use `.env.example` as the documented template and keep real credentials in `.env`. Every GitHub Action is pinned to a commit, and the golden run's packages to versions and digests; [.github/dependabot.yml](.github/dependabot.yml) proposes updates once a release is seven days old.
 
-A repository can carry files that an AI agent or an editor acts on as soon as the folder is opened: a session-start hook in agent settings, a task that runs when the folder opens, a rule file the model reads before every request, an MCP server it launches. The "AI Hulud" campaign committed exactly these to victims' repositories with stolen tokens, and the skills.sh campaign did the same through skills that told the agent to run a script they shipped. [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every tracked file and fails on them, and its test runs in CI with the rest of `scripts/tests`. It uses the standard library only. Run it yourself after a pull, before opening the folder with an agent:
+A repository can carry files that an AI agent or an editor acts on as soon as the folder is opened: a session-start hook in agent settings, a task that runs when the folder opens, a rule file the model reads before every request, an MCP server it launches. The "AI Hulud" campaign committed exactly these to victims' repositories with stolen tokens, and the skills.sh campaign did the same through skills that told the agent to run a script they shipped. [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every tracked file and fails on them, and CI runs it before anything else of the tree. It uses the standard library only. Run it yourself after a pull, before opening the folder with an agent:
 
 ```bash
-python3 scripts/check_agent_startup.py
+python3 -I scripts/check_agent_startup.py
 ```
 
-It works from what may pass, not from a list of bad names. A file in a folder whose name starts with a dot, or whose own name does, must be a kind the check knows (agent settings, a task file, an MCP file), one of the few names that make nothing run (`.gitignore`, `.env.example`), or listed by digest in [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json). A command that agent settings pre-approve must be listed there too, and some are refused even when listed: a shell or an interpreter with anything after it, a `git push`, a `gh` command that can post, every tool of an MCP server, and a git command that can write a file. `git log *` and `git diff *` are of that last kind: both take `--output=<file>`, and written to `.git/config` that file names a command the next `git status` runs. Pre-approve the exact command instead. If you add a skill, or a script to one, list it in the same file in the same pull request, or the check fails.
+It works from what may pass, not from a list of bad names. [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) says what may stand in each folder, and a file that is not listed there fails the check whatever it is called, so **a pull request that adds a file adds its line there**. On top of that, a file in a folder whose name starts with a dot, or whose own name does, must be a kind the check knows (agent settings, a task file, an MCP file), one of the few names that make nothing run (`.gitignore`, `.env.example`), or listed by digest in the same file. A command that agent settings pre-approve must be listed there too, and some are refused even when listed: a shell or an interpreter with anything after it, a `git push`, a `gh` command that can post, every tool of an MCP server, and a git command that can write a file. `git log *` and `git diff *` are of that last kind: both take `--output=<file>`, and written to `.git/config` that file names a command the next `git status` runs. Pre-approve the exact command instead. If you add a skill, or a script to one, list it in the same file in the same pull request, or the check fails.
 
-It also refuses a few kinds of file that replace a command or the check itself without touching either: a Python file named as a module of the standard library (`scripts/argparse.py` would be imported in place of the module by any script started in that folder), a compiled `.pyc`, a file named as a command (`python.cmd`), a folder laid out as a git repository, and a `CLAUDE.md` or skill file that is a Git LFS pointer or not UTF-8, since what an agent reads could then differ from what was checked. A `CLAUDE.md` or a skill may not import (`@path`) a file from outside the repository, through a link, or an untracked one under a dot such as `.env`. The script's opening comment lists everything refused and what the check does not see.
+It also refuses a few kinds of file that replace a command or the check itself without touching either: a Python file named as a module of the standard library (`scripts/argparse.py` would be imported in place of the module by any script started in that folder), a compiled `.pyc`, a file with an ending Windows runs (`python.cmd`), a file named `HEAD`, which makes its folder a git repository, and a `CLAUDE.md` or skill file that is a Git LFS pointer or not UTF-8, since what an agent reads could then differ from what was checked. A `CLAUDE.md` or a skill may not import (`@path`) a file from outside the repository, through a link, or an untracked one under a dot such as `.env`. A `CLAUDE.md` below the root, a link that is not listed with where it leads, and characters that do not show in a page are refused as well. The script's opening comment lists everything refused and what the check does not see.
 
 The check reads the tree it is run on; it does not stop a push. A branch rule does that: `main` here takes changes only through a pull request that passes `validate`, `python` and `waf-engines`. A copy of this repository needs its own rule.
 
@@ -1153,8 +1159,9 @@ To get the best results with either model:
 - [scripts/tests/test_grade_golden_output.py](scripts/tests/test_grade_golden_output.py): unit tests for the grader and the runner's request shape, the model call stubbed
 - [scripts/tests/test_addon_catalogue.py](scripts/tests/test_addon_catalogue.py): holds the add-on folder names in the skills to the ones read on Splunkbase, and a link to docs.splunk.com, which serves no page any more, to saying where the page was read
 - [scripts/record_golden_run.py](scripts/record_golden_run.py): writes [examples/golden-run.json](examples/golden-run.json), a content hash of every file the model run depends on, taken at the moment of the run; the validator compares it to the tree and prints a NOTICE naming what changed since; `--result` must record every fixture passing, so a partial or failing run cannot silence the notice
+- [scripts/tests/test_imports.py](scripts/tests/test_imports.py): fails on a Python file that imports a third-party package, other than the model's client in the golden run
 - [scripts/tests/test_record_golden_run.py](scripts/tests/test_record_golden_run.py): unit tests for the marker: line endings do not change the hash, the watched set is a rule rather than a list, and only a run of every fixture with every fixture passing is recorded, by the runner or by hand; also reads the workflows as text: actions and packages pinned, Dependabot's waiting period, no push to `main`, the parts the mutations run in and the jobs the `validate` check stands for
-- [scripts/check_agent_startup.py](scripts/check_agent_startup.py): fails on a tracked file that makes an agent or editor run something unasked; [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) lists the skills and scripts it lets through
+- [scripts/check_agent_startup.py](scripts/check_agent_startup.py): fails on a tracked file that makes an agent or editor run something unasked; [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) lists what may stand in each folder, so a new file needs its line there
 - [scripts/tests/test_check_agent_startup.py](scripts/tests/test_check_agent_startup.py): plants each kind of file that guard refuses, and runs the guard over this repository
 - [scripts/tests/test_waf_engines.py](scripts/tests/test_waf_engines.py): runs the WAF rules, in Apache and nginx with ModSecurity where they are installed and through stand-ins for the F5 iRule and the Akamai file
 - [scripts/validate-skill-pack.ps1](scripts/validate-skill-pack.ps1): local validation for metadata, links, helpers, and encoding

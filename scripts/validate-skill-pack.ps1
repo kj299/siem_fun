@@ -1179,6 +1179,7 @@ $requiredFiles = @(
     "scripts/tests/test_export_behaviors.py",
     "scripts/tests/test_grade_golden_output.py",
     "scripts/tests/test_addon_catalogue.py",
+    "scripts/tests/test_imports.py",
     # The cases both this validator and the grader are checked against. Losing
     # it would leave two implementations of one rule set with nothing comparing
     # them, which is the state that let three rules drift at once.

@@ -69,6 +69,13 @@ MORPHEUS_CATALOG_URL = ("https://github.com/kj299/Morpheus/blob/{commit}/"
                         ".claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md")
 MORPHEUS_HUNT_KEYS = ("id", "title", "hypothesis", "data", "atlas", "attack", "owasp", "severity", "triage",
                       "false_positives", "grading")
+# OWASP's Top 10 for LLM Applications of 2025 (genai.owasp.org/llm-top-10, read 2027-01-02), which the agent hunts
+# are mapped to. The 2026 list gives the same numbers to other entries: LLM06 is Excessive Agency here and Unbounded
+# Consumption there. So every entry is written out with its year, as OWASP writes it.
+OWASP_2025 = {"LLM01": "Prompt Injection", "LLM02": "Sensitive Information Disclosure", "LLM03": "Supply Chain",
+              "LLM04": "Data and Model Poisoning", "LLM05": "Improper Output Handling", "LLM06": "Excessive Agency",
+              "LLM07": "System Prompt Leakage", "LLM08": "Vector and Embedding Weaknesses", "LLM09": "Misinformation",
+              "LLM10": "Unbounded Consumption"}
 OUT_CSV = f"{ASSETS}/behaviors.csv"
 OUT_JSON = f"{ASSETS}/behaviors.json"
 
@@ -181,7 +188,8 @@ NOTES = [
     "logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines "
     "in its telemetry schema, the session logs Claude Code and Codex CLI keep, and Microsoft Defender XDR or "
     "Elastic Common Schema exports; elsewhere, rebuild each from its description (the hypothesis), data_sources and "
-    "grading. They are taken from the Morpheus commit named in the catalogue's morpheus field.",
+    "grading. They are taken from the Morpheus commit named in the catalogue's morpheus field, and their text is "
+    "Morpheus's, under the Apache License 2.0.",
     "A WAF rule is described here, not shipped: the rule itself is in the engine files under "
     "examples/agentic-ai-attacks/waf/ named in waf_engines. Run it log-only for a week before it denies.",
 ]
@@ -483,6 +491,18 @@ def morpheus_from_checkout(path):
     return text
 
 
+def owasp_entry(entry):
+    """An OWASP entry with the year of its list: `LLM06:2025 Excessive Agency`. One that carries its year stays as
+    it is. One that does not gets 2025 only where its number and its name are that list's own."""
+    if re.fullmatch(r"LLM\d\d:20\d\d \S.*", entry):
+        return entry
+    number, _, name = entry.partition(" ")
+    if OWASP_2025.get(number) != name:
+        raise ExportError(f"{MORPHEUS_SNAPSHOT}: {entry!r} names no year and is not an entry of OWASP's 2025 list, "
+                          "so a reader cannot tell which list it is from")
+    return f"{number}:2025 {name}"
+
+
 def _read(repo, rel):
     return (repo / rel).read_text(encoding="ascii")
 
@@ -596,7 +616,8 @@ def build(repo=REPO, kinds=None):
                 "data_sources": _unique(AGENT_TELEMETRY[t] for t in hunt["data"]),
                 "source_files": [MORPHEUS_SNAPSHOT, morpheus_source["catalog"]],
                 "agent_hunt": {k: hunt[k] for k in ("severity", "data", "atlas", "attack", "owasp", "triage",
-                                                    "false_positives", "grading")},
+                                                    "false_positives", "grading")}
+                              | {"owasp": [owasp_entry(entry) for entry in hunt["owasp"]]},
             })
     for r in records:
         if r["kind"] == "agent_hunt":

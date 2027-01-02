@@ -436,7 +436,7 @@ class HarnessTests(unittest.TestCase):
     def _parts_in_ci(self):
         """The number of parts CI runs the mutations in: once whole, on Linux, and once more with the
         mutations PowerShell judges alone, on Windows. Both name the same number."""
-        found = re.findall(r"mutation-check\.py( --\w+)? --part \S+ \S+ \S+/(\d+) ", (ROOT / ".github" / "workflows" / "validate.yml").read_text())
+        found = re.findall(r'mutation-check\.py( --\w+)? --part "\$(?:env:)?PART/(\d+)" ', (ROOT / ".github" / "workflows" / "validate.yml").read_text())
         self.assertEqual(sorted(restricted for (restricted, _) in found), ["", " --powershell"],
                          "validate.yml runs the harness in parts in two places, one of them restricted")
         self.assertEqual(len({parts for (_, parts) in found}), 1, found)

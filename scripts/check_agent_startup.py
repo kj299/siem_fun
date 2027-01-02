@@ -14,8 +14,17 @@ package named differently from one copy to the next.
 
 It uses the standard library only, on purpose: a guard against planted code must not itself pull code in.
 
+Two kinds of rule do that. The first says what may be here: the allow file lists what may stand at the root of the
+repository, in `.github` and in every other folder it closes, and a file that is not listed is refused whatever it is
+called. The second knows names and shapes, and refuses them wherever they stand, listed in a folder or not.
+
 What is refused:
 
+- a file in a folder the allow file closes, under `folders`, that it does not list there. The root and `.github` must
+  be closed, and each file in them listed by its name, because that is where most tools look for a file by its name
+  and no list of such names is complete: the instruction file of an agent nobody here has heard of, a `yaml.py`
+  beside a workflow step that imports `yaml`, a `package.json`, a new workflow. A repository closes the other folders
+  it starts something in, such as the one its scripts lie in, where `httpx.py` is the library to a script beside it;
 - agent settings (`.claude/settings.json`, `.claude/settings.local.json`, `.gemini/settings.json`) holding
   anything but a permission list, which includes every hook;
 - a permission entry the allow file does not list for that settings file, and, listed or not, one that allows any
@@ -35,13 +44,20 @@ What is refused:
   it is written. A name this check reads clears a file only where that kind of file belongs: `.claude/agents/
   CLAUDE.md` is a subagent, whatever it is called;
 - a file whose own name starts with a dot, other than the few known to make nothing run (`.gitignore`,
-  `.gitattributes`, `.env.example` and the rest of `PLAIN_DOT`): `.envrc`, `.lsp.json`, `.pre-commit-config.yaml`
-  and `.npmrc` are each acted on by a tool because of what they are called;
+  `.env.example` and the rest of `PLAIN_DOT`): `.envrc`, `.lsp.json`, `.pre-commit-config.yaml` and `.npmrc` are
+  each acted on by a tool because of what they are called; and a `.gitattributes` with an attribute beyond line
+  ends, archives and Git LFS, since others fold a file's change away where a reviewer reads it;
+- a `CLAUDE.md` below the root, which an agent reads when it opens a file in that folder, and a `CLAUDE.local.md`,
+  which is a reader's own and not for a commit, unless the allow file lists its digest;
 - a file without a dot that an agent, an editor or Python acts on by its name (`opencode.json`, a
   `.code-workspace`, `sitecustomize.py`); a Python file named as a module of the standard library, which is
-  imported in place of it by a script started in its folder, and a compiled Python file; a file named as a
-  command (`python.cmd`), which a shell on Windows runs in place of the command; and a folder laid out as a git
-  repository, whose `config` git reads when run there;
+  imported in place of it by a script started in its folder, and a compiled Python file; a file with an ending
+  that Windows runs (`uv.exe`, `git.cmd`), which a shell there runs in place of the command; and a file named
+  `HEAD`, which is what makes a folder a git repository, whose `config` git then reads when run there;
+- a symbolic link that the allow file does not list, under `links`, with where it leads;
+- characters that do not show (zero-width, direction, tag and control characters, variation selectors) in a page
+  (`.md`, `.txt`, `.rst`), in a document of a listed skill and in a file either imports: a model reads them, and a
+  reviewer sees a line that looks unchanged;
 - a submodule, since only its pointer is tracked, and a Windows short name (`CLAUDE~1`), which can stand for an
   agent's folder on a disk that keeps short names; names are compared as a disk that folds them would, without
   letter case (by the table of capitals, so the long s is S), trailing dots or the characters HFS+ ignores;
@@ -55,7 +71,8 @@ What is refused:
 - the same commands in any other document of a listed skill, whatever its kind, and in any of these a command
   that has a runtime run a document (`python3 notes.txt`): a script passes for a document by its name alone;
 - any of those files that is not the text an agent would be given: a Git LFS pointer, which stands for the file
-  only where LFS is not installed, and text that is not UTF-8;
+  only where LFS is not installed, and text that is not UTF-8. Of any other page too, since a diff shows it as a
+  binary file, but for the pointer;
 - a `CLAUDE.md` or a skill that imports a file from outside the repository, a file under a dot that nobody
   tracks (`@.env`), or a file through a symbolic link: each brings a file of the reader's own into the session.
   An import is read wherever it stands, inside code too;
@@ -72,21 +89,30 @@ What is refused:
 - `.github/setup.js`, the script the campaign's files ran;
 - any of the above that is a symbolic link or cannot be read, since it cannot be cleared.
 
-What it does not see, so that nobody takes a pass for more than it is: an instruction file, outside a dot folder,
-of an agent whose file names this check has not been told; a command in a document other than the shapes named
-above (`npm run setup`, a download piped to a shell); a build file that a tool acts on when somebody runs the tool
-(`Makefile`, `conftest.py`); and a workflow, which is read by whoever reviews workflows.
+What it does not see, so that nobody takes a pass for more than it is: a change to a file that the allow file lists
+by its name and not by its digest (a workflow, a script, the `CLAUDE.md` at the root), which is for a reviewer to
+read; in a folder that is closed by kind of file (`docs/*.md`) or not at all, an instruction file of an agent whose
+file names this check has not been told, and a file that a tool started there acts on (`conftest.py`); and a command
+in a document other than the shapes named above (`npm run setup`, a download piped to a shell).
 
-A file the allow file lists under `files` by its SHA-256 passes whatever it holds. The digest is taken over the
-file with CRLF line ends folded to LF, so one digest holds for a Linux and a Windows checkout.
+A file the allow file lists under `files` by its SHA-256 passes whatever it holds; where its folder is closed, it is
+listed there too. The digest is taken over the file with CRLF line ends folded to LF, so one digest holds for a Linux
+and a Windows checkout.
 
-The allow file lists a skill under `skills` as its folder and the files in it that are not documents. It lists those
-files by name and not by content, so a change to a listed script is for a reviewer to read, as any code change is.
-It lists the entries a settings file may pre-approve under `permissions`, by the file's path, a submodule under
-`submodules`, and under `describes_attacks` a document of a listed skill that writes such commands out to describe
-them. A key it does not know, or one of the wrong kind, is a problem of its own. A list of what may pass is the
-only complete one: three reviews found some seventy entries and files that a list of what is refused let through
-(2027-01-01), so the shapes refused above are a second check on what is listed, not the first.
+The allow file lists what may stand in a folder under `folders`, by the folder's path (the root's is empty). An entry
+is a file, by its path from there; the files of one kind in a folder (`docs/*.md`, which is no file of a folder below
+it, and which the root and `.github` may not use); or a folder with a slash after it, for all that is in it, which a
+list of its own can close in turn. It lists a symbolic link under `links` with where it leads, a submodule under
+`submodules`, the entries a settings file may pre-approve under `permissions`, by the file's path, and a skill under
+`skills` as its folder and the files in it that are not documents. It lists those files by name and not by content, so
+a change to a listed script is for a reviewer to read, as any code change is. Under `describes_attacks` stands a
+document of a listed skill that writes such commands out to describe them. A key it does not know, or one of the wrong
+kind, is a problem of its own.
+
+A list of what may pass is the only complete one. Three reviews found some seventy entries and files that a list of
+what is refused let through (2027-01-01). Outside the dot folders this check went on working from such a list, and a
+fourth planted 199 carriers, most of them there, one at a time: 179 passed (2027-01-02). So the names and shapes
+refused above are a second check on what is listed, not the first.
 
 The check proves what is in the tree it is run on. It does not stop a push: only a branch rule that requires a
 pull request and this check does that.
@@ -131,17 +157,33 @@ STANDARD_MODULES = frozenset(getattr(sys, "stdlib_module_names", None) or """
     re shlex shutil signal site stat string struct subprocess tempfile textwrap threading time traceback types
     typing unittest urllib uuid warnings zipfile""".split()) - {"__main__"}
 PYTHON_FILE = re.compile(r"(?:^|/)([^/.]+)(?:\.[^/]*)?\.(?:py[cdow]?|so)$")
-PYTHON_PACKAGE = re.compile(r"(?:^|/)([^/.]+)/__init__\.py[cw]?$")
+PYTHON_PACKAGE = re.compile(r"(?:^|/)([^/.]+)/__init__(?:\.[^/]*)?\.(?:py[cdow]?|so)$")
 COMPILED = re.compile(r"(?:^|/)__pycache__/|\.py[co]$")
 # A shell on Windows looks in the folder it is started in before the search path, so `python.cmd` at the root is
-# what `python` runs there.
-COMMAND_FILE = re.compile(r"(?:^|/)(?:python[0-9.]*|py|pip[0-9.]*|git|gh|node|npm|npx|pwsh|powershell|bash|sh|cmd|curl|"
-                          r"pytest)\.(?:cmd|bat|com|exe|ps1)$")
-# git takes a folder with a HEAD, an objects folder and a refs folder for a repository and reads that folder's
-# `config`, whose `core.fsmonitor` and the like name a command that the next git command there runs.
-GIT_LAYOUT = re.compile(r"^(.*?/)?(?:head|objects/.+|refs/.+)$")
+# what `python` runs there, and `uv.exe` what `uv` does. Which commands a reader types is not known, so the ending
+# decides. A PowerShell script is refused under a command's name only.
+COMMAND_FILE = re.compile(r"\.(?:cmd|bat|com|exe|scr|pif|cpl|vbs|vbe|jse|wsf|wsh|msc|hta|lnk|url|dll)$|"
+                          r"(?:^|/)(?:python[0-9.]*|py|pip[0-9.]*|git|gh|node|npm|npx|pwsh|powershell|bash|sh|cmd|curl|"
+                          r"pytest)\.ps1$|(?:^|/)(?:autorun\.inf|desktop\.ini)$")
+# git takes a folder for a repository by the HEAD in it and reads a `config`, whose `core.fsmonitor` and the like
+# name a command that the next git command there runs. The rest need not stand beside it: `objects` and `refs` may
+# be files or links, and `commondir` names another folder that holds them and the config. HEAD is always there.
+GIT_LAYOUT = re.compile(r"(?:^|/)head$")
 INSTRUCTIONS = re.compile(r"(?:^|/)(?:skill\.md|claude(?:\.local)?\.md)$")
+# An agent reads the CLAUDE.md of a folder when it opens a file there, and CLAUDE.local.md is a reader's own file,
+# which is not tracked. Only the one at the root passes by what it says.
+NESTED = re.compile(r"/claude\.md$|(?:^|/)claude\.local\.md$")
+# Characters that do not show and that a model reads: the tag characters spell out a sentence nobody sees, and the
+# variation selectors can carry any bytes. These are the ones Unicode tells a program to show nothing for, and the
+# control characters a terminal acts on. U+FE0F makes an emoji of the sign before it, and passes there only.
+HIDDEN = re.compile("[\x01-\x08\x0b\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f"
+                    "\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0e\ufeff\uffa0\ufff0-\ufffb"
+                    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]|"
+                    "(?<![^\\w\\s\ufe0f])(?<![0-9\u2139])\ufe0f")
+# What is written to be read: an agent at work in a repository opens its pages as well as its own instructions.
+PROSE = re.compile(r"\.(?:md|markdown|mdx|rst|txt)$")
 MODULES = re.compile(r"^(?:.*?/)?node_modules(?=/)")
+ATTRIBUTES = re.compile(r"(?:^|/)\.gitattributes$")
 MCP = re.compile(r"(?:^|/)(?:\.mcp\.json|\.(?:cursor|vscode)/mcp\.json|claude_desktop_config\.json|"
                  r"\.claude-plugin/plugin\.json)$")
 PLUGIN_HOOKS = re.compile(r"(?:^|/)hooks/hooks\.json$")
@@ -154,6 +196,10 @@ AGENT_FOLDER = r"\.(?:agents|claude|codex|cursor|gemini|opencode|windsurf)/"
 # PLAIN_DOT make nothing run. `.github` holds workflows and much else, so only its agent folders are read that way.
 PLAIN_DOT = frozenset([".gitignore", ".gitattributes", ".gitkeep", ".keep", ".env.example", ".editorconfig",
                        ".dockerignore", ".gitleaks.toml", ".mailmap", ".nojekyll"])
+# What an attribute of a file may say without listing: how its lines end, whether it goes into an archive, and that
+# Git LFS holds it. `-diff`, `binary` and `linguist-generated` fold a file's changes away on GitHub, and `filter`,
+# `diff` and `merge` name a command of the reader's own configuration.
+KNOWN_ATTRIBUTE = re.compile(r"-?text|text=auto|eol=(?:lf|crlf)|export-(?:ignore|subst)|(?:filter|diff|merge)=lfs")
 GITHUB_PARTS = re.compile(r"^(?:agents|chatmodes|copilot|extensions|hooks|instructions|prompts|skills)(?:/|$)|"
                           r"^(?:lsp|mcp)\.json$")
 # Where a file this check knows how to read belongs. Under its name anywhere else in a dot folder it is one more
@@ -207,7 +253,11 @@ TOLD_TO_RUN = (("a script from an agent's folder",
                            r"|" + DOCUMENT_NAME + r"[ \t]*\|[ \t]*" + RUNTIME)))
 
 SERVER_KEYS = ("mcpServers", "servers", "mcp_servers", "context_servers")
-ALLOW_KEYS = frozenset(["files", "mcp_servers", "permissions", "submodules", "describes_attacks", "skills"])
+ALLOW_KEYS = frozenset(["files", "mcp_servers", "permissions", "submodules", "describes_attacks", "skills", "folders",
+                        "links"])
+# The folders whose content an allow file must name: most tools look for their files at the root of a repository,
+# and GitHub and its agent under .github. Others can be named beside them, such as a folder scripts are started in.
+CLOSED_FOLDERS = ("", ".github")
 SETTINGS_KEYS = frozenset(["$schema", "permissions"])
 PERMISSION_KEYS = frozenset(["allow", "deny", "ask"])
 ANY_COMMAND = re.compile(r"^(?:\*|(?:bash|powershell|shell|exec|terminal)(?:\(\s*\*?\s*\))?)$", re.I)
@@ -605,6 +655,14 @@ def _told(text):
     return found
 
 
+def _hidden(text):
+    """The characters of a document that do not show, as one problem, or none."""
+    found = sorted({"U+%04X" % ord(character) for character in HIDDEN.findall(LINE_END.sub("\n", text))})
+
+    return ["holds characters that do not show (%s), which a model reads and a reviewer does not see" %
+            ", ".join(found[:5])] if found else []
+
+
 def _imports(text):
     """The paths a CLAUDE.md pulls in with `@path`, wherever in the file they stand.
 
@@ -668,6 +726,71 @@ def _skill_problems(names, listed):
     return found
 
 
+def _stands(inside, entry):
+    """Whether one entry of a folder's list lets the file at `inside`, its path from that folder, stand there."""
+    if (entry.endswith("/")):
+        return inside.startswith(entry)
+
+    (head, star, tail) = entry.partition("*")
+
+    if (star):
+        between = inside[len(head):len(inside) - len(tail)]
+
+        return inside == head + between + tail and "/" not in between
+
+    return inside == entry
+
+
+def _folder_problems(names, folders):
+    """Each file in a folder the allow file closes that no entry of that folder's list lets stand there.
+
+    An entry is a file, by its path from the folder; the files of one kind in a folder (`docs/*.md`), where the star
+    stands for anything but a slash; or a folder with a slash after it, which stands for all that is in it. So
+    `scripts/` in the root's list clears that folder there and says nothing of its files, which a list for `scripts`
+    names in turn.
+    """
+    found = []
+
+    for (folder, entries_there) in sorted(folders.items()):
+        base = folder + "/" if folder else ""
+        listed = [str(entry) for entry in (entries_there if isinstance(entries_there, list) else [])]
+
+        if (not isinstance(entries_there, list)):
+            found.append((ALLOW_FILE, "holds what may stand in %r as something other than a list, so nothing may" % folder))
+
+        for name in names:
+            # Where a disk folds names, `Scripts/yaml.py` lands in `scripts`, and is none of the files listed there.
+            if (not _normal(name).startswith(_normal(base))):
+                continue
+
+            inside = "/".join(name.split("/")[base.count("/"):])
+
+            if (not name.startswith(base) or not any(_stands(inside, entry) for entry in listed)):
+                found.append((name, "stands in %s, where %s does not list it" % (folder or "the root of the repository",
+                                                                                 ALLOW_FILE)))
+
+    return found
+
+
+def _closed_problems(allow):
+    """What an allow file fails to say about the folders that must be closed: the root and `.github`."""
+    folders = allow.get("folders") if isinstance(allow, dict) else None
+    found = []
+
+    for folder in CLOSED_FOLDERS:
+        entries_there = folders.get(folder) if isinstance(folders, dict) else None
+        where = folder or "the root of the repository"
+
+        if (not isinstance(entries_there, list)):
+            found.append("%s: does not say under 'folders' what may stand in %s" % (ALLOW_FILE, where))
+        elif (any("*" in str(entry) for entry in entries_there)):
+            # `*.md` here would let in the instruction file of every agent there is, and `workflows/*` every workflow.
+            found.append("%s: lists a kind of file for %s, where the name decides what a tool does with one" %
+                         (ALLOW_FILE, where))
+
+    return found
+
+
 def _read(root, name):
     """The bytes of a tracked file, or None where it cannot be read."""
     try:
@@ -675,6 +798,32 @@ def _read(root, name):
             return handle.read()
     except OSError:
         return None
+
+
+def _target(path):
+    """Where the symbolic link at `path` leads. On a checkout without links it is a file that holds the same words."""
+    try:
+        return os.readlink(path).replace(os.sep, "/")
+    except (OSError, ValueError):
+        try:
+            with open(path, encoding="utf-8", errors="backslashreplace") as handle:
+                return handle.read(4096)
+        except OSError:
+            return None
+
+
+def _attribute_problems(text):
+    """Each attribute of a `.gitattributes` beyond the ones that say how a file's lines end and what LFS holds."""
+    found = set()
+
+    for line in text.splitlines():
+        words = line.split()
+
+        if (words and not words[0].startswith("#")):
+            found.update(word for word in words[1:] if not KNOWN_ATTRIBUTE.fullmatch(word))
+
+    return ["sets the attribute %s, which can keep a change out of the diff a reviewer reads or hand a file to a "
+            "command" % json.dumps(word) for word in sorted(found)]
 
 
 def _not_text(data):
@@ -738,6 +887,7 @@ def check(root, allow=None):
     allowed_entries = {str(key).lower(): value for (key, value) in part("permissions", dict).items()
                        if isinstance(value, list)}
     allowed_modules = {str(name).lower() for name in part("submodules", list)}
+    allowed_links = part("links", dict)
     # Documents of a listed skill that write such commands out because they describe an attack. They are listed by
     # name, as a skill's scripts are, so a change to one is for a reviewer to read.
     describing = {str(name).lower() for name in part("describes_attacks", list)}
@@ -746,7 +896,7 @@ def check(root, allow=None):
     names = [name for (_, name) in listed]
     skills = part("skills", dict)
 
-    for (name, what) in _skill_problems(names, skills):
+    for (name, what) in _skill_problems(names, skills) + _folder_problems(names, part("folders", dict)):
         bad(name, what)
 
     # As many parts of the name as the folded match holds: folding can shorten a part.
@@ -761,18 +911,10 @@ def check(root, allow=None):
     # A plugin is the folder that holds `.claude-plugin/plugin.json`; what it ships is read from fixed places in it.
     plugins = sorted({_normal(name)[:-len(".claude-plugin/plugin.json")] for name in names if PLUGIN.search(_normal(name))})
     imports = []
-    # A folder laid out as a git repository: a HEAD, and something under objects and under refs.
-    laid_out = {}
 
-    for name in names:
-        layout = GIT_LAYOUT.match(_normal(name))
-
-        if (layout):
-            laid_out.setdefault(layout.group(1) or "", set()).add(_normal(name)[len(layout.group(1) or ""):].split("/")[0])
-
-    for folder in sorted(folder for (folder, parts) in laid_out.items() if parts == {"head", "objects", "refs"}):
-        bad(folder or ".", "is laid out as a git repository (HEAD, objects, refs): git run in that folder reads its "
-            "`config`, which can name a command to run")
+    for name in (name for name in names if GIT_LAYOUT.search(_normal(name))):
+        bad(name, "is named HEAD, which makes its folder a git repository: git run there reads a `config` that can name "
+            "a command to run")
 
     for (mode, name) in listed:
         lower = _normal(name)
@@ -781,12 +923,15 @@ def check(root, allow=None):
                                          ("plugin_hooks", PLUGIN_HOOKS), ("payload", PAYLOAD),
                                          ("unexpected", UNEXPECTED), ("unexpected", UNEXPECTED_MORE), ("named", NAMED),
                                          ("short", SHORT_NAME), ("compiled", COMPILED), ("command", COMMAND_FILE),
+                                         ("attributes", ATTRIBUTES),
                                          ("instructions", INSTRUCTIONS)) if pattern.search(lower)
         ]
         module = PYTHON_PACKAGE.search(lower) or PYTHON_FILE.search(lower)
 
         if (module and module.group(1) in STANDARD_MODULES):
             kinds.append("shadow")
+        elif (module and module.group(1) in ("sitecustomize", "usercustomize")):
+            kinds.append("named")
 
         if (mode == "160000"):
             if (name.lower() not in allowed_modules):
@@ -808,14 +953,18 @@ def check(root, allow=None):
         if (unknown):
             kinds.append("unknown")
 
-        if (not kinds and link and (dotted or skill is not None)):
-            kinds = ["link"]
+        if (link):
+            # A link that nothing here knows the name of is listed with where it leads, so that one which leads to
+            # another folder is seen where it is listed.
+            if (kinds or dotted or skill is not None):
+                bad(name, "is a symbolic link, so what an agent would read cannot be cleared")
+            elif (name not in packages and (name not in allowed_links or allowed_links[name] != _target(path))):
+                bad(name, "is a symbolic link that %s does not list with where it leads (%s)" %
+                    (ALLOW_FILE, json.dumps(_target(path))))
 
-        if (not kinds):
             continue
 
-        if (link):
-            bad(name, "is a symbolic link, so what an agent would read cannot be cleared")
+        if (not kinds):
             continue
 
         if ("payload" in kinds):
@@ -857,8 +1006,8 @@ def check(root, allow=None):
             continue
 
         if ("command" in kinds):
-            bad(name, "is named as a command, and a shell on Windows runs it in place of that command when started in "
-                "its folder")
+            bad(name, "has a name that Windows runs, and a shell there runs it in place of a command of that name when "
+                "started in its folder")
             continue
 
         if ("plugin_part" in kinds):
@@ -870,6 +1019,11 @@ def check(root, allow=None):
             continue
 
         if ("instructions" in kinds):
+            if (NESTED.search(lower)):
+                bad(name, "is an instruction file below the root or a reader's own, which an agent reads unasked; list it "
+                    "by its digest if it is meant")
+                continue
+
             if (_not_text(data)):
                 bad(name, _not_text(data))
                 continue
@@ -887,6 +1041,12 @@ def check(root, allow=None):
 
         if ("plugin_hooks" in kinds):
             bad(name, "holds plugin hooks, which run commands for everyone who installs the plugin")
+            continue
+
+        if ("attributes" in kinds):
+            for what in _attribute_problems(data.decode("utf-8-sig", "replace")):
+                bad(name, what)
+
             continue
 
         try:
@@ -935,6 +1095,22 @@ def check(root, allow=None):
     for (name, what) in _document_problems(root, listed, folders, skills, imports, allowed_files, describing):
         bad(name, what)
 
+    for name in (name for (mode, name) in listed if mode not in ("120000", "160000") and PROSE.search(_normal(name))):
+        data = _read(root, name)
+
+        if (data is None or _listed(allowed_files, name, data)):
+            continue
+
+        # A page in another encoding is a binary file in a diff, and an agent may be given its text all the same.
+        if (_not_text(data) and not LFS_POINTER.match(data)):
+            if (not any(line.startswith(_shown(name) + ": ") for line in found)):
+                bad(name, _not_text(data))
+
+            continue
+
+        for what in _hidden(data.decode("utf-8-sig", "replace")):
+            bad(name, what)
+
     return found
 
 
@@ -966,6 +1142,10 @@ def _document_problems(root, listed, folders, skills, imports, allowed_files, de
                     found.extend([(name, why + _not_text(data))] if report else [])
                 else:
                     texts[name] = data.decode("utf-8-sig", "replace")
+
+                    # A page is looked at whoever leads to it (`check`). Any other kind is read here only.
+                    if (not PROSE.search(_normal(name))):
+                        found.extend((name, why + what) for what in _hidden(texts[name]))
 
                     if (report and not (name in in_skills and name.lower() in describing)):
                         found.extend((name, why + what) for what in _told(texts[name]))
@@ -1051,7 +1231,7 @@ def main(argv=None):
             print("agent startup check: %s cannot be read (%s)" % (args.allow, type(error).__name__))
             return 2
 
-    problems = check(args.root, allow)
+    problems = check(args.root, allow) + _closed_problems(allow)
 
     for line in problems:
         print("agent startup check: " + line)

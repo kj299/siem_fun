@@ -573,6 +573,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.SHELL.findall(block), ["bash {0}"])
         self.assertEqual(len(self.STEP.findall(block)), 3)
 
+    def test_the_startup_check_runs_before_anything_of_the_tree(self):
+        """REGRESSION: the check ran only as a test of `python -m unittest discover`, started at the root. A
+        `unittest.py` there, which the check refuses, was what that command imported: it ran first, took itself
+        out of the index and off the disk, and the check passed on the tree that was left."""
+        steps = self.STEP.split(self._jobs(self._texts()["validate.yml"])["python"])[1:]
+        self.assertIn("uses: actions/checkout@", steps[0])
+        self.assertEqual([line.strip() for line in steps[1].split("\n") if line.strip()][1:],
+                         ["run: python3 -I scripts/check_agent_startup.py"])
+
     def test_every_job_of_the_validate_workflow_has_a_time_limit(self):
         # A step that never ends holds a runner for the six-hour default. `python` had none until
         # 2027-01-01, when the other four did.
@@ -585,7 +594,7 @@ class WorkflowTests(unittest.TestCase):
 
     def _in_parts(self, job, runs_on, command, shells, steps):
         """Hold a job that runs the harness in parts, one job for each part, and return the number of parts
-        its command names. `command` is the whole of its last `run:` with the number left open, `shells`
+        its command names. `command` is the whole of its last `run:`, with the number as a group, `shells`
         the shell of each step that names one, `steps` how many steps it has.
 
         A part that no job runs is mutations nobody runs, and every other job would still be green: the list
@@ -599,8 +608,13 @@ class WorkflowTests(unittest.TestCase):
         # went on after it failed: the part was green then, and the gate saw "success", with no mutation run.
         ran = self.RUNS.findall(block)
         self.assertEqual(ran[:-1], ["./" + self.INSTALLER], ran)
-        found = re.fullmatch(command % r"\$\{\{ matrix\.part \}\}/([1-9]\d*)", ran[-1])
+        found = re.fullmatch(command, ran[-1])
         self.assertIsNotNone(found, ran[-1])
+        # The part the command reads is the one this job is for, and nothing else is handed to the harness: with
+        # `PART: 0` every leg would run the first part, and be green, and nobody would run the others.
+        last = [line.strip() for line in self.STEP.split(block)[-1].split("\n") if line.strip()]
+        self.assertEqual(last[1:], (["shell: " + shells[-1]] if len(shells) > 1 else []) +
+                         ["env:", "PART: ${{ matrix.part }}", "run: " + ran[-1]])
         # A step's shell decides whether a failing command fails the step.
         self.assertEqual(self.SHELL.findall(block), shells, job)
         self.assertEqual(len(self.STEP.findall(block)), steps, job)
@@ -623,9 +637,11 @@ class WorkflowTests(unittest.TestCase):
 
     # The two jobs that run in parts: every mutation on Linux, and the ones PowerShell judges (the
     # validator's, and those of the validator's own code that its suite judges) a second time on Windows.
-    LINUX_PARTS = ("mutations", "ubuntu-latest", r"python scripts/tests/mutation-check\.py --part %s --jobs auto")
+    # The part comes as a variable of the step, which bash and PowerShell each read in their own way.
+    LINUX_PARTS = ("mutations", "ubuntu-latest", r'python scripts/tests/mutation-check\.py --part "\$PART/([1-9]\d*)" --jobs auto')
     WINDOWS_LEGS = "windows-powershell-mutations"
-    WINDOWS_PARTS = (WINDOWS_LEGS, "windows-latest", r"python scripts/tests/mutation-check\.py --powershell --part %s --jobs auto")
+    WINDOWS_PARTS = (WINDOWS_LEGS, "windows-latest",
+                     r'python scripts/tests/mutation-check\.py --powershell --part "\$env:PART/([1-9]\d*)" --jobs auto')
     # The job that runs the harness's environment section on Linux; the Windows job runs it on Windows.
     LINUX_ENVIRONMENT = "linux-environment"
     ENVIRONMENT_RUN = "python scripts/tests/mutation-check.py --environment"
@@ -656,7 +672,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(uses.findall(legs), uses.findall(windows))
         self.assertEqual(len(uses.findall(legs)), 1)
         for block in (legs, windows):
-            self.assertIsNone(re.search(r"(?m)^ +with:|autocrlf|git config", block))
+            self.assertEqual(self._actions(block), [self.CHECKOUT])
+            self.assertIsNone(re.search(r"autocrlf|git config", block))
         # The gate needs it, by name.
         self.assertIn(self.WINDOWS_LEGS, self._job_key(jobs["validate"], "needs"))
 
@@ -680,9 +697,9 @@ class WorkflowTests(unittest.TestCase):
         # and in its Linux job.
         every = [command for text in texts.values() for command in self.MUTATION_RUN.findall(self._code(text))]
         self.assertEqual(sorted(every), ["mutation-check.py --environment", "mutation-check.py --environment",
-                                         "mutation-check.py --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
+                                         "mutation-check.py --part \"$PART/%d\" --jobs auto" % self._in_parts(
                                              *self.LINUX_PARTS, shells=["pwsh"], steps=4),
-                                         "mutation-check.py --powershell --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
+                                         "mutation-check.py --powershell --part \"$env:PART/%d\" --jobs auto" % self._in_parts(
                                              *self.WINDOWS_PARTS, shells=["pwsh", "pwsh"], steps=3)], every)
         # The choice's old name, under which the Windows legs ran the validator's mutations alone, is in no workflow.
         self.assertNotIn("--validator", "".join(texts.values()))
@@ -734,18 +751,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self._actions(block), [("a/checkout", []), ("a/python", ["with:", 'python-version: "3.11"']),
                                                 ("a/checkout", ["with: {ref: main}", "env:", "A: b"])])
 
-    CHECKOUT = ("actions/checkout", [])
+    NO_TOKEN = "persist-credentials: false"
+    CHECKOUT = ("actions/checkout", ["with:", NO_TOKEN])
     PYTHON = ("actions/setup-python", ["with:", 'python-version: "3.x"'])
 
     def test_every_job_checks_out_the_commit_it_was_started_for_and_is_handed_nothing_else(self):
         """A job that checks out another commit, branch or repository than the one its run was started for
         is green whatever the pull request holds: `with: ref: main` under the checkout of a job left every
-        test here passing. The Windows jobs were held on it (no `with:` at all); the Linux jobs could not
+        test here passing. The Windows jobs were held on it (no `with:` at all then); the Linux jobs could not
         be held that way, because they hand the Python step a version, and so were not held at all: the
         `mutations` legs, `python` and `waf-engines` from the day each was written, and the Linux run of
         the environment section from its first draft, where a review found it (2027-01-01). So what each
         step that uses an action is handed is compared whole, for every job of the workflow: the checkout
-        nothing, by any key and in any form, and the Python step its version and nothing else."""
+        the one setting every checkout has (the next test), and the Python step its version and nothing else."""
         jobs = self._jobs(self._texts()["validate.yml"])
         handed = {job: [(action, [re.sub(r'^python-version: "3\.\d+"$', 'python-version: "3.x"', line) for line in lines])
                         for (action, lines) in self._actions(block)] for (job, block) in jobs.items()}
@@ -754,9 +772,107 @@ class WorkflowTests(unittest.TestCase):
                                   self.LINUX_ENVIRONMENT: linux, "mutations": linux, "python": linux, "waf-engines": linux,
                                   "validate": []})
         # Nor is an action used as some other key of a job: there are as many `uses:` in the file as were
-        # read. A step written in braces is seen by neither count; the next test refuses one.
+        # read. A step written in braces is seen by neither count; a test below refuses one.
         every = self.USES.findall(self._code(self._texts()["validate.yml"]))
         self.assertEqual(len(every), sum(len(steps) for steps in handed.values()), every)
+
+    def test_no_checkout_leaves_its_token_on_the_disk(self):
+        """REGRESSION: the checkout writes the job's token into a file for the steps after it, unless it is told
+        not to. In the golden run that token can write to the repository, and the packages that the job installs
+        ran beside it; in the jobs of validate.yml it can read, and beside it ran the pull request's own code. So
+        every checkout of every workflow is told, and a step that pushes signs in by itself."""
+        pushing = 0
+
+        for (name, text) in self._texts().items():
+            code = self._code(text)
+            # A step written in braces is read by nothing below, so no workflow has one.
+            self.assertEqual(self.BRACED_STEP.findall(code), [], name)
+            read = 0
+
+            for (job, block) in self._jobs(text).items():
+                for (action, lines) in self._actions(block):
+                    if (action.lower() == "actions/checkout"):
+                        read += 1
+                        self.assertEqual(lines.count(self.NO_TOKEN), 1, "%s, job %s: %s" % (name, job, lines))
+                        self.assertIn("with:", lines[:lines.index(self.NO_TOKEN)])
+
+                for step in self.STEP.split(block)[1:]:
+                    if (self.PUSH.search(step)):
+                        # gh hands git the token this step has in its environment, when git asks for it, and
+                        # writes it nowhere. Without the first line git has no name to push under.
+                        pushing += 1
+                        self.assertIn("          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n", step, name)
+                        self.assertIn("\n          gh auth setup-git\n", step[:self.PUSH.search(step).start()], name)
+
+            self.assertEqual(read, len(re.findall(r"(?i)\bactions/checkout\b", code)), name)
+
+        self.assertEqual(pushing, 1)
+
+    EXPRESSION = re.compile(r"\$\{\{")
+
+    def _expressions(self, text):
+        """(the map a line stands in, its key) for each line of a workflow that holds an expression. A line of a
+        block (`run: |`) has the block's key, whatever it holds; a line that is no `key: value` has no key."""
+        (found, above, block) = ([], [], None)
+
+        for line in self._code(text).split("\n"):
+            stripped = line.strip()
+            # In `- run: x` the key stands where a key on a line of its own would.
+            lead = re.match(r" *(?:- +)*", line)
+            indent = len(lead.group(0)) if lead and "-" in lead.group(0) else len(line) - len(line.lstrip())
+
+            if (not stripped):
+                continue
+
+            if (block is not None and indent > block[0]):
+                if (self.EXPRESSION.search(line)):
+                    found.append(block[1])
+
+                continue
+
+            block = None
+            key = re.fullmatch(r"[\"']?([\w.-]+)[\"']?[ \t]*:(?:[ \t]+(.*))?", line[indent:].rstrip())
+            above = [(depth, name) for (depth, name) in above if depth < indent]
+            where = (above[-1][1] if above else None, key.group(1) if key else None)
+
+            if (self.EXPRESSION.search(line)):
+                found.append(where)
+
+            if (key):
+                above.append((indent, key.group(1)))
+
+                if (self.BLOCK_HEADER.fullmatch(key.group(2) or "")):
+                    block = (indent, where)
+
+        return found
+
+    def _pasted(self, text):
+        """Where a workflow has an expression outside the places that only hand a value over: a condition, a
+        variable of a step, and the commit a checkout takes."""
+        return [(above, key) for (above, key) in self._expressions(text)
+                if not (key == "if" or (above == "env" and key) or (above, key) == ("with", "ref"))]
+
+    def test_no_expression_is_pasted_into_a_script(self):
+        """REGRESSION: three scripts held one (an `echo` of the golden run, and the command of both jobs that run
+        in parts). GitHub writes the value into the script before a shell reads the line, so a branch name or the
+        title of a pull request would be commands there. None of the three was text a stranger writes, and no test
+        would have refused one that is. An expression may stand where it hands a value over, and nowhere else."""
+        for (name, text) in self._texts().items():
+            self.assertEqual(self._pasted(text), [], name)
+
+        self.assertGreater(sum(len(self._expressions(text)) for text in self._texts().values()), 8)
+
+    def test_the_expression_reader_sees_the_shapes_it_is_for(self):
+        for step in ("      - run: echo ${{ a.b }}", "        run: |\n          set -e\n\n          echo ${{ a.b }}",
+                     "        'run': echo ${{ a.b }}", "        run: >-\n          echo\n          ${{ a.b }}",
+                     "        run:\n          echo ${{ a.b }}", "        run: |\n          env:\n            A: ${{ a.b }}",
+                     "        shell: ${{ a.b }}", "        with:\n          script: ${{ a.b }}", "        working-directory: ${{ a.b }}"):
+            self.assertEqual(len(self._pasted("jobs:\n  one:\n    steps:\n      - name: a\n%s\n" % step)), 1, step)
+
+        kept = ("jobs:\n  one:\n    if: >-\n      ${{ a.b\n      && c.d }}\n    steps:\n      # ${{ a.b }}\n      - name: a\n        if: ${{ a.b }}\n"
+                "        with:\n          ref: ${{ a.b }}\n        env:\n          A: ${{ a.b }}/x\n        run: echo \"$A\"\n")
+        self.assertEqual(self._pasted(kept), [])
+        self.assertEqual(self._expressions(kept), [("one", "if"), ("steps", "if"), ("with", "ref"), ("env", "A")])
 
     # A git command, or a variable git reads its settings from (GIT_CONFIG_COUNT and the like).
     GIT = re.compile(r"(?i)\bgit\b|\bGIT_")
@@ -948,6 +1064,13 @@ class WorkflowTests(unittest.TestCase):
                          "&& (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') "
                          "&& github.event.workflow_run.head_branch == github.event.repository.default_branch }}")
 
+    def test_the_golden_run_s_token_can_write_three_things(self):
+        # What the job does with it: push the marker's branch, open an issue, open a pull request. No test held
+        # this, so `id-token: write` or `actions: write` beside them passed every one.
+        text = self._code(self._texts()["golden-run.yml"])
+        self.assertEqual(re.findall(r"(?m)^( *)[\"']?permissions[\"']?[ \t]*:([^\n]*)\n((?:      [^\n]*\n)*)", text),
+                         [("    ", "", "      contents: write\n      issues: write\n      pull-requests: write\n")])
+
     def test_the_golden_run_proposes_its_marker_in_a_pull_request(self):
         text = self._texts()["golden-run.yml"]
 
@@ -980,6 +1103,18 @@ class WorkflowTests(unittest.TestCase):
         limits = re.findall(r"(?m)^    timeout-minutes:[ \t]*(\d+)[ \t]*$", code)
         self.assertEqual(len(limits), 1, "golden-run.yml has one job and it must name its limit")
         self.assertLessEqual(int(limits[0]), 60)
+
+    def test_a_job_that_reads_a_secret_names_an_environment(self):
+        """A secret saved for the whole repository is handed to a workflow of any branch, and an old one here
+        can be started by hand and reads the API key (found 2027-01-02). An environment can be limited to
+        main, and only the owner can do that; without the line there is nothing to limit."""
+        found = []
+        for (name, text) in self._texts().items():
+            for (job, body) in self._jobs(self._code(text)).items():
+                # GITHUB_TOKEN is the run's own and no saved secret.
+                if (set(re.findall(r"\bsecrets\b(?:\.(\w+))?", body)) - {"GITHUB_TOKEN"}):
+                    found.append((name, job, re.findall(r"(?m)^    environment:[ \t]*(\S+)[ \t]*$", body)))
+        self.assertEqual(found, [("golden-run.yml", "golden-run", ["model"])])
 
     KEY_LINE = re.compile(r"(?:- )?[\w.-]+:(?:[ \t]+(.*))?")
     BLOCK_HEADER = re.compile(r"[|>][+-]?[0-9]?[ \t]*(?:#.*)?")

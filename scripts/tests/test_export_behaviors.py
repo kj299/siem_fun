@@ -198,6 +198,26 @@ class CompletenessTests(unittest.TestCase):
             self.assertEqual(record["agent_hunt"]["triage"], hunt["triage"])
             self.assertEqual(len(record["data_sources"]), len(set(eb.AGENT_TELEMETRY[t] for t in hunt["data"])))
 
+    def test_every_owasp_entry_carries_the_year_of_its_list(self):
+        # REGRESSION: the list said `LLM06 Excessive Agency`, and in OWASP's 2026 list LLM06 is Unbounded Consumption.
+        entries = [entry for r in self.records.values() for entry in r.get("agent_hunt", {}).get("owasp", [])]
+        self.assertGreater(len(entries), 12)
+        for entry in entries:
+            self.assertRegex(entry, r"\ALLM\d\d:20\d\d [A-Z][A-Za-z ]+\Z")
+        self.assertIn("LLM06:2025 Excessive Agency", entries)
+        rows = {row["id"]: row for row in csv.DictReader(io.StringIO(eb.to_csv(eb.build())))}
+        self.assertEqual([e for r in rows.values() if r["owasp_llm"] for e in r["owasp_llm"].split("; ")], entries)
+
+    def test_an_owasp_entry_is_given_a_year_only_where_the_list_is_known(self):
+        self.assertEqual(eb.owasp_entry("LLM03 Supply Chain"), "LLM03:2025 Supply Chain")
+        # What Morpheus writes once its catalogue carries the year, of whichever list.
+        for entry in ("LLM03:2025 Supply Chain", "LLM04:2026 Supply Chain"):
+            self.assertEqual(eb.owasp_entry(entry), entry)
+        # The 2026 list's numbers with no year, a name alone, and a number there is not.
+        for entry in ("LLM03 Excessive Agency", "LLM06 Unbounded Consumption", "Excessive Agency", "LLM11 Supply Chain", "LLM03"):
+            with self.assertRaises(eb.ExportError):
+                eb.owasp_entry(entry)
+
     def test_a_query_is_the_query_as_written(self):
         # A Sentinel rule's query is the YAML block less its indent; a Splunk search is the
         # stanza's search less the conf-file continuations, as for the hunts.
@@ -496,6 +516,13 @@ class ReadmeTests(unittest.TestCase):
 
     def blocks(self, language):
         return [textwrap_dedent(b) for b in re.findall(r"(?ms)^ *```%s\n(.*?)^ *```" % language, self.section)]
+
+    def test_a_reader_is_told_whose_text_the_agent_hunts_are(self):
+        # The list is offered for download, and twelve of its records are another repository's text.
+        readme = " ".join((ROOT / "README.md").read_text().split())
+        self.assertIn("The text of those records (`AAH-`) is from [kj299/Morpheus](https://github.com/kj299/Morpheus), "
+                      "which is under the [Apache License 2.0]", readme)
+        self.assertEqual(len([note for note in eb.NOTES if "kind agent_hunt" in note and "Apache License 2.0" in note]), 1)
 
     def test_the_download_links_name_the_committed_files(self):
         # REGRESSION: the addresses named main, so a reader who downloaded again loaded whatever had been

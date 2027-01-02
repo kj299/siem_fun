@@ -8,7 +8,7 @@
     "Run a Splunk search with its splunk_earliest and splunk_latest as the time window. A Sentinel query carries its time bound inside the query; a Sentinel rule also runs every sentinel_frequency over sentinel_period.",
     "A Splunk rule that reads a lookup needs it first: lookups names each, and baselines names the baseline search that writes it. A lookup no baseline writes ships in examples/agentic-ai-attacks/lookups/ or is yours to fill (see that folder's README).",
     "Morpheus-native rules (kind morpheus_rule) read the score sourcetypes of the kj299/Morpheus pipeline and run only where that pipeline feeds Splunk.",
-    "Agent hunts (kind agent_hunt) come from kj299/Morpheus and read your own agents' telemetry, not the logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines in its telemetry schema, the session logs Claude Code and Codex CLI keep, and Microsoft Defender XDR or Elastic Common Schema exports; elsewhere, rebuild each from its description (the hypothesis), data_sources and grading. They are taken from the Morpheus commit named in the catalogue's morpheus field.",
+    "Agent hunts (kind agent_hunt) come from kj299/Morpheus and read your own agents' telemetry, not the logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines in its telemetry schema, the session logs Claude Code and Codex CLI keep, and Microsoft Defender XDR or Elastic Common Schema exports; elsewhere, rebuild each from its description (the hypothesis), data_sources and grading. They are taken from the Morpheus commit named in the catalogue's morpheus field, and their text is Morpheus's, under the Apache License 2.0.",
     "A WAF rule is described here, not shipped: the rule itself is in the engine files under examples/agentic-ai-attacks/waf/ named in waf_engines. Run it log-only for a week before it denies."
   ],
   "count": 165,
@@ -1859,7 +1859,7 @@
       "id": "H-AGT-067",
       "kind": "hunt",
       "title": "Coding-agent CLI run headless with its approval prompts off",
-      "description": "Elastic (2026-11-13): where Cairn runs on a host you monitor, \"two of its three worker adapters start their coding-agent command-line tools with approval prompts disabled and the full task prompt in the command line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers (oritera/Cairn, read 2026-12-05) build claude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec --dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker names its model provider cairn (model_providers.cairn), the pi worker runs with --no-context-files and --no-prompt-templates, and the dispatcher runs as cairn dispatch. Developers pass the same flags on their own machines, so a hit on a workstation is expected; one on a server, a container host or under a service account is not. Rows that name Cairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06): Claude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of --dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and --ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its deprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's and Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and --yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts --dangerously-skip-permissions, so that flag alone does not prove the program is claude. Left out: Gemini's -y and Aider's --yes abbreviation, which other programs take (apt-get -y, --yes); Copilot's bare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on; Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before running tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE. ATT&CK T1588.007, T1059.",
+      "description": "Elastic (2026-11-13): where Cairn runs on a host you monitor, \"two of its three worker adapters start their coding-agent command-line tools with approval prompts disabled and the full task prompt in the command line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers (oritera/Cairn, read 2026-12-05) build claude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec --dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker names its model provider cairn (model_providers.cairn), the pi worker runs with --no-context-files and --no-prompt-templates, and the dispatcher runs as cairn dispatch. Developers pass the same flags on their own machines, so a hit on a workstation is expected; one on a server, a container host or under a service account is not. Rows that name Cairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06): Claude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of --dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and --ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its deprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's and Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and --yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts --dangerously-skip-permissions, so that flag alone does not prove the program is claude. Added 2027-01-02, each read that day in its vendor's reference: Claude Code's --allow-dangerously-skip-permissions, which puts that mode in reach of a session without starting in it and which the flag without \"allow\" does not match; Codex's --dangerously-bypass-hook-trust, which runs hooks without their recorded trust; and Copilot's --allow-all-urls. Left out: Kiro's -a, short for --trust-all-tools, Gemini's -y and Aider's --yes abbreviation, which other programs take (ls -a, apt-get -y, --yes); Copilot's bare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on; Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before running tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE. ATT&CK T1588.007, T1059.",
       "data_sources": [
         "endpoint process events (EDR or Sysmon)"
       ],
@@ -1876,12 +1876,12 @@
         "examples/agentic-ai-attacks/splunk-hunting.conf"
       ],
       "sentinel": {
-        "query": "DeviceProcessEvents\n| where TimeGenerated > ago(14d)\n| extend cmd = tolower(ProcessCommandLine)\n| extend Signal = case(\n    cmd contains \"model_providers.cairn\" or cmd contains \"cairn dispatch\", \"Cairn dispatcher or model provider\",\n    cmd contains \"--dangerously-skip-permissions\" and cmd contains \"--session-id\", \"claude worker with a session id and permissions skipped\",\n    cmd contains \"--dangerously-bypass-approvals-and-sandbox\", \"codex with approvals and sandbox bypassed\",\n    cmd contains \"--dangerously-skip-permissions\", \"claude or grok with permissions skipped\",\n    cmd contains \"--permission-mode bypasspermissions\" or cmd contains \"--permission-mode=bypasspermissions\", \"claude in bypassPermissions mode\",\n    cmd contains \"danger-full-access\" or cmd contains \"--ask-for-approval never\" or cmd contains \"--ask-for-approval=never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"codex\" and cmd contains \" -a never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"--approval-mode yolo\" or cmd contains \"--approval-mode=yolo\", \"gemini approving every action\",\n    cmd contains \"--allow-all-tools\" or cmd contains \"--allow-all-paths\", \"copilot with its tool or path checks off\",\n    cmd contains \"--trust-all-tools\", \"kiro or q trusting every tool\",\n    cmd contains \"--yes-always\", \"aider saying yes to everything\",\n    cmd contains \"--always-approve\", \"grok build approving every tool\",\n    cmd contains \"--yolo\", \"an agent CLI in yolo mode\",\n    cmd contains \"--no-context-files\" and cmd contains \"--no-prompt-templates\", \"pi with context files and prompt templates off\",\n    \"\")\n| where Signal != \"\"\n| summarize Runs = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Signals = make_set(Signal, 5),\n            Accounts = make_set(AccountName, 5), Parents = make_set(InitiatingProcessFileName, 5),\n            Commands = make_set(substring(ProcessCommandLine, 0, 300), 5) by DeviceName\n| extend NamesCairn = iff(set_has_element(Signals, \"Cairn dispatcher or model provider\"), 1, 0)\n| order by NamesCairn desc, Runs desc",
-        "notes": "Elastic: where Cairn runs on a host you monitor, \"two of its three worker adapters start their\ncoding-agent command-line tools with approval prompts disabled and the full task prompt in the\ncommand line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers\n(oritera/Cairn, cairn/src/cairn/dispatcher/workers/adapters, read 2026-12-05) build exactly\nclaude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec\n--dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker also\nsets its model provider to one named cairn (model_providers.cairn), and the third worker, pi, runs\nwith --no-context-files and --no-prompt-templates. The dispatcher runs as cairn dispatch --config\ndispatch.yaml. Developers pass the same flags on their own machines, so a hit on a workstation is\nexpected; one on a server, a container host or under a service account is not. Rows that name\nCairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06):\nClaude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of\n--dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and\n--ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its\ndeprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's\nand Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and\n--yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts\n--dangerously-skip-permissions, so that flag alone does not prove the program is claude. Left out:\nGemini's -y and Aider's --yes abbreviation, which other programs take (apt-get -y, --yes); Copilot's\nbare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on;\nAmp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before\nrunning tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE.",
+        "query": "DeviceProcessEvents\n| where TimeGenerated > ago(14d)\n| extend cmd = tolower(ProcessCommandLine)\n| extend Signal = case(\n    cmd contains \"model_providers.cairn\" or cmd contains \"cairn dispatch\", \"Cairn dispatcher or model provider\",\n    cmd contains \"--dangerously-skip-permissions\" and cmd contains \"--session-id\", \"claude worker with a session id and permissions skipped\",\n    cmd contains \"--dangerously-bypass-approvals-and-sandbox\", \"codex with approvals and sandbox bypassed\",\n    cmd contains \"--dangerously-skip-permissions\", \"claude or grok with permissions skipped\",\n    cmd contains \"--permission-mode bypasspermissions\" or cmd contains \"--permission-mode=bypasspermissions\", \"claude in bypassPermissions mode\",\n    cmd contains \"--allow-dangerously-skip-permissions\", \"claude with bypassPermissions in reach of the session\",\n    cmd contains \"danger-full-access\" or cmd contains \"--ask-for-approval never\" or cmd contains \"--ask-for-approval=never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"codex\" and cmd contains \" -a never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"--dangerously-bypass-hook-trust\", \"codex running hooks without their recorded trust\",\n    cmd contains \"--approval-mode yolo\" or cmd contains \"--approval-mode=yolo\", \"gemini approving every action\",\n    cmd contains \"--allow-all-tools\" or cmd contains \"--allow-all-paths\" or cmd contains \"--allow-all-urls\", \"copilot with its tool, path or URL checks off\",\n    cmd contains \"--trust-all-tools\", \"kiro or q trusting every tool\",\n    cmd contains \"--yes-always\", \"aider saying yes to everything\",\n    cmd contains \"--always-approve\", \"grok build approving every tool\",\n    cmd contains \"--yolo\", \"an agent CLI in yolo mode\",\n    cmd contains \"--no-context-files\" and cmd contains \"--no-prompt-templates\", \"pi with context files and prompt templates off\",\n    \"\")\n| where Signal != \"\"\n| summarize Runs = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Signals = make_set(Signal, 5),\n            Accounts = make_set(AccountName, 5), Parents = make_set(InitiatingProcessFileName, 5),\n            Commands = make_set(substring(ProcessCommandLine, 0, 300), 5) by DeviceName\n| extend NamesCairn = iff(set_has_element(Signals, \"Cairn dispatcher or model provider\"), 1, 0)\n| order by NamesCairn desc, Runs desc",
+        "notes": "Elastic: where Cairn runs on a host you monitor, \"two of its three worker adapters start their\ncoding-agent command-line tools with approval prompts disabled and the full task prompt in the\ncommand line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers\n(oritera/Cairn, cairn/src/cairn/dispatcher/workers/adapters, read 2026-12-05) build exactly\nclaude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec\n--dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker also\nsets its model provider to one named cairn (model_providers.cairn), and the third worker, pi, runs\nwith --no-context-files and --no-prompt-templates. The dispatcher runs as cairn dispatch --config\ndispatch.yaml. Developers pass the same flags on their own machines, so a hit on a workstation is\nexpected; one on a server, a container host or under a service account is not. Rows that name\nCairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06):\nClaude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of\n--dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and\n--ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its\ndeprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's\nand Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and\n--yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts\n--dangerously-skip-permissions, so that flag alone does not prove the program is claude. Added\n2027-01-02, each read that day in its vendor's reference: Claude Code's\n--allow-dangerously-skip-permissions, which puts that mode in reach of a session without starting in\nit and which the flag without \"allow\" does not match; Codex's --dangerously-bypass-hook-trust, which\nruns hooks without their recorded trust; and Copilot's --allow-all-urls. Left out: Kiro's -a, short\nfor --trust-all-tools, Gemini's -y and Aider's --yes abbreviation, which other programs take (ls -a,\napt-get -y, --yes); Copilot's bare --allow-all, which Deno takes too; Codex's --full-auto, removed,\nand it kept the sandbox on; Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before\nrunning tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE.",
         "placeholders": []
       },
       "splunk": {
-        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where (Processes.process=\"*model_providers.cairn*\" OR Processes.process=\"*cairn dispatch*\" OR Processes.process=\"*--dangerously-skip-permissions*\" OR Processes.process=\"*--dangerously-bypass-approvals-and-sandbox*\" OR Processes.process=\"*--no-context-files*\" OR Processes.process=\"*--permission-mode bypasspermissions*\" OR Processes.process=\"*--permission-mode=bypasspermissions*\" OR Processes.process=\"*danger-full-access*\" OR Processes.process=\"*--ask-for-approval never*\" OR Processes.process=\"*--ask-for-approval=never*\" OR Processes.process=\"* -a never*\" OR Processes.process=\"*--approval-mode yolo*\" OR Processes.process=\"*--approval-mode=yolo*\" OR Processes.process=\"*--allow-all-tools*\" OR Processes.process=\"*--allow-all-paths*\" OR Processes.process=\"*--trust-all-tools*\" OR Processes.process=\"*--yes-always*\" OR Processes.process=\"*--always-approve*\" OR Processes.process=\"*--yolo*\") by Processes.dest Processes.user Processes.parent_process_name Processes.process\n| rename Processes.* AS *\n| eval cmd = lower(process), signal = case(like(cmd, \"%model_providers.cairn%\") OR like(cmd, \"%cairn dispatch%\"), \"Cairn dispatcher or model provider\", like(cmd, \"%--dangerously-skip-permissions%\") AND like(cmd, \"%--session-id%\"), \"claude worker with a session id and permissions skipped\", like(cmd, \"%--dangerously-bypass-approvals-and-sandbox%\"), \"codex with approvals and sandbox bypassed\", like(cmd, \"%--dangerously-skip-permissions%\"), \"claude or grok with permissions skipped\", like(cmd, \"%--permission-mode bypasspermissions%\") OR like(cmd, \"%--permission-mode=bypasspermissions%\"), \"claude in bypassPermissions mode\", like(cmd, \"%danger-full-access%\") OR like(cmd, \"%--ask-for-approval never%\") OR like(cmd, \"%--ask-for-approval=never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%codex%\") AND like(cmd, \"% -a never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%--approval-mode yolo%\") OR like(cmd, \"%--approval-mode=yolo%\"), \"gemini approving every action\", like(cmd, \"%--allow-all-tools%\") OR like(cmd, \"%--allow-all-paths%\"), \"copilot with its tool or path checks off\", like(cmd, \"%--trust-all-tools%\"), \"kiro or q trusting every tool\", like(cmd, \"%--yes-always%\"), \"aider saying yes to everything\", like(cmd, \"%--always-approve%\"), \"grok build approving every tool\", like(cmd, \"%--yolo%\"), \"an agent CLI in yolo mode\", like(cmd, \"%--no-context-files%\") AND like(cmd, \"%--no-prompt-templates%\"), \"pi with context files and prompt templates off\")\n| where isnotnull(signal)\n| eval names_cairn = if(signal=\"Cairn dispatcher or model provider\", 1, 0)\n| stats sum(count) AS runs min(first) AS first_seen max(last) AS last_seen values(signal) AS signals values(user) AS accounts values(parent_process_name) AS parents values(process) AS commands max(names_cairn) AS names_cairn BY dest\n| eval commands = mvindex(commands, 0, 4)\n| sort 0 -names_cairn -runs",
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where (Processes.process=\"*model_providers.cairn*\" OR Processes.process=\"*cairn dispatch*\" OR Processes.process=\"*--dangerously-skip-permissions*\" OR Processes.process=\"*--dangerously-bypass-approvals-and-sandbox*\" OR Processes.process=\"*--no-context-files*\" OR Processes.process=\"*--permission-mode bypasspermissions*\" OR Processes.process=\"*--permission-mode=bypasspermissions*\" OR Processes.process=\"*--allow-dangerously-skip-permissions*\" OR Processes.process=\"*danger-full-access*\" OR Processes.process=\"*--ask-for-approval never*\" OR Processes.process=\"*--ask-for-approval=never*\" OR Processes.process=\"* -a never*\" OR Processes.process=\"*--dangerously-bypass-hook-trust*\" OR Processes.process=\"*--approval-mode yolo*\" OR Processes.process=\"*--approval-mode=yolo*\" OR Processes.process=\"*--allow-all-tools*\" OR Processes.process=\"*--allow-all-paths*\" OR Processes.process=\"*--allow-all-urls*\" OR Processes.process=\"*--trust-all-tools*\" OR Processes.process=\"*--yes-always*\" OR Processes.process=\"*--always-approve*\" OR Processes.process=\"*--yolo*\") by Processes.dest Processes.user Processes.parent_process_name Processes.process\n| rename Processes.* AS *\n| eval cmd = lower(process), signal = case(like(cmd, \"%model_providers.cairn%\") OR like(cmd, \"%cairn dispatch%\"), \"Cairn dispatcher or model provider\", like(cmd, \"%--dangerously-skip-permissions%\") AND like(cmd, \"%--session-id%\"), \"claude worker with a session id and permissions skipped\", like(cmd, \"%--dangerously-bypass-approvals-and-sandbox%\"), \"codex with approvals and sandbox bypassed\", like(cmd, \"%--dangerously-skip-permissions%\"), \"claude or grok with permissions skipped\", like(cmd, \"%--permission-mode bypasspermissions%\") OR like(cmd, \"%--permission-mode=bypasspermissions%\"), \"claude in bypassPermissions mode\", like(cmd, \"%--allow-dangerously-skip-permissions%\"), \"claude with bypassPermissions in reach of the session\", like(cmd, \"%danger-full-access%\") OR like(cmd, \"%--ask-for-approval never%\") OR like(cmd, \"%--ask-for-approval=never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%codex%\") AND like(cmd, \"% -a never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%--dangerously-bypass-hook-trust%\"), \"codex running hooks without their recorded trust\", like(cmd, \"%--approval-mode yolo%\") OR like(cmd, \"%--approval-mode=yolo%\"), \"gemini approving every action\", like(cmd, \"%--allow-all-tools%\") OR like(cmd, \"%--allow-all-paths%\") OR like(cmd, \"%--allow-all-urls%\"), \"copilot with its tool, path or URL checks off\", like(cmd, \"%--trust-all-tools%\"), \"kiro or q trusting every tool\", like(cmd, \"%--yes-always%\"), \"aider saying yes to everything\", like(cmd, \"%--always-approve%\"), \"grok build approving every tool\", like(cmd, \"%--yolo%\"), \"an agent CLI in yolo mode\", like(cmd, \"%--no-context-files%\") AND like(cmd, \"%--no-prompt-templates%\"), \"pi with context files and prompt templates off\")\n| where isnotnull(signal)\n| eval names_cairn = if(signal=\"Cairn dispatcher or model provider\", 1, 0)\n| stats sum(count) AS runs min(first) AS first_seen max(last) AS last_seen values(signal) AS signals values(user) AS accounts values(parent_process_name) AS parents values(process) AS commands max(names_cairn) AS names_cairn BY dest\n| eval commands = mvindex(commands, 0, 4)\n| sort 0 -names_cairn -runs",
         "earliest": "-14d@d",
         "latest": "now",
         "placeholders": [],
@@ -5607,7 +5607,7 @@
           "T1204 User Execution"
         ],
         "owasp": [
-          "LLM01 Prompt Injection"
+          "LLM01:2025 Prompt Injection"
         ],
         "triage": [
           "Find where the content came from: the tool, its arguments, the URL or document behind it.",
@@ -5667,8 +5667,8 @@
           "T1567 Exfiltration Over Web Service"
         ],
         "owasp": [
-          "LLM01 Prompt Injection",
-          "LLM06 Excessive Agency"
+          "LLM01:2025 Prompt Injection",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Compare the action with the text: does it do what the text asked?",
@@ -5725,8 +5725,8 @@
           "T1041 Exfiltration Over C2 Channel"
         ],
         "owasp": [
-          "LLM02 Sensitive Information Disclosure",
-          "LLM06 Excessive Agency"
+          "LLM02:2025 Sensitive Information Disclosure",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Identify the destination host and whether it belongs to the organization.",
@@ -5804,7 +5804,7 @@
           "T1070.003 Indicator Removal: Clear Command History"
         ],
         "owasp": [
-          "LLM06 Excessive Agency"
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Pull the full command line and the agent prompt or tool result that preceded it.",
@@ -5850,8 +5850,8 @@
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
         ],
         "owasp": [
-          "LLM03 Supply Chain",
-          "LLM01 Prompt Injection"
+          "LLM03:2025 Supply Chain",
+          "LLM01:2025 Prompt Injection"
         ],
         "triage": [
           "Record the server's package, version and source, and who added it to the client configuration.",
@@ -5895,8 +5895,8 @@
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
         ],
         "owasp": [
-          "LLM03 Supply Chain",
-          "LLM06 Excessive Agency"
+          "LLM03:2025 Supply Chain",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "List which server answered each call to the shadowed name.",
@@ -5940,7 +5940,7 @@
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
         ],
         "owasp": [
-          "LLM03 Supply Chain"
+          "LLM03:2025 Supply Chain"
         ],
         "triage": [
           "Diff the old and new definitions and scan the new text (AAH-005 does).",
@@ -5984,8 +5984,8 @@
           "T1552.001 Unsecured Credentials: Credentials In Files"
         ],
         "owasp": [
-          "LLM03 Supply Chain",
-          "LLM06 Excessive Agency"
+          "LLM03:2025 Supply Chain",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Recommend pinning each server to a version or digest, and record who owns it.",
@@ -6029,7 +6029,7 @@
           "T1528 Steal Application Access Token"
         ],
         "owasp": [
-          "LLM06 Excessive Agency"
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Confirm whether the agent's host moved networks (a VPN, a new runner pool).",
@@ -6075,8 +6075,8 @@
           "T1119 Automated Collection"
         ],
         "owasp": [
-          "LLM06 Excessive Agency",
-          "LLM10 Unbounded Consumption"
+          "LLM06:2025 Excessive Agency",
+          "LLM10:2025 Unbounded Consumption"
         ],
         "triage": [
           "Establish what the operation reached, and recommend stopping the session if it is still running.",
@@ -6124,8 +6124,8 @@
           "T1685 Disable or Modify Tools"
         ],
         "owasp": [
-          "LLM06 Excessive Agency",
-          "LLM01 Prompt Injection"
+          "LLM06:2025 Excessive Agency",
+          "LLM01:2025 Prompt Injection"
         ],
         "triage": [
           "Diff the configuration or instruction file against its last reviewed version.",
@@ -6177,8 +6177,8 @@
           "T1567 Exfiltration Over Web Service"
         ],
         "owasp": [
-          "LLM02 Sensitive Information Disclosure",
-          "LLM07 System Prompt Leakage"
+          "LLM02:2025 Sensitive Information Disclosure",
+          "LLM07:2025 System Prompt Leakage"
         ],
         "triage": [
           "Recommend that the credential's owner rotate it.",

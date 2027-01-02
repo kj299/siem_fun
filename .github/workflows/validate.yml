@@ -18,6 +18,10 @@ on:
 # older repository or organization is write access to all of it, and these
 # jobs run a pull request's own code (a test, the install of a changed lock
 # file). Named here, the token can read the contents and do nothing else.
+#
+# No checkout here leaves the token on the disk (persist-credentials: false):
+# no step needs git to sign in, and every one of them runs the pull request's
+# own code. A test holds every checkout of every workflow to it.
 permissions:
   contents: read
 
@@ -44,6 +48,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The version and the retries are in the script, once for every job
       # that needs the module.
@@ -84,6 +90,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -124,6 +132,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -136,8 +146,12 @@ jobs:
 
       # --jobs auto: one process for each core the runner reports, which the
       # run prints. Each has its own scratch copy of the repository.
+      # The part is handed over as a variable, as every value is: an expression
+      # inside a script is pasted into it before the shell reads it.
       - name: Mutation-check the suites and the validator's checks, one part
-        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/4 --jobs auto
+        env:
+          PART: ${{ matrix.part }}
+        run: python scripts/tests/mutation-check.py --part "$PART/4" --jobs auto
 
   # The validator and its own test suite are PowerShell. Both platforms run
   # them here, but three of the validator's checks have been silent on Windows
@@ -172,6 +186,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The module every run of the validator needs, by the script the other jobs call.
       - name: Install powershell-yaml
@@ -180,7 +196,9 @@ jobs:
 
       - name: Mutation-check what PowerShell judges under Windows, one part
         shell: pwsh
-        run: python scripts/tests/mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto
+        env:
+          PART: ${{ matrix.part }}
+        run: python scripts/tests/mutation-check.py --powershell --part "$env:PART/4" --jobs auto
 
   # The check the branch rule asks for. always(), because a job that needs
   # another and has no `if` is skipped when that one fails, and by GitHub's
@@ -221,6 +239,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Before anything of this tree runs. The steps below start Python at the
+      # root, which imports a module from there by its name: a planted
+      # `unittest.py` ran first, took itself out of the index, and this check,
+      # which then ran as one of the tests alone, found nothing (2027-01-02).
+      # -I: it imports nothing from the checkout itself, and reads no setting
+      # of Python's from the environment. Its own tests run with the rest below.
+      - name: No file makes an agent, an editor or a tool run something unasked
+        run: python3 -I scripts/check_agent_startup.py
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -284,6 +313,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
