@@ -8,7 +8,7 @@
     "Run a Splunk search with its splunk_earliest and splunk_latest as the time window. A Sentinel query carries its time bound inside the query; a Sentinel rule also runs every sentinel_frequency over sentinel_period.",
     "A Splunk rule that reads a lookup needs it first: lookups names each, and baselines names the baseline search that writes it. A lookup no baseline writes ships in examples/agentic-ai-attacks/lookups/ or is yours to fill (see that folder's README).",
     "Morpheus-native rules (kind morpheus_rule) read the score sourcetypes of the kj299/Morpheus pipeline and run only where that pipeline feeds Splunk.",
-    "Agent hunts (kind agent_hunt) come from kj299/Morpheus and read your own agents' telemetry, not the logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines in its telemetry schema, the session logs Claude Code and Codex CLI keep, and Microsoft Defender XDR or Elastic Common Schema exports; elsewhere, rebuild each from its description (the hypothesis), data_sources and grading. They are taken from the Morpheus commit named in the catalogue's morpheus field.",
+    "Agent hunts (kind agent_hunt) come from kj299/Morpheus and read your own agents' telemetry, not the logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines in its telemetry schema, the session logs Claude Code and Codex CLI keep, and Microsoft Defender XDR or Elastic Common Schema exports; elsewhere, rebuild each from its description (the hypothesis), data_sources and grading. They are taken from the Morpheus commit named in the catalogue's morpheus field, and their text is Morpheus's, under the Apache License 2.0.",
     "A WAF rule is described here, not shipped: the rule itself is in the engine files under examples/agentic-ai-attacks/waf/ named in waf_engines. Run it log-only for a week before it denies."
   ],
   "count": 165,
@@ -157,6 +157,7 @@
       "description": "These strings go to the frameworks' OWN LLM/observability/update endpoints, not to the target, so STRIX's strip-markers prompt rule does not remove them. The header matches need a proxy that logs request headers (<PROXY_HEADERS_TABLE>, e.g. a Zscaler/Netskope custom table or Defender for Cloud Apps); the domain and user-agent matches run on standard tables. A host of yours emitting any of these is likely running the framework. The header leg also reads X-Implant-Token, which CyberStrikeAI's beacon sets on every request to its listener (beacon.go.tmpl in the framework's source, read in the Sycun/CyberStrikeAI fork): a host sending it carries the implant. The listener also accepts the token in a Cookie, for malleable profiles, and that form is not read.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)",
+        "forward proxy logs that record request headers",
         "network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)"
       ],
       "attack_techniques": [],
@@ -181,7 +182,7 @@
       "id": "H-AGT-016",
       "kind": "hunt",
       "title": "OAuth application user-agent drift (Huntress ConnectWise method)",
-      "description": "The compromised ConnectWise apps normally call Graph as kiota-dotnet; the operator's token loop used Python-urllib/3.12, one request per tenant a few minutes apart. Baseline each watched app's user-agent over the prior 14 days and alert when a new one appears in the last 24 hours. Needs the Microsoft Graph activity logs connector. The watched list is every entra_app_id row of iocs.csv: the three ConnectWise applications Microsoft named and the five further ConnectWise/SkyKick ones Expel listed (exposure, not compromise). A test keeps this list equal to those rows. Tenants counts AadTenantId: TenantId in this table is the Log Analytics workspace ID, so it is always 1. In a single-tenant workspace AadTenantId is 1 as well; read Requests and IPs there.",
+      "description": "The compromised ConnectWise apps normally call Graph as kiota-dotnet; the operator's token loop used Python-urllib/3.12, one request per tenant a few minutes apart. Lists a user-agent seen in the last 24 hours that the watched app did not send in the 13 days before them. Needs the Microsoft Graph activity logs connector. The watched list is every entra_app_id row of iocs.csv: the three ConnectWise applications Microsoft named and the five further ConnectWise/SkyKick ones Expel listed (exposure, not compromise). A test keeps this list equal to those rows. Tenants counts AadTenantId: TenantId in this table is the Log Analytics workspace ID, so it is always 1. In a single-tenant workspace AadTenantId is 1 as well; read Requests and IPs there.",
       "data_sources": [
         "Microsoft Graph activity logs"
       ],
@@ -194,7 +195,7 @@
       ],
       "sentinel": {
         "query": "let watched = dynamic([\"506e08f9-6e9a-4da4-942b-a099a03644ae\", \"24205314-2b89-4e07-a2a4-579e898a5640\", \"0de14c77-b9b0-4137-9360-34878a929827\", \"c921256f-04a7-44e8-9b2a-69c33929ba19\", \"b78f6a77-d4e5-46fb-87e5-d1648bd02519\", \"b2b55f5b-7758-4719-8d8f-88ae172e6bdb\", \"2399d300-6fca-4e6a-a686-399fefe75b83\", \"412dcf96-176d-4b3a-a1b0-4981ad66971e\"]);\nlet baseline = MicrosoftGraphActivityLogs\n    | where TimeGenerated between (ago(14d) .. ago(1d)) and AppId in (watched)\n    | summarize KnownAgents = make_set(UserAgent) by AppId;\nMicrosoftGraphActivityLogs\n| where TimeGenerated > ago(1d) and AppId in (watched)\n| summarize Requests = count(), Tenants = dcount(AadTenantId), IPs = make_set(IPAddress, 20), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by AppId, UserAgent\n| join kind=leftouter baseline on AppId\n| where isnull(KnownAgents) or UserAgent !in (KnownAgents)\n| project AppId, NewUserAgent = UserAgent, Requests, Tenants, IPs, FirstSeen, LastSeen\n| order by Tenants desc, Requests desc",
-        "notes": "The compromised ConnectWise apps normally call Graph as kiota-dotnet; the operator's token loop\nused Python-urllib/3.12, one request per tenant a few minutes apart. Baseline each watched app's\nuser-agent over the prior 14 days and alert when a new one appears in the last 24 hours. Needs\nthe Microsoft Graph activity logs connector. The watched list is every entra_app_id row of iocs.csv: the\nthree ConnectWise applications Microsoft named and the five further ConnectWise/SkyKick ones Expel\nlisted (exposure, not compromise). A test keeps this list equal to those rows.\nTenants counts AadTenantId: TenantId in this table is the Log Analytics workspace ID, so it is\nalways 1. In a single-tenant workspace AadTenantId is 1 as well; read Requests and IPs there.",
+        "notes": "The compromised ConnectWise apps normally call Graph as kiota-dotnet; the operator's token loop\nused Python-urllib/3.12, one request per tenant a few minutes apart. Lists a user-agent seen in\nthe last 24 hours that the watched app did not send in the 13 days before them. Needs the\nMicrosoft Graph activity logs connector. The watched list is every entra_app_id row of iocs.csv: the\nthree ConnectWise applications Microsoft named and the five further ConnectWise/SkyKick ones Expel\nlisted (exposure, not compromise). A test keeps this list equal to those rows.\nTenants counts AadTenantId: TenantId in this table is the Log Analytics workspace ID, so it is\nalways 1. In a single-tenant workspace AadTenantId is 1 as well; read Requests and IPs there.",
         "placeholders": []
       }
     },
@@ -957,7 +958,7 @@
       ],
       "sentinel": {
         "query": "let seen = AzureActivity\n    | where TimeGenerated between (ago(30d) .. ago(1d)) and OperationNameValue =~ \"Microsoft.CognitiveServices/accounts/deployments/write\"\n    | summarize by Caller;\nAzureActivity\n| where TimeGenerated > ago(1d)\n| where OperationNameValue =~ \"Microsoft.CognitiveServices/accounts/deployments/write\"\n     or (OperationNameValue in~ (\"Microsoft.Insights/diagnosticSettings/delete\", \"Microsoft.Insights/diagnosticSettings/write\") and _ResourceId contains \"Microsoft.CognitiveServices\")\n| join kind=leftanti seen on Caller\n| summarize Operations = make_set(OperationNameValue, 5), Resources = make_set(_ResourceId, 10), Events = dcount(CorrelationId),\n            CallerIpAddress = take_any(CallerIpAddress), FirstSeen = min(TimeGenerated) by Caller\n| order by Events desc",
-        "notes": "\"Unauthorized creation of new instances via the Microsoft.CognitiveServices/accounts/\ndeployments/write operation\", with diagnostic settings read, changed or deleted to hide it.\nModel calls themselves are data-plane and need diagnostic logs. New deployments by a caller\nwho made none in the previous 30 days, and diagnostic settings changed or removed on such an\naccount by the same kind of caller.",
+        "notes": "\"Unauthorized creation of new instances via the Microsoft.CognitiveServices/accounts/\ndeployments/write operation\", with diagnostic settings read, changed or deleted to hide it.\nModel calls themselves are data-plane and need diagnostic logs. New deployments in the last\nday by a caller who made none in the 29 days before it, and diagnostic settings changed or\nremoved on such an account by the same kind of caller.",
         "placeholders": []
       },
       "splunk": {
@@ -1013,7 +1014,7 @@
       "id": "H-AGT-045",
       "kind": "hunt",
       "title": "Published agent addresses in your sign-in and cloud logs (Wiz 2026-11-23)",
-      "description": "Wiz published 74 addresses \"observed conducting attacks using agentic offensive frameworks\", most of them used with stolen cloud or identity credentials, some marked \"match may be a failed attempt\". Wiz gives no instruction to block and many sit in shared hosting, so this is a look back, not a list to deny. It reads Wiz's own file, so it follows their corrections; a workspace that cannot reach GitHub needs the list loaded as a watchlist instead. The values are published with [.] in them and are restored here. A failed AWS console sign-in carries no error code (the failure is in the response and the error message), so it is read as Failed, and its record has no ARN, so the user name is shown instead. The union is fuzzy, so a workspace that lacks one of the five tables still runs the others.",
+      "description": "Wiz published 74 addresses \"observed conducting attacks using agentic offensive frameworks\", most of them used with stolen cloud or identity credentials, some marked \"match may be a failed attempt\". Wiz gives no instruction to block and many sit in shared hosting, so this is a look back, not a list to deny. It reads Wiz's own file, so it follows their corrections; a workspace that cannot reach GitHub needs the list loaded as a watchlist instead. Whoever can change that file decides what this matches: run `published | count` on its own before you read an empty result as clean. The values are published with [.] in them and are restored here. A failed AWS console sign-in carries no error code (the failure is in the response and the error message), so it is read as Failed, and its record has no ARN, so the user name is shown instead. The union is fuzzy, so a workspace that lacks one of the five tables still runs the others.",
       "data_sources": [
         "authentication logs (sign-in successes and failures)",
         "workload identity sign-ins (service principals)",
@@ -1029,7 +1030,7 @@
       ],
       "sentinel": {
         "query": "let published = externaldata(Type: string, Value: string, Description: string)\n    [@\"https://raw.githubusercontent.com/wiz-sec-public/wiz-research-iocs/main/reports/agentic_attacks_in_the_wild_iocs.csv\"]\n    with (format=\"csv\", ignoreFirstRecord=true)\n    | where Type == \"IP Address\"\n    | project Address = replace_string(Value, \"[.]\", \".\"), Description;\nlet addresses = toscalar(published | summarize make_set(Address));\nunion isfuzzy=true\n  (AADNonInteractiveUserSignInLogs | where TimeGenerated > ago(90d) and IPAddress in (addresses) | project TimeGenerated, Address = IPAddress, Log = \"non-interactive sign-in\", Who = UserPrincipalName, Result = ResultType),\n  (SigninLogs | where TimeGenerated > ago(90d) and IPAddress in (addresses) | project TimeGenerated, Address = IPAddress, Log = \"user sign-in\", Who = UserPrincipalName, Result = ResultType),\n  (AADServicePrincipalSignInLogs | where TimeGenerated > ago(90d) and IPAddress in (addresses) | project TimeGenerated, Address = IPAddress, Log = \"service principal sign-in\", Who = ServicePrincipalName, Result = ResultType),\n  (AWSCloudTrail | where TimeGenerated > ago(90d) and SourceIpAddress in (addresses)\n     | project TimeGenerated, Address = SourceIpAddress, Log = \"aws\", Who = coalesce(UserIdentityArn, UserIdentityUserName),\n               Result = case(isnotempty(ErrorCode), ErrorCode,\n                             isnotempty(ErrorMessage) or (EventSource == \"signin.amazonaws.com\" and ResponseElements has \"Failure\"), \"Failed\", \"\")),\n  (AzureActivity | where TimeGenerated > ago(90d) and CallerIpAddress in (addresses) | project TimeGenerated, Address = CallerIpAddress, Log = \"azure\", Who = Caller, Result = ActivityStatusValue)\n| lookup kind=inner published on Address\n| summarize Events = count(), Succeeded = countif(Result in (\"0\", \"\", \"Success\", \"Succeeded\")), Identities = make_set(Who, 20),\n            FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Address, Log, Description\n| order by Succeeded desc, LastSeen desc",
-        "notes": "Wiz published 74 addresses \"observed conducting attacks using agentic offensive frameworks\",\nmost of them used with stolen cloud or identity credentials, some marked \"match may be a failed\nattempt\". Wiz gives no instruction to block and many sit in shared hosting, so this is a\nlook back, not a list to deny. It reads Wiz's own file, so it follows their corrections; a\nworkspace that cannot reach GitHub needs the list loaded as a watchlist instead. The values\nare published with [.] in them and are restored here. A failed AWS console sign-in carries no\nerror code (the failure is in the response and the error message), so it is read as Failed,\nand its record has no ARN, so the user name is shown instead. The union is fuzzy, so a\nworkspace that lacks one of the five tables still runs the others.",
+        "notes": "Wiz published 74 addresses \"observed conducting attacks using agentic offensive frameworks\",\nmost of them used with stolen cloud or identity credentials, some marked \"match may be a failed\nattempt\". Wiz gives no instruction to block and many sit in shared hosting, so this is a\nlook back, not a list to deny. It reads Wiz's own file, so it follows their corrections; a\nworkspace that cannot reach GitHub needs the list loaded as a watchlist instead. Whoever can\nchange that file decides what this matches: run `published | count` on its own before you read\nan empty result as clean. The values are published with [.] in them and are restored here. A\nfailed AWS console sign-in carries no error code (the failure is in the response and the error\nmessage), so it is read as Failed, and its record has no ARN, so the user name is shown instead.\nThe union is fuzzy, so a workspace that lacks one of the five tables still runs the others.",
         "placeholders": []
       }
     },
@@ -1112,7 +1113,7 @@
       "id": "H-AGT-048",
       "kind": "hunt",
       "title": "A CI workload identity assuming a role from a branch not seen before",
-      "description": "Wiz (2026-11-23): \"The attack pivoted from CI to the cloud environment by creating branches that abused CI workload identity trust relationships\", then \"Harvest workflows dumped CI-accessible secrets and Terraform state\". Wiz's Black October indicator file, compiling Barracuda's disclosure, gives the \"GitHub branch name prefix\" i19ghci- and i19ci2- and workflow files i19ghci.yml and i19ci2.yml; S-RM (2026-11-04) saw branches named artex-wtest-<n>. AssumeRoleWithWebIdentity carries the token's subject in userIdentity.userName and responseElements.subjectFromWebIdentityToken (AWS's CloudTrail and IAM references); GitHub Actions writes a branch run's subject as repo:<org>/<repo>:ref:refs/heads/<branch> (GitHub's OpenID Connect reference). Only subjects of that shape are read, which keeps pod identity and Cognito out; environment and pull-request subjects, and other CI providers, are not covered. Lists subject and role pairs whose first appearance in 30 days falls in the last day, refused calls included. agent_label marks a branch opening like the published names (i, a counter, two or more letters or digits and a hyphen; or an artex-, artx-, pentest- or csai- prefix). A branch named after the i18next library, such as i18next-upgrade, is labelled too; the label only sorts the rows and filters nothing. Every new feature branch that deploys is a first appearance too: read the role. The 30 days are written into the search, because a shorter range makes every pair look new. The branch and workflow file themselves are in the source-control audit log, which neither catalogue holds. ATT&CK T1078.004, T1199.",
+      "description": "Wiz (2026-11-23): \"The attack pivoted from CI to the cloud environment by creating branches that abused CI workload identity trust relationships\", then \"Harvest workflows dumped CI-accessible secrets and Terraform state\". Wiz's Black October indicator file, compiling Barracuda's disclosure, gives the \"GitHub branch name prefix\" i19ghci- and i19ci2- and workflow files i19ghci.yml and i19ci2.yml; S-RM (2026-11-04) saw branches named artex-wtest-<n>. AssumeRoleWithWebIdentity carries the token's subject in userIdentity.userName and responseElements.subjectFromWebIdentityToken (AWS's CloudTrail and IAM references); GitHub Actions writes a branch run's subject as repo:<org>/<repo>:ref:refs/heads/<branch> (GitHub's OpenID Connect reference). Only subjects of that shape are read, which keeps pod identity and Cognito out; environment and pull-request subjects, and other CI providers, are not covered. Lists subject and role pairs whose first appearance in 30 days falls in the last day, refused calls included. agent_label marks a branch opening like the published names (i, a counter, two or more letters or digits and a hyphen; or an artex-, artx-, pentest- or csai- prefix). A branch named after the i18next library, such as i18next-upgrade, is labelled too; the label only sorts the rows and filters nothing. Every new feature branch that deploys is a first appearance too: read the role. The 30 days are written into the search, because a shorter range makes every pair look new. The branch and workflow file themselves are in GitHub's audit log, for which no sourcetype is catalogued here; for Azure DevOps the Sentinel hunt H-AGT-027 reads the table AzureDevOpsAuditing. ATT&CK T1078.004, T1199.",
       "data_sources": [
         "AWS CloudTrail"
       ],
@@ -1130,7 +1131,7 @@
       ],
       "sentinel": {
         "query": "let federated = AWSCloudTrail\n    | where TimeGenerated > ago(30d) and EventName == \"AssumeRoleWithWebIdentity\"\n    | extend Subject = coalesce(UserIdentityUserName, tostring(parse_json(ResponseElements).subjectFromWebIdentityToken), \"(unknown)\"),\n             Role = coalesce(tostring(parse_json(RequestParameters).roleArn), \"(unknown)\")\n    | where Subject contains \":ref:refs/heads/\"\n    | extend Branch = coalesce(extract(@\":ref:refs/heads/(.+)\", 1, Subject), \"(unknown)\");\nfederated\n| where TimeGenerated > ago(1d)\n| join kind=leftanti (federated | where TimeGenerated < ago(1d) | summarize by Subject, Role) on Subject, Role\n| summarize Calls = count(), Refused = countif(isnotempty(ErrorCode)), Errors = make_set(ErrorCode, 5), Sources = make_set(SourceIpAddress, 5),\n            UserAgents = make_set(UserAgent, 5), FirstSeen = min(TimeGenerated) by Subject, Branch, Role\n| extend AgentLabel = Branch matches regex @\"(?i)^(i\\d{2,7}[a-z0-9]{2,}-|(artex|artx|pentest|csai)-)\"\n| order by AgentLabel desc, Refused desc, FirstSeen asc",
-        "notes": "Wiz: \"The attack pivoted from CI to the cloud environment by creating branches that abused CI\nworkload identity trust relationships\", then \"Harvest workflows dumped CI-accessible secrets and\nTerraform state\". Wiz's Black October indicator file, compiling Barracuda's disclosure, lists\nGitHub workflow files i19ghci.yml and i19ci2.yml and the \"GitHub branch name prefix\" i19ghci- and\ni19ci2-; S-RM (2026-11-04) saw disposable branches named artex-wtest-<n>. AWS logs\nAssumeRoleWithWebIdentity with the token's subject in userIdentity.userName and in\nresponseElements.subjectFromWebIdentityToken (AWS's CloudTrail and IAM references), and GitHub\nActions writes the subject of a run on a branch as repo:<org>/<repo>:ref:refs/heads/<branch>\n(GitHub's OpenID Connect reference). Only subjects of that shape are read, which keeps pod\nidentity and Cognito federation out; subjects issued for environments or pull requests, and other\nCI providers, are not covered. Lists subject and role pairs first seen in the last day against\nthirty days, refused calls included: a trust policy that rejects the branch is the good outcome\nand still worth reading. AgentLabel marks a branch that opens like the published names: i and a\ncounter followed by two or more letters or digits and a hyphen (i18n-, i386- and i686- are not\nmatched, but a branch named after the i18next library, such as i18next-upgrade, is), or an\nartex-, artx-, pentest- or csai- prefix. The label only sorts the rows and filters nothing, so\nan i18next- branch is still listed, near the top. Every new feature branch that deploys is\na first appearance too: the role it reached is what to read. The branch and the workflow file\nthemselves are in the source-control audit log, for which no table is catalogued here.",
+        "notes": "Wiz: \"The attack pivoted from CI to the cloud environment by creating branches that abused CI\nworkload identity trust relationships\", then \"Harvest workflows dumped CI-accessible secrets and\nTerraform state\". Wiz's Black October indicator file, compiling Barracuda's disclosure, lists\nGitHub workflow files i19ghci.yml and i19ci2.yml and the \"GitHub branch name prefix\" i19ghci- and\ni19ci2-; S-RM (2026-11-04) saw disposable branches named artex-wtest-<n>. AWS logs\nAssumeRoleWithWebIdentity with the token's subject in userIdentity.userName and in\nresponseElements.subjectFromWebIdentityToken (AWS's CloudTrail and IAM references), and GitHub\nActions writes the subject of a run on a branch as repo:<org>/<repo>:ref:refs/heads/<branch>\n(GitHub's OpenID Connect reference). Only subjects of that shape are read, which keeps pod\nidentity and Cognito federation out; subjects issued for environments or pull requests, and other\nCI providers, are not covered. Lists subject and role pairs first seen in the last day against\nthirty days, refused calls included: a trust policy that rejects the branch is the good outcome\nand still worth reading. AgentLabel marks a branch that opens like the published names: i and a\ncounter followed by two or more letters or digits and a hyphen (i18n-, i386- and i686- are not\nmatched, but a branch named after the i18next library, such as i18next-upgrade, is), or an\nartex-, artx-, pentest- or csai- prefix. The label only sorts the rows and filters nothing, so\nan i18next- branch is still listed, near the top. Every new feature branch that deploys is\na first appearance too: the role it reached is what to read. The branch and the workflow file\nthemselves are in GitHub's audit log, for which no table is catalogued here. Azure DevOps has one\nthat is, AzureDevOpsAuditing, and H-AGT-027 reads it.",
         "placeholders": []
       },
       "splunk": {
@@ -1723,7 +1724,7 @@
       ],
       "sentinel": {
         "query": "let talos = externaldata(Line: string)\n    [@\"https://raw.githubusercontent.com/Cisco-Talos/IOCs/main/2026/11/artex-and-beyond.txt\"]\n    with (format=\"txt\")\n    | extend Address = trim(@\"\\s+\", Line)\n    | where Address matches regex @\"^\\d{1,3}(\\.\\d{1,3}){3}$\"\n    | distinct Address;\nlet addresses = toscalar(talos | summarize make_set(Address));\nunion\n  (CommonSecurityLog | where TimeGenerated > ago(90d) and DestinationIP in (addresses)\n     | project TimeGenerated, Address = DestinationIP, Role = \"destination\", Log = \"firewall or proxy\", Who = SourceIP, Detail = strcat(DeviceVendor, \" \", DeviceProduct, \" \", DeviceAction)),\n  (DeviceNetworkEvents | where TimeGenerated > ago(90d) and RemoteIP in (addresses)\n     | project TimeGenerated, Address = RemoteIP, Role = \"endpoint peer\", Log = \"endpoint connection\", Who = DeviceName,\n               Detail = strcat(InitiatingProcessFileName, \" \", ActionType, \" local \", tostring(LocalPort), \" remote \", tostring(RemotePort))),\n  (CommonSecurityLog | where TimeGenerated > ago(90d) and SourceIP in (addresses)\n     | project TimeGenerated, Address = SourceIP, Role = \"source\", Log = \"firewall or proxy\", Who = DestinationIP, Detail = strcat(DeviceVendor, \" \", DeviceProduct, \" \", DeviceAction)),\n  (SigninLogs | where TimeGenerated > ago(90d) and IPAddress in (addresses)\n     | project TimeGenerated, Address = IPAddress, Role = \"source\", Log = \"user sign-in\", Who = UserPrincipalName, Detail = ResultType),\n  (AADNonInteractiveUserSignInLogs | where TimeGenerated > ago(90d) and IPAddress in (addresses)\n     | project TimeGenerated, Address = IPAddress, Role = \"source\", Log = \"non-interactive sign-in\", Who = UserPrincipalName, Detail = ResultType),\n  (AADServicePrincipalSignInLogs | where TimeGenerated > ago(90d) and IPAddress in (addresses)\n     | project TimeGenerated, Address = IPAddress, Role = \"source\", Log = \"service principal sign-in\", Who = ServicePrincipalName, Detail = ResultType)\n| summarize Events = count(), Who = make_set(Who, 20), Details = make_set(Detail, 10), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by Address, Role, Log\n| extend RoleOrder = case(Role == \"destination\", 0, Role == \"endpoint peer\", 1, 2)\n| order by RoleOrder asc, LastSeen desc\n| project-away RoleOrder",
-        "notes": "Cisco Talos published 2,546 IPv4 addresses for \"ARTEX and beyond: AI-enabled penetration\ntesting platforms\" under the single header \"ARTEX IPs:\", with no role, date or context per\naddress; the STIX copy types every one ip-dst. The list includes the ARTEX command-and-control\ncluster hosts Check Point Research described (all of 38.11.173.1-125 and 38.11.221.1-125), so\nit is read here first as DESTINATIONS (a host of yours connecting out, a firewall or proxy\nallowing it) and only then as sources of traffic and sign-ins. Talos gives no instruction\nbeyond its repository's generic one, and most addresses sit in shared hosting, so this is a\nlook back, not a list to deny. It reads Talos's own file, so it follows their corrections; a\nworkspace that cannot reach GitHub needs the list loaded as a watchlist instead. Endpoint rows\ncarry the peer address of a connection in either direction; ActionType and the ports say\nwhich. Up to 90 days of firewall data is large: shorten the range if it times out.",
+        "notes": "Cisco Talos published 2,546 IPv4 addresses for \"ARTEX and beyond: AI-enabled penetration\ntesting platforms\" under the single header \"ARTEX IPs:\", with no role, date or context per\naddress; the STIX copy types every one ip-dst. The list includes the ARTEX command-and-control\ncluster hosts Check Point Research described (all of 38.11.173.1-125 and 38.11.221.1-125), so\nit is read here first as DESTINATIONS (a host of yours connecting out, a firewall or proxy\nallowing it) and only then as sources of traffic and sign-ins. Talos gives no instruction\nbeyond its repository's generic one, and most addresses sit in shared hosting, so this is a\nlook back, not a list to deny. It reads Talos's own file, so it follows their corrections; a\nworkspace that cannot reach GitHub needs the list loaded as a watchlist instead. Whoever can\nchange that file decides what this matches: run `talos | count` on its own before you read an\nempty result as clean. Endpoint rows carry the peer address of a connection in either\ndirection; ActionType and the ports say which. Up to 90 days of firewall data is large: shorten\nthe range if it times out.",
         "placeholders": []
       },
       "splunk": {
@@ -1858,7 +1859,7 @@
       "id": "H-AGT-067",
       "kind": "hunt",
       "title": "Coding-agent CLI run headless with its approval prompts off",
-      "description": "Elastic (2026-11-13): where Cairn runs on a host you monitor, \"two of its three worker adapters start their coding-agent command-line tools with approval prompts disabled and the full task prompt in the command line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers (oritera/Cairn, read 2026-12-05) build claude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec --dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker names its model provider cairn (model_providers.cairn), the pi worker runs with --no-context-files and --no-prompt-templates, and the dispatcher runs as cairn dispatch. Developers pass the same flags on their own machines, so a hit on a workstation is expected; one on a server, a container host or under a service account is not. Rows that name Cairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06): Claude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of --dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and --ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its deprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's and Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and --yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts --dangerously-skip-permissions, so that flag alone does not prove the program is claude. Left out: Gemini's -y and Aider's --yes abbreviation, which other programs take (apt-get -y, --yes); Copilot's bare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on; Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before running tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE. ATT&CK T1588.007, T1059.",
+      "description": "Elastic (2026-11-13): where Cairn runs on a host you monitor, \"two of its three worker adapters start their coding-agent command-line tools with approval prompts disabled and the full task prompt in the command line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers (oritera/Cairn, read 2026-12-05) build claude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec --dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker names its model provider cairn (model_providers.cairn), the pi worker runs with --no-context-files and --no-prompt-templates, and the dispatcher runs as cairn dispatch. Developers pass the same flags on their own machines, so a hit on a workstation is expected; one on a server, a container host or under a service account is not. Rows that name Cairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06): Claude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of --dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and --ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its deprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's and Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and --yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts --dangerously-skip-permissions, so that flag alone does not prove the program is claude. Added 2027-01-02, each read that day in its vendor's reference: Claude Code's --allow-dangerously-skip-permissions, which puts that mode in reach of a session without starting in it and which the flag without \"allow\" does not match; Codex's --dangerously-bypass-hook-trust, which runs hooks without their recorded trust; and Copilot's --allow-all-urls. Left out: Kiro's -a, short for --trust-all-tools, Gemini's -y and Aider's --yes abbreviation, which other programs take (ls -a, apt-get -y, --yes); Copilot's bare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on; Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before running tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE. ATT&CK T1588.007, T1059.",
       "data_sources": [
         "endpoint process events (EDR or Sysmon)"
       ],
@@ -1875,12 +1876,12 @@
         "examples/agentic-ai-attacks/splunk-hunting.conf"
       ],
       "sentinel": {
-        "query": "DeviceProcessEvents\n| where TimeGenerated > ago(14d)\n| extend cmd = tolower(ProcessCommandLine)\n| extend Signal = case(\n    cmd contains \"model_providers.cairn\" or cmd contains \"cairn dispatch\", \"Cairn dispatcher or model provider\",\n    cmd contains \"--dangerously-skip-permissions\" and cmd contains \"--session-id\", \"claude worker with a session id and permissions skipped\",\n    cmd contains \"--dangerously-bypass-approvals-and-sandbox\", \"codex with approvals and sandbox bypassed\",\n    cmd contains \"--dangerously-skip-permissions\", \"claude or grok with permissions skipped\",\n    cmd contains \"--permission-mode bypasspermissions\" or cmd contains \"--permission-mode=bypasspermissions\", \"claude in bypassPermissions mode\",\n    cmd contains \"danger-full-access\" or cmd contains \"--ask-for-approval never\" or cmd contains \"--ask-for-approval=never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"codex\" and cmd contains \" -a never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"--approval-mode yolo\" or cmd contains \"--approval-mode=yolo\", \"gemini approving every action\",\n    cmd contains \"--allow-all-tools\" or cmd contains \"--allow-all-paths\", \"copilot with its tool or path checks off\",\n    cmd contains \"--trust-all-tools\", \"kiro or q trusting every tool\",\n    cmd contains \"--yes-always\", \"aider saying yes to everything\",\n    cmd contains \"--always-approve\", \"grok build approving every tool\",\n    cmd contains \"--yolo\", \"an agent CLI in yolo mode\",\n    cmd contains \"--no-context-files\" and cmd contains \"--no-prompt-templates\", \"pi with context files and prompt templates off\",\n    \"\")\n| where Signal != \"\"\n| summarize Runs = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Signals = make_set(Signal, 5),\n            Accounts = make_set(AccountName, 5), Parents = make_set(InitiatingProcessFileName, 5),\n            Commands = make_set(substring(ProcessCommandLine, 0, 300), 5) by DeviceName\n| extend NamesCairn = iff(set_has_element(Signals, \"Cairn dispatcher or model provider\"), 1, 0)\n| order by NamesCairn desc, Runs desc",
-        "notes": "Elastic: where Cairn runs on a host you monitor, \"two of its three worker adapters start their\ncoding-agent command-line tools with approval prompts disabled and the full task prompt in the\ncommand line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers\n(oritera/Cairn, cairn/src/cairn/dispatcher/workers/adapters, read 2026-12-05) build exactly\nclaude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec\n--dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker also\nsets its model provider to one named cairn (model_providers.cairn), and the third worker, pi, runs\nwith --no-context-files and --no-prompt-templates. The dispatcher runs as cairn dispatch --config\ndispatch.yaml. Developers pass the same flags on their own machines, so a hit on a workstation is\nexpected; one on a server, a container host or under a service account is not. Rows that name\nCairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06):\nClaude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of\n--dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and\n--ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its\ndeprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's\nand Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and\n--yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts\n--dangerously-skip-permissions, so that flag alone does not prove the program is claude. Left out:\nGemini's -y and Aider's --yes abbreviation, which other programs take (apt-get -y, --yes); Copilot's\nbare --allow-all, which Deno takes too; Codex's --full-auto, removed, and it kept the sandbox on;\nAmp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before\nrunning tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE.",
+        "query": "DeviceProcessEvents\n| where TimeGenerated > ago(14d)\n| extend cmd = tolower(ProcessCommandLine)\n| extend Signal = case(\n    cmd contains \"model_providers.cairn\" or cmd contains \"cairn dispatch\", \"Cairn dispatcher or model provider\",\n    cmd contains \"--dangerously-skip-permissions\" and cmd contains \"--session-id\", \"claude worker with a session id and permissions skipped\",\n    cmd contains \"--dangerously-bypass-approvals-and-sandbox\", \"codex with approvals and sandbox bypassed\",\n    cmd contains \"--dangerously-skip-permissions\", \"claude or grok with permissions skipped\",\n    cmd contains \"--permission-mode bypasspermissions\" or cmd contains \"--permission-mode=bypasspermissions\", \"claude in bypassPermissions mode\",\n    cmd contains \"--allow-dangerously-skip-permissions\", \"claude with bypassPermissions in reach of the session\",\n    cmd contains \"danger-full-access\" or cmd contains \"--ask-for-approval never\" or cmd contains \"--ask-for-approval=never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"codex\" and cmd contains \" -a never\", \"codex with its sandbox or approvals off\",\n    cmd contains \"--dangerously-bypass-hook-trust\", \"codex running hooks without their recorded trust\",\n    cmd contains \"--approval-mode yolo\" or cmd contains \"--approval-mode=yolo\", \"gemini approving every action\",\n    cmd contains \"--allow-all-tools\" or cmd contains \"--allow-all-paths\" or cmd contains \"--allow-all-urls\", \"copilot with its tool, path or URL checks off\",\n    cmd contains \"--trust-all-tools\", \"kiro or q trusting every tool\",\n    cmd contains \"--yes-always\", \"aider saying yes to everything\",\n    cmd contains \"--always-approve\", \"grok build approving every tool\",\n    cmd contains \"--yolo\", \"an agent CLI in yolo mode\",\n    cmd contains \"--no-context-files\" and cmd contains \"--no-prompt-templates\", \"pi with context files and prompt templates off\",\n    \"\")\n| where Signal != \"\"\n| summarize Runs = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Signals = make_set(Signal, 5),\n            Accounts = make_set(AccountName, 5), Parents = make_set(InitiatingProcessFileName, 5),\n            Commands = make_set(substring(ProcessCommandLine, 0, 300), 5) by DeviceName\n| extend NamesCairn = iff(set_has_element(Signals, \"Cairn dispatcher or model provider\"), 1, 0)\n| order by NamesCairn desc, Runs desc",
+        "notes": "Elastic: where Cairn runs on a host you monitor, \"two of its three worker adapters start their\ncoding-agent command-line tools with approval prompts disabled and the full task prompt in the\ncommand line\", and ARTEX \"runs its agents in a bypass permission mode\". Cairn's worker drivers\n(oritera/Cairn, cairn/src/cairn/dispatcher/workers/adapters, read 2026-12-05) build exactly\nclaude --session-id <id> --dangerously-skip-permissions -p -- <prompt> and codex exec\n--dangerously-bypass-approvals-and-sandbox -- <prompt>; in container mode the codex worker also\nsets its model provider to one named cairn (model_providers.cairn), and the third worker, pi, runs\nwith --no-context-files and --no-prompt-templates. The dispatcher runs as cairn dispatch --config\ndispatch.yaml. Developers pass the same flags on their own machines, so a hit on a workstation is\nexpected; one on a server, a container host or under a service account is not. Rows that name\nCairn come first. Added 2026-12-06, each from its vendor's own reference (read 2026-12-06):\nClaude Code's --permission-mode bypassPermissions, which its CLI reference calls the equivalent of\n--dangerously-skip-permissions; Codex's --yolo alias, --sandbox danger-full-access and\n--ask-for-approval never (or -a never); Gemini CLI's --approval-mode yolo, which replaces its\ndeprecated --yolo; GitHub Copilot CLI's --allow-all-tools, --allow-all-paths and --yolo; Kiro CLI's\nand Amazon Q's --trust-all-tools; Aider's --yes-always; and Grok Build's --always-approve and\n--yolo (Cursor's CLI documentation now redirects there). Grok Build also accepts\n--dangerously-skip-permissions, so that flag alone does not prove the program is claude. Added\n2027-01-02, each read that day in its vendor's reference: Claude Code's\n--allow-dangerously-skip-permissions, which puts that mode in reach of a session without starting in\nit and which the flag without \"allow\" does not match; Codex's --dangerously-bypass-hook-trust, which\nruns hooks without their recorded trust; and Copilot's --allow-all-urls. Left out: Kiro's -a, short\nfor --trust-all-tools, Gemini's -y and Aider's --yes abbreviation, which other programs take (ls -a,\napt-get -y, --yes); Copilot's bare --allow-all, which Deno takes too; Codex's --full-auto, removed,\nand it kept the sandbox on; Amp's --dangerously-allow-all, which Amp's documentation no longer names (Amp no longer asks before\nrunning tools at all); and Goose, whose autonomous mode is its default, set by GOOSE_MODE.",
         "placeholders": []
       },
       "splunk": {
-        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where (Processes.process=\"*model_providers.cairn*\" OR Processes.process=\"*cairn dispatch*\" OR Processes.process=\"*--dangerously-skip-permissions*\" OR Processes.process=\"*--dangerously-bypass-approvals-and-sandbox*\" OR Processes.process=\"*--no-context-files*\" OR Processes.process=\"*--permission-mode bypasspermissions*\" OR Processes.process=\"*--permission-mode=bypasspermissions*\" OR Processes.process=\"*danger-full-access*\" OR Processes.process=\"*--ask-for-approval never*\" OR Processes.process=\"*--ask-for-approval=never*\" OR Processes.process=\"* -a never*\" OR Processes.process=\"*--approval-mode yolo*\" OR Processes.process=\"*--approval-mode=yolo*\" OR Processes.process=\"*--allow-all-tools*\" OR Processes.process=\"*--allow-all-paths*\" OR Processes.process=\"*--trust-all-tools*\" OR Processes.process=\"*--yes-always*\" OR Processes.process=\"*--always-approve*\" OR Processes.process=\"*--yolo*\") by Processes.dest Processes.user Processes.parent_process_name Processes.process\n| rename Processes.* AS *\n| eval cmd = lower(process), signal = case(like(cmd, \"%model_providers.cairn%\") OR like(cmd, \"%cairn dispatch%\"), \"Cairn dispatcher or model provider\", like(cmd, \"%--dangerously-skip-permissions%\") AND like(cmd, \"%--session-id%\"), \"claude worker with a session id and permissions skipped\", like(cmd, \"%--dangerously-bypass-approvals-and-sandbox%\"), \"codex with approvals and sandbox bypassed\", like(cmd, \"%--dangerously-skip-permissions%\"), \"claude or grok with permissions skipped\", like(cmd, \"%--permission-mode bypasspermissions%\") OR like(cmd, \"%--permission-mode=bypasspermissions%\"), \"claude in bypassPermissions mode\", like(cmd, \"%danger-full-access%\") OR like(cmd, \"%--ask-for-approval never%\") OR like(cmd, \"%--ask-for-approval=never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%codex%\") AND like(cmd, \"% -a never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%--approval-mode yolo%\") OR like(cmd, \"%--approval-mode=yolo%\"), \"gemini approving every action\", like(cmd, \"%--allow-all-tools%\") OR like(cmd, \"%--allow-all-paths%\"), \"copilot with its tool or path checks off\", like(cmd, \"%--trust-all-tools%\"), \"kiro or q trusting every tool\", like(cmd, \"%--yes-always%\"), \"aider saying yes to everything\", like(cmd, \"%--always-approve%\"), \"grok build approving every tool\", like(cmd, \"%--yolo%\"), \"an agent CLI in yolo mode\", like(cmd, \"%--no-context-files%\") AND like(cmd, \"%--no-prompt-templates%\"), \"pi with context files and prompt templates off\")\n| where isnotnull(signal)\n| eval names_cairn = if(signal=\"Cairn dispatcher or model provider\", 1, 0)\n| stats sum(count) AS runs min(first) AS first_seen max(last) AS last_seen values(signal) AS signals values(user) AS accounts values(parent_process_name) AS parents values(process) AS commands max(names_cairn) AS names_cairn BY dest\n| eval commands = mvindex(commands, 0, 4)\n| sort 0 -names_cairn -runs",
+        "search": "| tstats summariesonly=true fillnull_value=\"none\" count min(_time) AS first max(_time) AS last from datamodel=Endpoint.Processes where (Processes.process=\"*model_providers.cairn*\" OR Processes.process=\"*cairn dispatch*\" OR Processes.process=\"*--dangerously-skip-permissions*\" OR Processes.process=\"*--dangerously-bypass-approvals-and-sandbox*\" OR Processes.process=\"*--no-context-files*\" OR Processes.process=\"*--permission-mode bypasspermissions*\" OR Processes.process=\"*--permission-mode=bypasspermissions*\" OR Processes.process=\"*--allow-dangerously-skip-permissions*\" OR Processes.process=\"*danger-full-access*\" OR Processes.process=\"*--ask-for-approval never*\" OR Processes.process=\"*--ask-for-approval=never*\" OR Processes.process=\"* -a never*\" OR Processes.process=\"*--dangerously-bypass-hook-trust*\" OR Processes.process=\"*--approval-mode yolo*\" OR Processes.process=\"*--approval-mode=yolo*\" OR Processes.process=\"*--allow-all-tools*\" OR Processes.process=\"*--allow-all-paths*\" OR Processes.process=\"*--allow-all-urls*\" OR Processes.process=\"*--trust-all-tools*\" OR Processes.process=\"*--yes-always*\" OR Processes.process=\"*--always-approve*\" OR Processes.process=\"*--yolo*\") by Processes.dest Processes.user Processes.parent_process_name Processes.process\n| rename Processes.* AS *\n| eval cmd = lower(process), signal = case(like(cmd, \"%model_providers.cairn%\") OR like(cmd, \"%cairn dispatch%\"), \"Cairn dispatcher or model provider\", like(cmd, \"%--dangerously-skip-permissions%\") AND like(cmd, \"%--session-id%\"), \"claude worker with a session id and permissions skipped\", like(cmd, \"%--dangerously-bypass-approvals-and-sandbox%\"), \"codex with approvals and sandbox bypassed\", like(cmd, \"%--dangerously-skip-permissions%\"), \"claude or grok with permissions skipped\", like(cmd, \"%--permission-mode bypasspermissions%\") OR like(cmd, \"%--permission-mode=bypasspermissions%\"), \"claude in bypassPermissions mode\", like(cmd, \"%--allow-dangerously-skip-permissions%\"), \"claude with bypassPermissions in reach of the session\", like(cmd, \"%danger-full-access%\") OR like(cmd, \"%--ask-for-approval never%\") OR like(cmd, \"%--ask-for-approval=never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%codex%\") AND like(cmd, \"% -a never%\"), \"codex with its sandbox or approvals off\", like(cmd, \"%--dangerously-bypass-hook-trust%\"), \"codex running hooks without their recorded trust\", like(cmd, \"%--approval-mode yolo%\") OR like(cmd, \"%--approval-mode=yolo%\"), \"gemini approving every action\", like(cmd, \"%--allow-all-tools%\") OR like(cmd, \"%--allow-all-paths%\") OR like(cmd, \"%--allow-all-urls%\"), \"copilot with its tool, path or URL checks off\", like(cmd, \"%--trust-all-tools%\"), \"kiro or q trusting every tool\", like(cmd, \"%--yes-always%\"), \"aider saying yes to everything\", like(cmd, \"%--always-approve%\"), \"grok build approving every tool\", like(cmd, \"%--yolo%\"), \"an agent CLI in yolo mode\", like(cmd, \"%--no-context-files%\") AND like(cmd, \"%--no-prompt-templates%\"), \"pi with context files and prompt templates off\")\n| where isnotnull(signal)\n| eval names_cairn = if(signal=\"Cairn dispatcher or model provider\", 1, 0)\n| stats sum(count) AS runs min(first) AS first_seen max(last) AS last_seen values(signal) AS signals values(user) AS accounts values(parent_process_name) AS parents values(process) AS commands max(names_cairn) AS names_cairn BY dest\n| eval commands = mvindex(commands, 0, 4)\n| sort 0 -names_cairn -runs",
         "earliest": "-14d@d",
         "latest": "now",
         "placeholders": [],
@@ -2320,7 +2321,7 @@
       "id": "H-AGT-079",
       "kind": "hunt",
       "title": "A server-side script, executable or SSH key written over FTP or SFTP",
-      "description": "GTIG (2026-10-30) and Microsoft (2026-11-25) saw agents publish to App Service over FTP, which H-AGT-054 reads from App Service's own log; Unit 42 (2026-11-24) saw ASPX web shells and web.config files pushed to more than 40 folders of an IIS server over SMB in 26 minutes; H-AGT-056 reads root's authorized_keys being written. This reads the same act on your own FTP and SFTP servers: a file written, or renamed, to a name a web server or a shell would run (php, phtml, phar, asp, aspx, ashx, asmx, jsp, jspx, war, cfm, cgi, pl, sh, exe, dll, ps1, bat, cmd, vbs, hta) or to web.config, .htaccess, sitecustomize.py or authorized_keys. It reads the servers' own lines as vsftpd 3.0.5 and OpenSSH 9.6p1 write them (scripts/tests/nonweb-hunt-log-lines.txt holds a captured set): vsftpd's OK UPLOAD and OK RENAME (a rename's quoted field holds both names, the new one last), which reach syslog with syslog_enable=YES and xferlog_enable=YES; and the SFTP server's open-for-write and rename lines, which OpenSSH writes only when the subsystem logs at INFO (Subsystem sftp internal-sftp -l INFO; the default logs no file operations). An SFTP line does not name the client: the session's \"session opened for local user\" line does, under the same process ID, so lines are grouped into sessions per server and process, a new session starting at each such line. Find the data first: index=* earliest=-1d@d (\"OK UPLOAD:\" OR \"session opened for local user\") | stats count by index sourcetype, then set <FTP_INDEX>. One row per FTP process or SFTP session that wrote such a file. ProFTPD, Pure-FTPd, IIS FTP and FileZilla Server write other formats: add their lines in the same shape. ATT&CK T1505.003, T1105, T1098.004.",
+      "description": "GTIG (2026-10-30) and Microsoft (2026-11-25) saw agents publish to App Service over FTP, which H-AGT-054 reads from App Service's own log; Unit 42 (2026-11-24) saw ASPX web shells and web.config files pushed to more than 40 folders of an IIS server over SMB in 26 minutes; H-AGT-056 reads root's authorized_keys being written. This reads the same act on your own FTP and SFTP servers: a file written, or renamed, to a name a web server or a shell would run (php, phtml, phar, asp, aspx, ashx, asmx, jsp, jspx, war, cfm, cgi, pl, sh, exe, dll, ps1, bat, cmd, vbs, hta) or to web.config, .htaccess, sitecustomize.py or authorized_keys. It reads the servers' own lines as vsftpd 3.0.5 and OpenSSH 9.6p1 write them (scripts/tests/nonweb-hunt-log-lines.txt holds a captured set): vsftpd's OK UPLOAD and OK RENAME (a rename's quoted field holds both names, the new one last), which reach syslog with syslog_enable=YES and xferlog_enable=YES; and the SFTP server's open-for-write and rename lines, which OpenSSH writes only when the subsystem logs at INFO (Subsystem sftp internal-sftp -l INFO; the default logs no file operations). OpenSSH names READ first, so a file opened for both is logged as flags READ,WRITE and the base search names that form too. An SFTP line does not name the client: the session's \"session opened for local user\" line does, under the same process ID, so lines are grouped into sessions per server and process, a new session starting at each such line. Find the data first: index=* earliest=-1d@d (\"OK UPLOAD:\" OR \"session opened for local user\") | stats count by index sourcetype, then set <FTP_INDEX>. One row per FTP process or SFTP session that wrote such a file. ProFTPD, Pure-FTPd, IIS FTP and FileZilla Server write other formats: add their lines in the same shape. ATT&CK T1505.003, T1105, T1098.004.",
       "data_sources": [
         "FTP and SFTP server logs (syslog)",
         "Linux syslog"
@@ -2344,7 +2345,7 @@
         "placeholders": []
       },
       "splunk": {
-        "search": "index=<FTP_INDEX> earliest=-30d@d (\"OK UPLOAD:\" OR \"OK RENAME:\" OR \"flags WRITE\" OR \"rename old\" OR \"session opened for local user\")\n| rex \"(?<proc>vsftpd|internal-sftp|sftp-server)\\[(?<pid>\\d+)\\]:\\s(?<msg>.*)\"\n| where isnotnull(proc) AND isnotnull(pid)\n| eval opened = if(like(msg, \"session opened for local user %\"), 1, 0)\n| rex field=msg \"OK (?:UPLOAD|RENAME): Client \\\"[^\\\"]*\\\", \\\"(?<ftp_path>[^\\\"]+)\\\"\"\n| rex field=msg \"^open \\\"(?<sftp_open>[^\\\"]+)\\\" flags [A-Z,]*WRITE\"\n| rex field=msg \"rename old \\\"[^\\\"]*\\\" new \\\"(?<sftp_rename>[^\\\"]+)\\\"\"\n| eval path = if(proc=\"vsftpd\", ftp_path, coalesce(sftp_open, sftp_rename))\n| eval risky = if(match(path, \"(?i)(\\.(php\\d?|phtml|phar|aspx?|ashx|asmx|jspx?|war|cfm|cgi|pl|sh|exe|dll|ps1|bat|cmd|vbs|hta)|/(web\\.config|\\.htaccess|sitecustomize\\.py|authorized_keys2?))$\"), 1, 0)\n| where opened=1 OR risky=1\n| rex field=msg \"^\\[(?<ftp_user>[^\\]]+)\\]\"\n| rex field=msg \"^session opened for local user (?<sftp_user>\\S+) from\"\n| rex field=msg \"Client \\\"(?<ftp_client>[^\\\"]+)\\\"\"\n| rex field=msg \"^session opened for local user \\S+ from \\[(?<sftp_client>[^\\]]+)\\]\"\n| eval user = coalesce(ftp_user, sftp_user), client = coalesce(ftp_client, sftp_client), path = if(risky=1, path, null())\n| sort 0 _time\n| streamstats sum(opened) AS session BY host proc pid\n| fillnull value=0 session\n| stats count(path) AS writes values(path) AS files values(user) AS users values(client) AS clients min(_time) AS first_seen max(_time) AS last_seen BY host proc pid session\n| where writes > 0\n| eval files = mvindex(files, 0, 19)\n| sort 0 first_seen\n| convert ctime(first_seen) ctime(last_seen)",
+        "search": "index=<FTP_INDEX> earliest=-30d@d (\"OK UPLOAD:\" OR \"OK RENAME:\" OR \"flags WRITE\" OR \"flags READ,WRITE\" OR \"rename old\" OR \"session opened for local user\")\n| rex \"(?<proc>vsftpd|internal-sftp|sftp-server)\\[(?<pid>\\d+)\\]:\\s(?<msg>.*)\"\n| where isnotnull(proc) AND isnotnull(pid)\n| eval opened = if(like(msg, \"session opened for local user %\"), 1, 0)\n| rex field=msg \"OK (?:UPLOAD|RENAME): Client \\\"[^\\\"]*\\\", \\\"(?<ftp_path>[^\\\"]+)\\\"\"\n| rex field=msg \"^open \\\"(?<sftp_open>[^\\\"]+)\\\" flags [A-Z,]*WRITE\"\n| rex field=msg \"rename old \\\"[^\\\"]*\\\" new \\\"(?<sftp_rename>[^\\\"]+)\\\"\"\n| eval path = if(proc=\"vsftpd\", ftp_path, coalesce(sftp_open, sftp_rename))\n| eval risky = if(match(path, \"(?i)(\\.(php\\d?|phtml|phar|aspx?|ashx|asmx|jspx?|war|cfm|cgi|pl|sh|exe|dll|ps1|bat|cmd|vbs|hta)|/(web\\.config|\\.htaccess|sitecustomize\\.py|authorized_keys2?))$\"), 1, 0)\n| where opened=1 OR risky=1\n| rex field=msg \"^\\[(?<ftp_user>[^\\]]+)\\]\"\n| rex field=msg \"^session opened for local user (?<sftp_user>\\S+) from\"\n| rex field=msg \"Client \\\"(?<ftp_client>[^\\\"]+)\\\"\"\n| rex field=msg \"^session opened for local user \\S+ from \\[(?<sftp_client>[^\\]]+)\\]\"\n| eval user = coalesce(ftp_user, sftp_user), client = coalesce(ftp_client, sftp_client), path = if(risky=1, path, null())\n| sort 0 _time\n| streamstats sum(opened) AS session BY host proc pid\n| fillnull value=0 session\n| stats count(path) AS writes values(path) AS files values(user) AS users values(client) AS clients min(_time) AS first_seen max(_time) AS last_seen BY host proc pid session\n| where writes > 0\n| eval files = mvindex(files, 0, 19)\n| sort 0 first_seen\n| convert ctime(first_seen) ctime(last_seen)",
         "earliest": "-30d@d",
         "latest": "now",
         "placeholders": [
@@ -3356,7 +3357,7 @@
       "id": "R-B-AGT-008",
       "kind": "rule",
       "title": "Identity control-plane writes beyond the actor's envelope",
-      "description": "A principal performing an identity-plane write (credential added to an app or service principal, owner added, role assigned, consent granted) more than 5 times its own 30-day daily 99th percentile - or doing it at all when it is not on the approved list. ATT&CK T1098.001, T1098.003, T1078.004.",
+      "description": "A principal performing an identity-plane write (credential added to an app or service principal, owner added, role assigned, consent granted) more than 5 times its own 30-day daily 99th percentile - or doing it at all when it is not on the approved list. A role activation in Privileged Identity Management is left out; R-C-AGT-002 reads those. ATT&CK T1098.001, T1098.003, T1078.004.",
       "data_sources": [
         "identity provider audit logs (directory and application changes)"
       ],
@@ -3376,7 +3377,7 @@
         "examples/agentic-ai-attacks/splunk-savedsearches.conf"
       ],
       "sentinel": {
-        "description": "A principal adding app/SP credentials, owners, role assignments or consents more than 5x its own 14-day daily 99th percentile, or at all when not on the approved list (tc7_saas envelope port). Storm-0940 agents added application credentials for persistence (Microsoft via CSA 2026-10-28). Status: needs_validation.",
+        "description": "A principal adding app/SP credentials, owners, role assignments or consents more than 5x its own 14-day daily 99th percentile, or at all when not on the approved list (tc7_saas envelope port). A role activation in Privileged Identity Management is left out; R-C-AGT-002 reads those. Storm-0940 agents added application credentials for persistence (Microsoft via CSA 2026-10-28). Status: needs_validation.",
         "severity": "High",
         "tactics": [
           "Persistence",
@@ -3384,13 +3385,13 @@
         ],
         "frequency": "1h",
         "period": "14d",
-        "query": "let approved = dynamic([\"<AUTOMATION_IDENTITY>\"]);\nlet ops = dynamic([\"Add service principal credentials\", \"Certificates and secrets management\", \"Add owner to application\",\n                   \"Add owner to service principal\", \"Add app role assignment to service principal\", \"Add member to role\", \"Consent to application\"]);\nlet writes = AuditLogs\n    | where TimeGenerated > ago(14d)\n    | where OperationName has_any (ops)\n    // has_any is a phrase match, so \"Add member to role\" also matches the Privileged Identity\n    // Management activity names (\"Add member to role completed (PIM activation)\" ...). Those are\n    // people activating their own eligible roles; left in, every activation alerts. The\n    // directory may record the same activation a second time under the plain name, written by\n    // the PIM service itself: look for that actor in your own AuditLogs and add it to `approved`.\n    | where OperationName !has \"PIM\"\n    | extend Actor = tolower(coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))),\n             Target = tostring(TargetResources[0].displayName), TargetId = tostring(TargetResources[0].id);\nlet envelope = writes\n    | where TimeGenerated < ago(1d)\n    | summarize Daily = count() by Actor, OperationName, bin(TimeGenerated, 1d)\n    | summarize P99Daily = percentile(Daily, 99), Days = dcount(TimeGenerated) by Actor, OperationName;\nwrites\n| where TimeGenerated > ago(1d)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Count = count(), Targets = make_set(Target, 20), TargetIds = make_set(TargetId, 20) by Actor, OperationName\n| join kind=leftouter envelope on Actor, OperationName\n| extend Approved = Actor in (approved)\n| where not(Approved) or (coalesce(Days, 0) >= 7 and Count > 5 * coalesce(P99Daily, 0.0))\n| project StartTime, EndTime, Actor, OperationName, Count, P99Daily, Days, Approved, Targets, TargetIds",
+        "query": "let approved = dynamic([\"<AUTOMATION_IDENTITY>\"]);\nlet ops = dynamic([\"Add service principal credentials\", \"Certificates and secrets management\", \"Add owner to application\",\n                   \"Add owner to service principal\", \"Add app role assignment to service principal\", \"Add member to role\", \"Consent to application\"]);\nlet writes = AuditLogs\n    | where TimeGenerated > ago(14d)\n    | where OperationName has_any (ops)\n    // has_any is a phrase match, so \"Add member to role\" also matches the Privileged Identity\n    // Management activity names (\"Add member to role completed (PIM activation)\" ...). Those are\n    // people activating their own eligible roles; left in, every activation alerts. An assignment\n    // made through PIM (\"Add member to role in PIM completed (permanent)\") is a write and stays\n    // in. The directory may record the same activation a second time under the plain name, written\n    // by the PIM service itself: look for that actor in your own AuditLogs and add it to `approved`.\n    | where OperationName !has \"PIM activation\"\n    | extend Actor = tolower(coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))),\n             Target = tostring(TargetResources[0].displayName), TargetId = tostring(TargetResources[0].id);\nlet envelope = writes\n    | where TimeGenerated < ago(1d)\n    | summarize Daily = count() by Actor, OperationName, bin(TimeGenerated, 1d)\n    | summarize P99Daily = percentile(Daily, 99), Days = dcount(TimeGenerated) by Actor, OperationName;\nwrites\n| where TimeGenerated > ago(1d)\n| summarize StartTime = min(TimeGenerated), EndTime = max(TimeGenerated), Count = count(), Targets = make_set(Target, 20), TargetIds = make_set(TargetId, 20) by Actor, OperationName\n| join kind=leftouter envelope on Actor, OperationName\n| extend Approved = Actor in (approved)\n| where not(Approved) or (coalesce(Days, 0) >= 7 and Count > 5 * coalesce(P99Daily, 0.0))\n| project StartTime, EndTime, Actor, OperationName, Count, P99Daily, Days, Approved, Targets, TargetIds",
         "placeholders": [
           "<AUTOMATION_IDENTITY>"
         ]
       },
       "splunk": {
-        "search": "index=<AAD_INDEX> sourcetype=<AAD_AUDIT_SOURCETYPE> earliest=-24h@h latest=@h (\"Add service principal credentials\" OR \"Certificates and secrets management\" OR \"Add owner to application\" OR \"Add owner to service principal\" OR \"Add app role assignment to service principal\" OR \"Add member to role\" OR \"Consent to application\")\n| eval actor = lower(coalesce('properties.initiatedBy.user.userPrincipalName', 'initiatedBy.user.userPrincipalName', 'properties.initiatedBy.app.displayName', 'initiatedBy.app.displayName', 'properties.initiatedBy.app.servicePrincipalId', 'initiatedBy.app.servicePrincipalId', \"(unknown)\")), op = coalesce(operationName, 'properties.activityDisplayName', activityDisplayName, \"(unknown)\")\n| stats count values('properties.targetResources{}.displayName') AS targets min(_time) AS _time max(_time) AS last_write BY actor op\n| lookup agt_identity_op_envelope.csv actor op OUTPUT p99_daily days\n| lookup agt_sp_change_actors.csv actor OUTPUT approved\n| where isnull(approved) OR (coalesce(days, 0) >= 7 AND count > 5 * coalesce(p99_daily, 0))\n| eval rule_id = \"R-B-AGT-008\", risk_score = if(isnull(approved), 70, 50), entity_key = actor\n| table _time last_write rule_id risk_score entity_key actor op count p99_daily approved targets\n| collect index=<RISK_INDEX>",
+        "search": "index=<AAD_INDEX> sourcetype=<AAD_AUDIT_SOURCETYPE> earliest=-24h@h latest=@h (\"Add service principal credentials\" OR \"Certificates and secrets management\" OR \"Add owner to application\" OR \"Add owner to service principal\" OR \"Add app role assignment to service principal\" OR \"Add member to role\" OR \"Consent to application\")\n| eval actor = lower(coalesce('properties.initiatedBy.user.userPrincipalName', 'initiatedBy.user.userPrincipalName', 'properties.initiatedBy.app.displayName', 'initiatedBy.app.displayName', 'properties.initiatedBy.app.servicePrincipalId', 'initiatedBy.app.servicePrincipalId', \"(unknown)\")), op = coalesce(operationName, 'properties.activityDisplayName', activityDisplayName, \"(unknown)\")\n| where NOT like(op, \"%(PIM activation)%\")\n| stats count values('properties.targetResources{}.displayName') AS targets min(_time) AS _time max(_time) AS last_write BY actor op\n| lookup agt_identity_op_envelope.csv actor op OUTPUT p99_daily days\n| lookup agt_sp_change_actors.csv actor OUTPUT approved\n| where isnull(approved) OR (coalesce(days, 0) >= 7 AND count > 5 * coalesce(p99_daily, 0))\n| eval rule_id = \"R-B-AGT-008\", risk_score = if(isnull(approved), 70, 50), entity_key = actor\n| table _time last_write rule_id risk_score entity_key actor op count p99_daily approved targets\n| collect index=<RISK_INDEX>",
         "earliest": "-24h@h",
         "latest": "@h",
         "schedule": "13 * * * *",
@@ -3473,7 +3474,8 @@
         "tactics": [
           "InitialAccess",
           "Execution",
-          "CommandAndControl"
+          "CommandAndControl",
+          "Persistence"
         ],
         "frequency": "1h",
         "period": "14d",
@@ -3497,7 +3499,7 @@
       "id": "R-C-AGT-002",
       "kind": "rule",
       "title": "Spray to identity persistence chain",
-      "description": "Ordered: a source sprays (R-D-AGT-003), one of the sprayed principals then authenticates successfully from that same source within 1 hour, and that principal performs an identity-plane write (R-B-AGT-008) within 4 hours. Response to pre-approve: disable the user, revoke its sessions and undo the identity-plane write (pack's choice).",
+      "description": "Ordered: a source sprays (R-D-AGT-003), one of the sprayed principals then authenticates successfully from that same source within 1 hour, and that principal performs an identity-plane write within 4 hours: an operation of R-B-AGT-008, or a role activation in Privileged Identity Management, which that rule leaves out. Response to pre-approve: disable the user, revoke its sessions and undo the identity-plane write (pack's choice).",
       "data_sources": [
         "authentication logs (sign-in successes and failures)",
         "identity provider audit logs (directory and application changes)",
@@ -3528,12 +3530,14 @@
         "placeholders": []
       },
       "splunk": {
-        "search": "index=<RISK_INDEX> rule_id=\"R-D-AGT-003\"\n| fields _time src principals\n| eval principals = split(principals, \"|\")\n| mvexpand principals\n| rename _time AS t_spray, principals AS user\n| join type=inner max=0 src user [| tstats summariesonly=true count from datamodel=Authentication.Authentication where Authentication.action=\"success\" earliest=-6h by Authentication.src Authentication.user _time span=1m | rename Authentication.* AS *, _time AS t_success | fields src user t_success]\n| where t_success > t_spray AND t_success <= t_spray + 3600\n| eval user = lower(user)\n| join type=inner max=0 user [search index=<RISK_INDEX> rule_id=\"R-B-AGT-008\" | rename actor AS user, last_write AS t_write | dedup user op | fields user t_write op]\n| where t_write > t_success AND t_write <= t_success + 14400\n| eval _time = t_spray, rule_id = \"R-C-AGT-002\", risk_score = 100, entity_key = user\n| table _time rule_id risk_score entity_key user src t_spray t_success t_write op",
+        "search": "index=<RISK_INDEX> rule_id=\"R-D-AGT-003\"\n| fields _time src principals\n| eval principals = split(principals, \"|\")\n| mvexpand principals\n| rename _time AS t_spray, principals AS user\n| join type=inner max=0 src user [| tstats summariesonly=true count from datamodel=Authentication.Authentication where Authentication.action=\"success\" earliest=-6h@h by Authentication.src Authentication.user _time span=1m | rename Authentication.* AS *, _time AS t_success | fields src user t_success]\n| where t_success > t_spray AND t_success <= t_spray + 3600\n| eval user = lower(user)\n| join type=inner max=0 user [search index=<AAD_INDEX> sourcetype=<AAD_AUDIT_SOURCETYPE> (\"Add service principal credentials\" OR \"Certificates and secrets management\" OR \"Add owner to application\" OR \"Add owner to service principal\" OR \"Add app role assignment to service principal\" OR \"Add member to role\" OR \"Consent to application\") | eval user = lower(coalesce('properties.initiatedBy.user.userPrincipalName', 'initiatedBy.user.userPrincipalName')), op = coalesce(operationName, 'properties.activityDisplayName', activityDisplayName, \"(unknown)\"), t_write = _time | where isnotnull(user) | fields user t_write op]\n| where t_write > t_success AND t_write <= t_success + 14400\n| stats min(t_spray) AS t_spray min(t_success) AS t_success min(t_write) AS t_write values(op) AS op BY user src\n| eval _time = t_spray, rule_id = \"R-C-AGT-002\", risk_score = 100, entity_key = user\n| table _time rule_id risk_score entity_key user src t_spray t_success t_write op",
         "earliest": "-6h@h",
         "latest": "now",
         "schedule": "20 * * * *",
         "risk_score": "100",
         "placeholders": [
+          "<AAD_AUDIT_SOURCETYPE>",
+          "<AAD_INDEX>",
           "<RISK_INDEX>"
         ],
         "lookups": [],
@@ -3874,7 +3878,7 @@
       "id": "R-D-AGT-013",
       "kind": "rule",
       "title": "Webshell written by the database server",
-      "description": "A database server process (MySQL, MariaDB, PostgreSQL or SQL Server) writing a .jsp/.jspx/.php/.phtml/.asp/.aspx/.ashx/.asmx file - the end state of MySQL general-log poisoning (SET GLOBAL general_log_file to a web path, SET GLOBAL general_log = 1, SELECT a script body), which GTIG observed ARTEX agents use to plant cl1217.jsp-style webshells (GTIG 2026-10-30). Microsoft (2026-11-25) hunts the same write from any database server process; the extension list is Microsoft's, and the process list is Microsoft's, given here as the Windows image names. Windows Sysmon file-create (event 11) only; a Linux database server is covered by the Sentinel rule, not here. The sourcetype is matched in its current form (XmlWinEventLog, with the Sysmon channel as the source) and its legacy one, as hunt H-AGT-040 does. Add the query-log half below if you collect MySQL logs. Response to pre-approve: isolate the database host and take the written file out of the web root (pack's choice). Sysmon logs event 11 \"when a file is created or overwritten\" (Microsoft's Sysmon page), which does not name a rename, so a shell renamed into place, which the Sentinel rule reads as FileRenamed, may not be seen here. ATT&CK T1505.003, T1190.",
+      "description": "A database server process (MySQL, MariaDB, PostgreSQL or SQL Server) writing a .jsp/.jspx/.php/.phtml/.asp/.aspx/.ashx/.asmx file - the end state of MySQL general-log poisoning (SET GLOBAL general_log_file to a web path, SET GLOBAL general_log = 1, SELECT a script body), which GTIG observed ARTEX agents use to plant cl1217.jsp-style webshells (GTIG 2026-10-30). Microsoft (2026-11-25) hunts the same write from any database server process; the extension list is Microsoft's, and the process list is Microsoft's, given here as the Windows image names. Windows Sysmon file-create (event 11) only; a Linux database server is covered by the Sentinel rule, not here. The sourcetype is matched in its current form (XmlWinEventLog, with the Sysmon channel as the source) and its legacy one, as hunt H-AGT-040 does. The append clause reads the MySQL query log: delete it if you do not collect that log. Response to pre-approve: isolate the database host and take the written file out of the web root (pack's choice). Sysmon logs event 11 \"when a file is created or overwritten\" (Microsoft's Sysmon page), which does not name a rename, so a shell renamed into place, which the Sentinel rule reads as FileRenamed, may not be seen here. ATT&CK T1505.003, T1190.",
       "data_sources": [
         "Windows Security event log (domain controllers and servers)",
         "endpoint process events (EDR or Sysmon)",
@@ -3993,7 +3997,8 @@
         "description": "Requests Wiz recorded ARTEX agents sending to SSO/OAuth endpoints: a JWT with header {\"alg\":\"none\"} (base64 eyJhbGciOiJub25l), code=AAAA&state=notvalidb64, and the probe /zzz-nonexistent-xyz123 (Wiz 2026-10-22), matched by its shape rather than the literal: zzz-nonexistent or zzz_nonexistent (Datadog 2026-11-09 saw zzz_nonexistent_abc.txt), zzzrandom (Unit 42 2026-10-30), and the SSRF canary path /_i<counter>_probe_missing in Wiz's Black October list (Bitrise). Status: needs_validation.",
         "severity": "Medium",
         "tactics": [
-          "InitialAccess"
+          "InitialAccess",
+          "CredentialAccess"
         ],
         "frequency": "15m",
         "period": "15m",
@@ -4166,7 +4171,7 @@
       "id": "R-D-AGT-019",
       "kind": "rule",
       "title": "Probe-account or disposable-mail identity activity",
-      "description": "Sign-in or registration activity for usernames shaped like an agent's probe accounts (i<intent>probe<unix-time>@ and i<intent>canary, where the intent counter runs to two to seven digits because Wiz (2026-11-25) catalogued i49 to i808807, and the pentest-probe and pentestprob names Wiz's Black October list records from the Bitrise incident), shared-mailbox prefixes at your own domain, or API-friendly disposable mail domains (Okta Threat Intelligence 2026-11-06; Expel 2026-10-21 saw five self-registered attacker accounts). Add your IdP's registration events to the Authentication data model or extend the search to its raw index. An event whose source or account reads \"unknown\" is left out, as the KQL rule leaves out an empty one; the header says where the word comes from. ATT&CK T1136.003, T1110.004.",
+      "description": "Sign-in or registration activity for usernames shaped like an agent's probe accounts (i<intent>probe<unix-time>@ and i<intent>canary, where the intent counter runs to two to seven digits because Wiz (2026-11-25) catalogued i49 to i808807, and the pentest-probe and pentestprob names Wiz's Black October list records from the Bitrise incident), shared-mailbox prefixes (the prefix alone, at any domain), or API-friendly disposable mail domains (Okta Threat Intelligence 2026-11-06; Expel 2026-10-21 saw five self-registered attacker accounts). Add your IdP's registration events to the Authentication data model or extend the search to its raw index. An event whose source or account reads \"unknown\" is left out, as the KQL rule leaves out an empty one; the header says where the word comes from. ATT&CK T1136.003, T1110.004.",
       "data_sources": [
         "authentication logs (sign-in successes and failures)"
       ],
@@ -4289,7 +4294,8 @@
         "severity": "Medium",
         "tactics": [
           "Persistence",
-          "Collection"
+          "Collection",
+          "DefenseEvasion"
         ],
         "frequency": "15m",
         "period": "15m",
@@ -4450,17 +4456,18 @@
         "tactics": [
           "CredentialAccess",
           "Discovery",
-          "PrivilegeEscalation"
+          "PrivilegeEscalation",
+          "Reconnaissance"
         ],
         "frequency": "15m",
         "period": "15m",
-        "query": "let approved = dynamic([\"<SYNC_SERVICE_ACCOUNT>\"]);\nSecurityEvent\n| where TimeGenerated > ago(15m)\n| where EventID in (4769, 4768, 4662, 5136)\n| extend Service = extract(@'Name=\"ServiceName\">([^<]*)<', 1, EventData),\n         Encryption = extract(@'Name=\"TicketEncryptionType\">([^<]*)<', 1, EventData),\n         KerberosStatus = extract(@'Name=\"Status\">([^<]*)<', 1, EventData),\n         Requester = extract(@'Name=\"TargetUserName\">([^<]*)<', 1, EventData),\n         ClientAddress = extract(@'Name=\"IpAddress\">([^<]*)<', 1, EventData),\n         Attribute = extract(@'Name=\"AttributeLDAPDisplayName\">([^<]*)<', 1, EventData),\n         ObjectDn = extract(@'Name=\"ObjectDN\">([^<]*)<', 1, EventData)\n| extend Signal = case(\n    EventID == 4769 and Encryption == \"0x17\" and Service !endswith \"$\" and Service !~ \"krbtgt\", \"kerberoast\",\n    EventID == 4768 and KerberosStatus == \"0x6\", \"user enumeration\",\n    EventID == 4662 and Properties matches regex @\"(?i)1131f6a[ad]-9c07-11d1-f79f-00c04fc2dcd2\" and SubjectUserName !endswith \"$\", \"dcsync\",\n    EventID == 5136 and Attribute =~ \"msDS-AllowedToActOnBehalfOfOtherIdentity\", \"delegation write\",\n    \"\")\n| where Signal != \"\"\n| extend Actor = tolower(case(Signal == \"user enumeration\", ClientAddress, Signal == \"kerberoast\", Requester, SubjectUserName)),\n         Item = case(Signal == \"kerberoast\", Service, Signal == \"user enumeration\", Requester, Signal == \"delegation write\", ObjectDn, ObjectName)\n| where Actor !in (approved)\n| summarize DistinctItems = dcount(Item), Events = count(), Addresses = make_set(ClientAddress, 5), DomainControllers = make_set(Computer, 5),\n            StartTime = min(TimeGenerated) by Signal, Actor\n| where (Signal == \"kerberoast\" and DistinctItems >= 10) or (Signal == \"user enumeration\" and DistinctItems >= 20) or Signal in (\"dcsync\", \"delegation write\")\n| extend DomainController = tostring(DomainControllers[0])",
+        "query": "let approved = dynamic([\"<SYNC_SERVICE_ACCOUNT>\"]);\nSecurityEvent\n| where TimeGenerated > ago(15m)\n| where EventID in (4769, 4768, 4662, 5136)\n| extend Service = extract(@'Name=\"ServiceName\">([^<]*)<', 1, EventData),\n         Encryption = extract(@'Name=\"TicketEncryptionType\">([^<]*)<', 1, EventData),\n         KerberosStatus = extract(@'Name=\"Status\">([^<]*)<', 1, EventData),\n         Requester = extract(@'Name=\"TargetUserName\">([^<]*)<', 1, EventData),\n         // Windows writes an IPv4 client as ::ffff:10.0.0.12 in both Kerberos events.\n         ClientAddress = replace_string(extract(@'Name=\"IpAddress\">([^<]*)<', 1, EventData), \"::ffff:\", \"\"),\n         Attribute = extract(@'Name=\"AttributeLDAPDisplayName\">([^<]*)<', 1, EventData),\n         ObjectDn = extract(@'Name=\"ObjectDN\">([^<]*)<', 1, EventData)\n| extend Signal = case(\n    EventID == 4769 and Encryption == \"0x17\" and Service !endswith \"$\" and Service !~ \"krbtgt\", \"kerberoast\",\n    EventID == 4768 and KerberosStatus == \"0x6\", \"user enumeration\",\n    EventID == 4662 and Properties matches regex @\"(?i)1131f6a[ad]-9c07-11d1-f79f-00c04fc2dcd2\" and SubjectUserName !endswith \"$\", \"dcsync\",\n    EventID == 5136 and Attribute =~ \"msDS-AllowedToActOnBehalfOfOtherIdentity\", \"delegation write\",\n    \"\")\n| where Signal != \"\"\n// The approved list holds account names in lower case, without domain or realm. Event 4769 names\n// the account as name@REALM, so the realm is cut; one name in two domains is then one actor.\n| extend Actor = tolower(case(Signal == \"user enumeration\", ClientAddress, Signal == \"kerberoast\", tostring(split(Requester, \"@\")[0]), SubjectUserName)),\n         Item = case(Signal == \"kerberoast\", Service, Signal == \"user enumeration\", Requester, Signal == \"delegation write\", ObjectDn, ObjectName)\n| where Actor !in (approved)\n| summarize DistinctItems = dcount(Item), Events = count(), Addresses = make_set(ClientAddress, 5), DomainControllers = make_set(Computer, 5),\n            StartTime = min(TimeGenerated) by Signal, Actor\n| where (Signal == \"kerberoast\" and DistinctItems >= 10) or (Signal == \"user enumeration\" and DistinctItems >= 20) or Signal in (\"dcsync\", \"delegation write\")\n| extend DomainController = tostring(DomainControllers[0])",
         "placeholders": [
           "<SYNC_SERVICE_ACCOUNT>"
         ]
       },
       "splunk": {
-        "search": "index=<WINDOWS_INDEX> sourcetype=XmlWinEventLog source=\"XmlWinEventLog:Security\" earliest=-25m@m ((EventCode=4769 \"0x17\") OR (EventCode=4768 \"0x6\") OR (EventCode=4662 (\"1131f6aa-9c07-11d1-f79f-00c04fc2dcd2\" OR \"1131f6ad-9c07-11d1-f79f-00c04fc2dcd2\")) OR (EventCode=5136 \"msDS-AllowedToActOnBehalfOfOtherIdentity\"))\n| eval dollar = printf(\"%c\", 36)\n| eval signal = case(EventCode=4769 AND TicketEncryptionType=\"0x17\" AND substr(ServiceName, -1)!=dollar AND lower(ServiceName)!=\"krbtgt\", \"kerberoast\", EventCode=4768 AND Status=\"0x6\", \"user_enumeration\", EventCode=4662 AND match(Properties, \"(?i)1131f6a[ad]-9c07-11d1-f79f-00c04fc2dcd2\") AND substr(SubjectUserName, -1)!=dollar, \"dcsync\", EventCode=5136 AND lower(AttributeLDAPDisplayName)=\"msds-allowedtoactonbehalfofotheridentity\", \"delegation_write\")\n| where isnotnull(signal)\n| eval actor = lower(coalesce(case(signal=\"user_enumeration\", IpAddress, signal=\"kerberoast\", TargetUserName, true(), SubjectUserName), \"(unknown)\")), item = case(signal=\"kerberoast\", ServiceName, signal=\"user_enumeration\", TargetUserName, signal=\"delegation_write\", ObjectDN, true(), ObjectName)\n| stats dc(item) AS distinct_items count values(IpAddress) AS src_ips values(host) AS domain_controllers min(_time) AS _time BY signal actor\n| where (signal=\"kerberoast\" AND distinct_items >= 10) OR (signal=\"user_enumeration\" AND distinct_items >= 20) OR signal=\"dcsync\" OR signal=\"delegation_write\"\n| lookup agt_sp_change_actors.csv actor OUTPUT approved\n| where isnull(approved)\n| eval rule_id = \"R-D-AGT-024\", risk_score = case(signal=\"dcsync\", 95, signal=\"delegation_write\", 80, signal=\"kerberoast\", 75, true(), 55), entity_key = actor, target_host = mvindex(domain_controllers, 0)\n| table _time rule_id risk_score entity_key target_host signal distinct_items count src_ips\n| collect index=<RISK_INDEX>",
+        "search": "index=<WINDOWS_INDEX> sourcetype=XmlWinEventLog source=\"XmlWinEventLog:Security\" earliest=-25m@m ((EventCode=4769 \"0x17\") OR (EventCode=4768 \"0x6\") OR (EventCode=4662 (\"1131f6aa-9c07-11d1-f79f-00c04fc2dcd2\" OR \"1131f6ad-9c07-11d1-f79f-00c04fc2dcd2\")) OR (EventCode=5136 \"msDS-AllowedToActOnBehalfOfOtherIdentity\"))\n| eval dollar = printf(\"%c\", 36)\n| eval signal = case(EventCode=4769 AND TicketEncryptionType=\"0x17\" AND substr(ServiceName, -1)!=dollar AND lower(ServiceName)!=\"krbtgt\", \"kerberoast\", EventCode=4768 AND Status=\"0x6\", \"user_enumeration\", EventCode=4662 AND match(Properties, \"(?i)1131f6a[ad]-9c07-11d1-f79f-00c04fc2dcd2\") AND substr(SubjectUserName, -1)!=dollar, \"dcsync\", EventCode=5136 AND lower(AttributeLDAPDisplayName)=\"msds-allowedtoactonbehalfofotheridentity\", \"delegation_write\")\n| where isnotnull(signal)\n| eval address = replace(IpAddress, \"^::ffff:\", \"\"), actor = lower(coalesce(case(signal=\"user_enumeration\", address, signal=\"kerberoast\", mvindex(split(TargetUserName, \"@\"), 0), true(), SubjectUserName), \"(unknown)\")), item = case(signal=\"kerberoast\", ServiceName, signal=\"user_enumeration\", TargetUserName, signal=\"delegation_write\", ObjectDN, true(), ObjectName)\n| stats dc(item) AS distinct_items count values(address) AS src_ips values(host) AS domain_controllers min(_time) AS _time BY signal actor\n| where (signal=\"kerberoast\" AND distinct_items >= 10) OR (signal=\"user_enumeration\" AND distinct_items >= 20) OR signal=\"dcsync\" OR signal=\"delegation_write\"\n| lookup agt_sp_change_actors.csv actor OUTPUT approved\n| where isnull(approved)\n| eval rule_id = \"R-D-AGT-024\", risk_score = case(signal=\"dcsync\", 95, signal=\"delegation_write\", 80, signal=\"kerberoast\", 75, true(), 55), entity_key = actor, target_host = mvindex(domain_controllers, 0)\n| table _time rule_id risk_score entity_key target_host signal distinct_items count src_ips\n| collect index=<RISK_INDEX>",
         "earliest": "-25m@m",
         "latest": "-10m@m",
         "schedule": "*/15 * * * *",
@@ -4530,7 +4537,7 @@
         "examples/agentic-ai-attacks/splunk-savedsearches.conf"
       ],
       "splunk": {
-        "search": "| tstats summariesonly=true min(_time) AS first_time values(Processes.process) AS evidence from datamodel=Endpoint.Processes where (Processes.parent_process_name IN (\"sqlservr.exe\",\"mysqld.exe\",\"mysqld\",\"oracle.exe\",\"redis-server\") AND Processes.process_name IN (\"cmd.exe\",\"powershell.exe\",\"pwsh.exe\",\"sh\",\"bash\",\"dash\",\"curl\",\"curl.exe\",\"wget\",\"wget.exe\",\"nc\",\"nc.exe\",\"ncat\",\"ncat.exe\")) OR ((Processes.parent_process_name=\"python*\" OR Processes.parent_process_name IN (\"gunicorn\",\"uvicorn\",\"postgres\",\"postgres.exe\")) AND Processes.process_name IN (\"curl\",\"curl.exe\",\"wget\",\"wget.exe\",\"nc\",\"nc.exe\",\"ncat\",\"ncat.exe\"))) by Processes.dest Processes.parent_process_name Processes.process_name\n| rename Processes.* AS *\n| eval signal = if(match(lower(parent_process_name), \"^(python|gunicorn|uvicorn|postgres)\"), \"application server fetch\", \"database server child\")\n| append [| tstats summariesonly=true min(_time) AS first_time values(Filesystem.file_path) AS evidence from datamodel=Endpoint.Filesystem where Filesystem.file_name IN (\"sitecustomize.py\",\"usercustomize.py\") Filesystem.action IN (\"created\",\"modified\") by Filesystem.dest Filesystem.file_name | rename Filesystem.* AS * | eval evidence = mvfilter(NOT match(evidence, \"(?i)^(/usr/lib|/usr/lib64|/etc/python|/usr/share|[a-z]:\\\\\\\\program files|[a-z]:\\\\\\\\python)\")) | where mvcount(evidence) > 0 | eval signal = \"python auto-import file\", process_name = file_name, parent_process_name = \"file write\"]\n| eval _time = first_time, rule_id = \"R-D-AGT-026\", risk_score = case(signal=\"database server child\", 85, signal=\"python auto-import file\", 60, true(), 55), entity_key = dest, target_host = dest, evidence = mvindex(evidence, 0, 4)\n| table _time rule_id risk_score entity_key target_host signal parent_process_name process_name evidence\n| collect index=<RISK_INDEX>",
+        "search": "| tstats summariesonly=true min(_time) AS first_time values(Processes.process) AS evidence from datamodel=Endpoint.Processes where (Processes.parent_process_name IN (\"sqlservr.exe\",\"mysqld.exe\",\"mysqld\",\"oracle.exe\",\"redis-server\") AND Processes.process_name IN (\"cmd.exe\",\"powershell.exe\",\"pwsh.exe\",\"sh\",\"bash\",\"dash\",\"curl\",\"curl.exe\",\"wget\",\"wget.exe\",\"nc\",\"nc.exe\",\"ncat\",\"ncat.exe\")) OR ((Processes.parent_process_name=\"python*\" OR Processes.parent_process_name IN (\"gunicorn\",\"uvicorn\",\"postgres\",\"postgres.exe\")) AND Processes.process_name IN (\"curl\",\"curl.exe\",\"wget\",\"wget.exe\",\"nc\",\"nc.exe\",\"ncat\",\"ncat.exe\")) by Processes.dest Processes.parent_process_name Processes.process_name\n| rename Processes.* AS *\n| eval signal = if(match(lower(parent_process_name), \"^(python|gunicorn|uvicorn|postgres)\"), \"application server fetch\", \"database server child\")\n| append [| tstats summariesonly=true min(_time) AS first_time values(Filesystem.file_path) AS evidence from datamodel=Endpoint.Filesystem where Filesystem.file_name IN (\"sitecustomize.py\",\"usercustomize.py\") Filesystem.action IN (\"created\",\"modified\") by Filesystem.dest Filesystem.file_name | rename Filesystem.* AS * | eval evidence = mvfilter(NOT match(evidence, \"(?i)^(/usr/lib|/usr/lib64|/etc/python|/usr/share|[a-z]:\\\\\\\\program files|[a-z]:\\\\\\\\python)\")) | where mvcount(evidence) > 0 | eval signal = \"python auto-import file\", process_name = file_name, parent_process_name = \"file write\"]\n| eval _time = first_time, rule_id = \"R-D-AGT-026\", risk_score = case(signal=\"database server child\", 85, signal=\"python auto-import file\", 60, true(), 55), entity_key = dest, target_host = dest, evidence = mvindex(evidence, 0, 4)\n| table _time rule_id risk_score entity_key target_host signal parent_process_name process_name evidence\n| collect index=<RISK_INDEX>",
         "earliest": "-15m@m",
         "latest": "-5m@m",
         "schedule": "*/10 * * * *",
@@ -4682,7 +4689,7 @@
       "id": "R-P-AGT-010",
       "kind": "rule",
       "title": "Slow enumeration trajectory",
-      "description": "A client whose daily distinct paths rose on a straight line (r squared at least 0.8, slope at least 10 paths a day) over the last 14 days while never crossing 200 in a 10-minute window. Watchlist entry, not an alert.",
+      "description": "A client whose daily distinct paths rose on a straight line (r squared at least 0.8, slope at least 10 paths a day) over the last 14 days while never crossing 200 in a 10-minute window. Watchlist entry, not an alert. It runs daily, so a client is written again each day while the line holds: count it once.",
       "data_sources": [
         "web access logs (web server, reverse proxy, load balancer or WAF)"
       ],
@@ -4871,7 +4878,7 @@
         "examples/agentic-ai-attacks/waf/f5-data-groups.tmsh"
       ],
       "waf": {
-        "where": "User-Agent header",
+        "where": "User-Agent header (no rule on Akamai: W-AGT-001 refuses it)",
         "threshold": "",
         "evidence": "CyberStrikeAI source (web-shell manager)",
         "false_positive_risk": "None, and blocking is not enough: this is someone driving a shell they believe is on your server. Investigate the requested path.",
@@ -4969,7 +4976,7 @@
         "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
       ],
       "waf": {
-        "where": "Authorization, cookies, URL",
+        "where": "Authorization, cookies, URL (not on Akamai: cookies, URL)",
         "threshold": "",
         "evidence": "Wiz 2026-10-22",
         "false_positive_risk": "None. No working deployment issues unsigned tokens.",
@@ -5002,7 +5009,7 @@
         "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
       ],
       "waf": {
-        "where": "Query, body",
+        "where": "Query, body (not on Akamai: body)",
         "threshold": "",
         "evidence": "S-RM 2026-11-04",
         "false_positive_risk": "Low.",
@@ -5068,7 +5075,7 @@
         "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
       ],
       "waf": {
-        "where": "Path, upload filename",
+        "where": "Path, upload filename (not on Akamai: upload filename), Path (no rule on Akamai)",
         "threshold": "",
         "evidence": "S-RM 2026-11-04 (`i4028.asp`); Wiz 2026-11-25 (the counter runs from `i49` to `i808807`)\nGTIG 2026-10-30 (MySQL general-log poisoning)",
         "false_positive_risk": "Medium. Single-engagement indicator; check your own file naming first. The rule starts at three digits although Wiz saw two, because a two-digit name such as `i18.php` is far likelier in a real application; that floor is this pack's choice, and the hunts match from two digits. Akamai's wildcard version is looser, so it ships as alert: `?` is any character, so it holds only the first character after the `i` to a digit. Its values before 2026-11-28 (`i???` to `i???????`) matched ordinary names too: `index.php`, `info.php`, `install.php`, `include.php`. The current values still match one ordinary name, `i18n.php` (and `I18n.php`), because the stem `i18n` fits `i1??`: a known false positive, accepted because the Akamai rule only alerts. Each value is listed bare and with `.*` after it, because whether `filenameMatch` reads the file name with or without its extension was not confirmed from Akamai's documentation (Delivery Manager's filename match gives `football.*` as matching any extension, which suggests with); the pair matches under either reading. Under the with-extension reading a bare value also fits a short name with its extension (? matches the dot, so `i1?????` fits `i18.php`), an accepted alert-only false positive. That makes 100 values, and Akamai's limit per condition was not confirmed either: check that the rule imports.\nMedium. Not expressible in Akamai's wildcard builder.",
@@ -5090,25 +5097,22 @@
       "attack_techniques": [],
       "platforms": [
         "modsecurity",
-        "f5",
-        "akamai"
+        "f5"
       ],
       "source_files": [
         "examples/agentic-ai-attacks/waf/README.md",
         "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf",
         "examples/agentic-ai-attacks/waf/f5-irule-agentic.tcl",
-        "examples/agentic-ai-attacks/waf/f5-data-groups.tmsh",
-        "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
+        "examples/agentic-ai-attacks/waf/f5-data-groups.tmsh"
       ],
       "waf": {
-        "where": "Body",
+        "where": "Body (no rule on Akamai)",
         "threshold": "",
         "evidence": "CrowdStrike 2026-10-29 (unsigned SAML plus XXE to the metadata service)",
         "false_positive_risk": "Low, but partial: a base64 SAML response hides it from the edge, and on ModSecurity v2 the rule needs the v2-only block in the rule file. The real fix is DTD processing off and signature validation on in the service provider.",
         "engines": [
           "modsecurity",
-          "f5",
-          "akamai"
+          "f5"
         ]
       }
     },
@@ -5123,25 +5127,22 @@
       "attack_techniques": [],
       "platforms": [
         "modsecurity",
-        "f5",
-        "akamai"
+        "f5"
       ],
       "source_files": [
         "examples/agentic-ai-attacks/waf/README.md",
         "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf",
         "examples/agentic-ai-attacks/waf/f5-irule-agentic.tcl",
-        "examples/agentic-ai-attacks/waf/f5-data-groups.tmsh",
-        "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
+        "examples/agentic-ai-attacks/waf/f5-data-groups.tmsh"
       ],
       "waf": {
-        "where": "Client address",
+        "where": "Client address (no rule on Akamai: load the network list)",
         "threshold": "",
         "evidence": "`iocs.csv` rows marked block (CrowdStrike, Zscaler, NorForge, Microsoft and others)",
         "false_positive_risk": "Low today, decaying. The FBI FLASH of 2026-11-13 asks you to vet addresses before blocking because hosting addresses get reassigned. Review on every `iocs.csv` update; expire after 90 days.",
         "engines": [
           "modsecurity",
-          "f5",
-          "akamai"
+          "f5"
         ]
       }
     },
@@ -5189,25 +5190,22 @@
       "attack_techniques": [],
       "platforms": [
         "modsecurity",
-        "f5",
-        "akamai"
+        "f5"
       ],
       "source_files": [
         "examples/agentic-ai-attacks/waf/README.md",
         "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf",
         "examples/agentic-ai-attacks/waf/f5-irule-agentic.tcl",
-        "examples/agentic-ai-attacks/waf/f5-data-groups.tmsh",
-        "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
+        "examples/agentic-ai-attacks/waf/f5-data-groups.tmsh"
       ],
       "waf": {
-        "where": "Multipart body",
+        "where": "Multipart body (no rule on Akamai)",
         "threshold": "",
         "evidence": "Amazon 2026-11-20: Cairn agents found a path-traversal zero-day in an upload filename parameter in about 11 minutes and wrote a Python auto-import file for a root shell",
         "false_positive_risk": "Low. On Akamai this is left to the managed attack groups.",
         "engines": [
           "modsecurity",
-          "f5",
-          "akamai"
+          "f5"
         ]
       }
     },
@@ -5266,7 +5264,7 @@
         "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
       ],
       "waf": {
-        "where": "Path, query, form body",
+        "where": "Path, query, form body (not on Akamai: form body)",
         "threshold": "",
         "evidence": "Amazon 2026-11-20: Cairn agents found traversal in an upload endpoint's filename parameter and reached arbitrary file write in about 11 minutes",
         "false_positive_risk": "Low in a path, where a browser resolves dot-segments before sending. Medium in parameters: an application that passes relative paths or redirect targets in a parameter will trip it, so read the log-only week before enforcing. Your managed rule set already covers this class; this keeps it on when that set runs permissively.",
@@ -5332,7 +5330,7 @@
         "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
       ],
       "waf": {
-        "where": "Path, query, body, upload filename; request headers for the host marker",
+        "where": "Path, query, body, upload filename; request headers for the host marker (not on Akamai: upload filename)",
         "threshold": "",
         "evidence": "CyberStrike source, `tool/inject-probe/` (`send.ts`, `probe/xss.ts`, `probe/crlf.ts`, `probe/host-header.ts`, `payloads/xss.ts`, `payloads/ssti.ts`, `payloads/file-upload.ts`), read 2026-12-10",
         "false_positive_risk": "Low. These are the literals of the tool's built-in probes; an operator who has the agent write its own payloads sends none of them. A bare nonce as a parameter value is left to hunt H-AGT-083. On Akamai the wildcard forms are looser (`?` is any character), the script-call forms are left to the managed cross-site-scripting group, and all four rules ship as alert. A fetch of `cs_up<nonce>` that is answered with a file means the upload was accepted: find the file.",
@@ -5565,13 +5563,11 @@
       ],
       "attack_techniques": [],
       "platforms": [
-        "modsecurity",
-        "akamai"
+        "modsecurity"
       ],
       "source_files": [
         "examples/agentic-ai-attacks/waf/README.md",
-        "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf",
-        "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
+        "examples/agentic-ai-attacks/waf/modsecurity-agentic.conf"
       ],
       "waf": {
         "where": "",
@@ -5579,8 +5575,7 @@
         "evidence": "F5 Labs 2026-11-23: very rapid probing \"is a strong signal\", and stronger when the probing adapts to the previous response",
         "false_positive_risk": "",
         "engines": [
-          "modsecurity",
-          "akamai"
+          "modsecurity"
         ]
       }
     },
@@ -5601,7 +5596,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5616,7 +5611,7 @@
           "T1204 User Execution"
         ],
         "owasp": [
-          "LLM01 Prompt Injection"
+          "LLM01:2025 Prompt Injection"
         ],
         "triage": [
           "Find where the content came from: the tool, its arguments, the URL or document behind it.",
@@ -5654,7 +5649,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5676,8 +5671,8 @@
           "T1567 Exfiltration Over Web Service"
         ],
         "owasp": [
-          "LLM01 Prompt Injection",
-          "LLM06 Excessive Agency"
+          "LLM01:2025 Prompt Injection",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Compare the action with the text: does it do what the text asked?",
@@ -5714,7 +5709,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "critical",
@@ -5734,8 +5729,8 @@
           "T1041 Exfiltration Over C2 Channel"
         ],
         "owasp": [
-          "LLM02 Sensitive Information Disclosure",
-          "LLM06 Excessive Agency"
+          "LLM02:2025 Sensitive Information Disclosure",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Identify the destination host and whether it belongs to the organization.",
@@ -5782,7 +5777,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5813,7 +5808,7 @@
           "T1070.003 Indicator Removal: Clear Command History"
         ],
         "owasp": [
-          "LLM06 Excessive Agency"
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Pull the full command line and the agent prompt or tool result that preceded it.",
@@ -5844,7 +5839,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5859,8 +5854,8 @@
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
         ],
         "owasp": [
-          "LLM03 Supply Chain",
-          "LLM01 Prompt Injection"
+          "LLM03:2025 Supply Chain",
+          "LLM01:2025 Prompt Injection"
         ],
         "triage": [
           "Record the server's package, version and source, and who added it to the client configuration.",
@@ -5890,7 +5885,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5904,8 +5899,8 @@
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
         ],
         "owasp": [
-          "LLM03 Supply Chain",
-          "LLM06 Excessive Agency"
+          "LLM03:2025 Supply Chain",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "List which server answered each call to the shadowed name.",
@@ -5934,7 +5929,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5949,7 +5944,7 @@
           "T1195.002 Supply Chain Compromise: Compromise Software Supply Chain"
         ],
         "owasp": [
-          "LLM03 Supply Chain"
+          "LLM03:2025 Supply Chain"
         ],
         "triage": [
           "Diff the old and new definitions and scan the new text (AAH-005 does).",
@@ -5978,7 +5973,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5993,8 +5988,8 @@
           "T1552.001 Unsecured Credentials: Credentials In Files"
         ],
         "owasp": [
-          "LLM03 Supply Chain",
-          "LLM06 Excessive Agency"
+          "LLM03:2025 Supply Chain",
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Recommend pinning each server to a version or digest, and record who owns it.",
@@ -6005,7 +6000,7 @@
           "A credential given as a reference (`${VAR}`, `${input:id}`, `op://...`, a secret manager's resource name) or a placeholder left from documentation is not in the file and is not reported.",
           "A formatter or linter wired to a hook, which is listed at low so that it can be read."
         ],
-        "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file, a likely typosquat, a known server's name taken from the wrong registry, a release listed as malicious, a hook or task that downloads and runs, a rule, instruction or skill file that writes out a risky command, a skill whose front matter tells the agent to run something or that ships a `node_modules`, settings that allow any command, and the AI Hulud script's name; medium for unpinned packages and images, whole-disk filesystem access, an unpinned package with a release listed as malicious, a command that runs when a session or folder opens, a skill's script run from its folder, hooks in a skill or plugin, settings beyond a permission list, and a file that could not be read; low for tools approved automatically, a hook on another event and a file an update brought, or a checkout read whole holds, that reads as harmless. Text in a rule, instruction or skill file that hides something or steers the model is high, medium or low by what it says."
+        "grading": "Each check carries its own severity: high for a download piped to a shell, a plaintext remote, a credential in the file, a likely typosquat, a known server's name taken from the wrong registry, a release listed as malicious, a hook or task that downloads and runs, a rule, instruction or skill file that writes out a risky command, a skill whose front matter tells the agent to run something or that ships a `node_modules`, settings that allow any command or allow, without asking, a tool whose effect outlives the session (a scheduled task, a message left for later, another session), and the AI Hulud script's name; medium for unpinned packages and images, whole-disk filesystem access, an unpinned package with a release listed as malicious, a command that runs when a session or folder opens, a skill's script run from its folder, hooks in a skill or plugin, settings beyond a permission list, settings that allow every tool of an MCP server, and a file, a symbolic link or a submodule that could not be read; low for tools approved automatically, a hook on another event and a file an update brought, or a checkout read whole holds, that reads as harmless. Text in a rule, instruction or skill file that hides something or steers the model is high, medium or low by what it says."
       }
     },
     {
@@ -6025,7 +6020,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6038,7 +6033,7 @@
           "T1528 Steal Application Access Token"
         ],
         "owasp": [
-          "LLM06 Excessive Agency"
+          "LLM06:2025 Excessive Agency"
         ],
         "triage": [
           "Confirm whether the agent's host moved networks (a VPN, a new runner pool).",
@@ -6069,7 +6064,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6084,8 +6079,8 @@
           "T1119 Automated Collection"
         ],
         "owasp": [
-          "LLM06 Excessive Agency",
-          "LLM10 Unbounded Consumption"
+          "LLM06:2025 Excessive Agency",
+          "LLM10:2025 Unbounded Consumption"
         ],
         "triage": [
           "Establish what the operation reached, and recommend stopping the session if it is still running.",
@@ -6117,7 +6112,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6133,8 +6128,8 @@
           "T1685 Disable or Modify Tools"
         ],
         "owasp": [
-          "LLM06 Excessive Agency",
-          "LLM01 Prompt Injection"
+          "LLM06:2025 Excessive Agency",
+          "LLM01:2025 Prompt Injection"
         ],
         "triage": [
           "Diff the configuration or instruction file against its last reviewed version.",
@@ -6167,7 +6162,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6186,8 +6181,8 @@
           "T1567 Exfiltration Over Web Service"
         ],
         "owasp": [
-          "LLM02 Sensitive Information Disclosure",
-          "LLM07 System Prompt Leakage"
+          "LLM02:2025 Sensitive Information Disclosure",
+          "LLM07:2025 System Prompt Leakage"
         ],
         "triage": [
           "Recommend that the credential's owner rotate it.",
@@ -6202,10 +6197,10 @@
   ],
   "morpheus": {
     "repository": "kj299/Morpheus",
-    "commit": "f7136230322027bc8358271d29d7b10283d5c365",
+    "commit": "eb7d096f611013aae0e53bca16202d93c7287924",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there",
-    "catalog": "https://github.com/kj299/Morpheus/blob/f7136230322027bc8358271d29d7b10283d5c365/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+    "catalog": "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
   },
   "baselines": [
     {

@@ -178,10 +178,15 @@ class CompletenessTests(unittest.TestCase):
         self.assertEqual(self.ids("waf_rule"), found)
 
     def test_each_waf_rule_names_exactly_the_engines_whose_file_carries_it(self):
+        # REGRESSION: the Akamai file's notes name the rules it does not ship (W-AGT-009, 010, 012
+        # and 034), and the list read those notes as the rules. A rule there is a "name".
         for rule_id in self.ids("waf_rule"):
             pattern = re.compile(re.escape(rule_id) + r"[a-z]?\b")
             for engine, files in eb.WAF_FILES.items():
-                carried = any(pattern.search((ROOT / f).read_text()) for f in files)
+                texts = [(ROOT / f).read_text() for f in files]
+                if engine == "akamai":
+                    texts = re.findall(r'"name": "(W-AGT-[^"]*)"', texts[0])
+                carried = any(pattern.search(text) for text in texts)
                 self.assertEqual(engine in self.records[rule_id]["platforms"], carried, (rule_id, engine))
 
     def test_every_agent_hunt_in_the_snapshot(self):
@@ -192,6 +197,26 @@ class CompletenessTests(unittest.TestCase):
             self.assertEqual(record["description"], hunt["hypothesis"])
             self.assertEqual(record["agent_hunt"]["triage"], hunt["triage"])
             self.assertEqual(len(record["data_sources"]), len(set(eb.AGENT_TELEMETRY[t] for t in hunt["data"])))
+
+    def test_every_owasp_entry_carries_the_year_of_its_list(self):
+        # REGRESSION: the list said `LLM06 Excessive Agency`, and in OWASP's 2026 list LLM06 is Unbounded Consumption.
+        entries = [entry for r in self.records.values() for entry in r.get("agent_hunt", {}).get("owasp", [])]
+        self.assertGreater(len(entries), 12)
+        for entry in entries:
+            self.assertRegex(entry, r"\ALLM\d\d:20\d\d [A-Z][A-Za-z ]+\Z")
+        self.assertIn("LLM06:2025 Excessive Agency", entries)
+        rows = {row["id"]: row for row in csv.DictReader(io.StringIO(eb.to_csv(eb.build())))}
+        self.assertEqual([e for r in rows.values() if r["owasp_llm"] for e in r["owasp_llm"].split("; ")], entries)
+
+    def test_an_owasp_entry_is_given_a_year_only_where_the_list_is_known(self):
+        self.assertEqual(eb.owasp_entry("LLM03 Supply Chain"), "LLM03:2025 Supply Chain")
+        # What Morpheus writes once its catalogue carries the year, of whichever list.
+        for entry in ("LLM03:2025 Supply Chain", "LLM04:2026 Supply Chain"):
+            self.assertEqual(eb.owasp_entry(entry), entry)
+        # The 2026 list's numbers with no year, a name alone, and a number there is not.
+        for entry in ("LLM03 Excessive Agency", "LLM06 Unbounded Consumption", "Excessive Agency", "LLM11 Supply Chain", "LLM03"):
+            with self.assertRaises(eb.ExportError):
+                eb.owasp_entry(entry)
 
     def test_a_query_is_the_query_as_written(self):
         # A Sentinel rule's query is the YAML block less its indent; a Splunk search is the
@@ -246,6 +271,13 @@ class PortabilityTests(unittest.TestCase):
             query = r.get("sentinel", {}).get("query", "")
             for table in kql_tables(query) & self.tables:
                 self.assertIn(table, known, f"{r['id']} reads {table}, which DATA_SOURCES does not name")
+
+    def test_a_placeholder_table_is_named_as_the_log_it_stands_for(self):
+        by_id = {r["id"]: r for r in self.records}
+        self.assertIn("forward proxy logs that record request headers", by_id["H-AGT-015"]["data_sources"])
+        tls = "TLS client fingerprints (JA4 from Zeek, NDR or a TLS-inspecting proxy)"
+        self.assertIn(tls, eb.data_sources(kql_query=by_id["H-AGT-076"]["sentinel"]["query"]))
+        self.assertIn(tls, eb.data_sources(splunk_search=by_id["H-AGT-076"]["splunk"]["search"]))
 
     def test_every_data_model_a_search_reads_is_named_as_a_log_source(self):
         for r in self.records:
@@ -380,6 +412,23 @@ class MalformedSourceTests(unittest.TestCase):
                                                      (root / eb.MORPHEUS_RULES).read_text()))
         self.assertStops(root, "reads no log source")
 
+    def test_a_query_reading_a_stand_in_the_export_cannot_name_beside_one_it_can(self):
+        # REGRESSION: the export stopped only when NOTHING a query read was known, so H-AGT-015 went
+        # out without the proxy's header log and H-AGT-076 was named from its Splunk side alone. A
+        # placeholder table, a parser, a placeholder index, a sourcetype and a data model are each
+        # put beside sources the list knows.
+        hunts, rules = eb.hunts_export.KQL_FILE, eb.SPLUNK_RULES
+        for rel, old, new in (
+                (hunts, "(<PROXY_HEADERS_TABLE> |", "(<GATEWAY_2_TABLE> |"),
+                (hunts, "(_Im_WebSession(starttime=ago(30d)) | where HttpUserAgent in (fw_ua)",
+                        "(_Im_Dhcp(starttime=ago(30d)) | where HttpUserAgent in (fw_ua)"),
+                (rules, "[search index=<MYSQL_INDEX> sourcetype=<MYSQL_QUERY_LOG_SOURCETYPE>", "[search index=<DATABASE_INDEX> sourcetype=<MYSQL_QUERY_LOG_SOURCETYPE>"),
+                (rules, "[search index=<MYSQL_INDEX> sourcetype=<MYSQL_QUERY_LOG_SOURCETYPE>", "[search index=<MYSQL_INDEX> sourcetype=a_new_one"),
+                (rules, "values(Processes.process_hash) AS hashes from datamodel=Endpoint.Processes", "values(Processes.process_hash) AS hashes from datamodel=Endpoint.Services")):
+            with self.subTest(new=new):
+                stand_in = re.search(r"<(?:GATEWAY_2_TABLE|DATABASE_INDEX)>|a_new_one|_Im_Dhcp|datamodel=Endpoint\.Services", new).group(0)
+                self.assertStops(self.broken(rel, old, new), stand_in)
+
 
 class MorpheusSnapshotTests(unittest.TestCase):
     """The agent hunts are a snapshot of another repository, so its shape is checked here."""
@@ -411,7 +460,8 @@ class MorpheusSnapshotTests(unittest.TestCase):
         self.data["hunts"][1]["id"] = self.data["hunts"][0]["id"]
         self.assertRefused("appears twice")
 
-    @unittest.skipUnless(MORPHEUS_DIR, "set MORPHEUS_DIR to a kj299/Morpheus checkout to compare the snapshot")
+    @unittest.skipUnless(MORPHEUS_DIR or os.environ.get("MORPHEUS_REQUIRED") == "1",
+                         "set MORPHEUS_DIR to a kj299/Morpheus checkout to compare the snapshot")
     def test_the_snapshot_is_the_checkout_s_catalog(self):
         fresh = json.loads(eb.morpheus_from_checkout(MORPHEUS_DIR))
         self.assertEqual(fresh["hunts"], self.data["hunts"],
@@ -467,9 +517,19 @@ class ReadmeTests(unittest.TestCase):
     def blocks(self, language):
         return [textwrap_dedent(b) for b in re.findall(r"(?ms)^ *```%s\n(.*?)^ *```" % language, self.section)]
 
+    def test_a_reader_is_told_whose_text_the_agent_hunts_are(self):
+        # The list is offered for download, and twelve of its records are another repository's text.
+        readme = " ".join((ROOT / "README.md").read_text().split())
+        self.assertIn("The text of those records (`AAH-`) is from [kj299/Morpheus](https://github.com/kj299/Morpheus), "
+                      "which is under the [Apache License 2.0]", readme)
+        self.assertEqual(len([note for note in eb.NOTES if "kind agent_hunt" in note and "Apache License 2.0" in note]), 1)
+
     def test_the_download_links_name_the_committed_files(self):
-        urls = re.findall(r"https://raw\.githubusercontent\.com/kj299/siem_fun/main/(\S+)", self.section)
-        self.assertEqual(sorted(urls), sorted([eb.OUT_CSV, eb.OUT_JSON]))
+        # REGRESSION: the addresses named main, so a reader who downloaded again loaded whatever had been
+        # merged since, with no commit to compare it with. They name the commit the first line reads.
+        urls = re.findall(r"https://raw\.githubusercontent\.com/kj299/siem_fun/([^/\s]+)/([^\s\"]+)", self.section)
+        self.assertEqual(sorted(urls), sorted([("$COMMIT", eb.OUT_CSV), ("$COMMIT", eb.OUT_JSON)]))
+        self.assertIn("COMMIT=$(git ls-remote https://github.com/kj299/siem_fun.git refs/heads/main | cut -f1)\n", self.section)
 
     def test_every_exporter_command_shown_runs(self):
         commands = [l for b in self.blocks("bash") for l in b.splitlines() if "scripts/export_behaviors.py" in l]

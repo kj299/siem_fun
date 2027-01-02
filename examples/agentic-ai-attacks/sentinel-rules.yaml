@@ -177,7 +177,7 @@ kind: Scheduled
 ---
 id: de84db79-1ddc-5ffc-813e-fe76af53188d
 name: R-B-AGT-008 Agentic intrusion - identity control-plane writes beyond the actor envelope
-description: 'A principal adding app/SP credentials, owners, role assignments or consents more than 5x its own 14-day daily 99th percentile, or at all when not on the approved list (tc7_saas envelope port).
+description: 'A principal adding app/SP credentials, owners, role assignments or consents more than 5x its own 14-day daily 99th percentile, or at all when not on the approved list (tc7_saas envelope port). A role activation in Privileged Identity Management is left out; R-C-AGT-002 reads those.
   Storm-0940 agents added application credentials for persistence (Microsoft via CSA 2026-10-28). Status: needs_validation.'
 severity: High
 status: Available
@@ -204,10 +204,11 @@ query: |
       | where OperationName has_any (ops)
       // has_any is a phrase match, so "Add member to role" also matches the Privileged Identity
       // Management activity names ("Add member to role completed (PIM activation)" ...). Those are
-      // people activating their own eligible roles; left in, every activation alerts. The
-      // directory may record the same activation a second time under the plain name, written by
-      // the PIM service itself: look for that actor in your own AuditLogs and add it to `approved`.
-      | where OperationName !has "PIM"
+      // people activating their own eligible roles; left in, every activation alerts. An assignment
+      // made through PIM ("Add member to role in PIM completed (permanent)") is a write and stays
+      // in. The directory may record the same activation a second time under the plain name, written
+      // by the PIM service itself: look for that actor in your own AuditLogs and add it to `approved`.
+      | where OperationName !has "PIM activation"
       | extend Actor = tolower(coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName))),
                Target = tostring(TargetResources[0].displayName), TargetId = tostring(TargetResources[0].id);
   let envelope = writes
@@ -261,6 +262,7 @@ tactics:
 - InitialAccess
 - Execution
 - CommandAndControl
+- Persistence
 relevantTechniques:
 - T1190
 - T1505
@@ -854,6 +856,7 @@ triggerOperator: gt
 triggerThreshold: 0
 tactics:
 - InitialAccess
+- CredentialAccess
 relevantTechniques:
 - T1190
 - T1606
@@ -1145,6 +1148,7 @@ triggerThreshold: 0
 tactics:
 - Persistence
 - Collection
+- DefenseEvasion
 relevantTechniques:
 - T1578
 - T1098
@@ -1314,6 +1318,7 @@ tactics:
 - CredentialAccess
 - Discovery
 - PrivilegeEscalation
+- Reconnaissance
 relevantTechniques:
 - T1558
 - T1589
@@ -1328,7 +1333,8 @@ query: |
            Encryption = extract(@'Name="TicketEncryptionType">([^<]*)<', 1, EventData),
            KerberosStatus = extract(@'Name="Status">([^<]*)<', 1, EventData),
            Requester = extract(@'Name="TargetUserName">([^<]*)<', 1, EventData),
-           ClientAddress = extract(@'Name="IpAddress">([^<]*)<', 1, EventData),
+           // Windows writes an IPv4 client as ::ffff:10.0.0.12 in both Kerberos events.
+           ClientAddress = replace_string(extract(@'Name="IpAddress">([^<]*)<', 1, EventData), "::ffff:", ""),
            Attribute = extract(@'Name="AttributeLDAPDisplayName">([^<]*)<', 1, EventData),
            ObjectDn = extract(@'Name="ObjectDN">([^<]*)<', 1, EventData)
   | extend Signal = case(
@@ -1338,7 +1344,9 @@ query: |
       EventID == 5136 and Attribute =~ "msDS-AllowedToActOnBehalfOfOtherIdentity", "delegation write",
       "")
   | where Signal != ""
-  | extend Actor = tolower(case(Signal == "user enumeration", ClientAddress, Signal == "kerberoast", Requester, SubjectUserName)),
+  // The approved list holds account names in lower case, without domain or realm. Event 4769 names
+  // the account as name@REALM, so the realm is cut; one name in two domains is then one actor.
+  | extend Actor = tolower(case(Signal == "user enumeration", ClientAddress, Signal == "kerberoast", tostring(split(Requester, "@")[0]), SubjectUserName)),
            Item = case(Signal == "kerberoast", Service, Signal == "user enumeration", Requester, Signal == "delegation write", ObjectDn, ObjectName)
   | where Actor !in (approved)
   | summarize DistinctItems = dcount(Item), Events = count(), Addresses = make_set(ClientAddress, 5), DomainControllers = make_set(Computer, 5),

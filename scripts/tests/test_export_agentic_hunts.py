@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -611,6 +612,29 @@ class ReadmeTests(unittest.TestCase):
         # and does not define it, and run as written it stops there.
         self.assertIn("with a stand-in for `run_search`", self.flat)
 
+    def test_the_python_shown_stops_at_a_search_that_does_more_than_read(self):
+        """The loop hands each search to the reader's own Splunk tool, unread. None of the hunts writes, sends
+        or runs anything, and the loop above runs them all; one that did would have come with an update."""
+        placeholder = '"/path/to/siem_fun/scripts"'
+        (block,) = [b for b in self.blocks("python") if "run_search(" in b]
+        code = compile(block.replace(placeholder, repr(str(ROOT / "scripts"))), "README.md", "exec")
+        # As Splunk's manual lists them (help.splunk.com, "Commands that trigger SPL safeguards", read 2027-01-02).
+        listed = ("collect delete dump map mcollect meventcollect outputcsv outputlookup run runshellscript script "
+                  "sendalert sendemail tscollect").split()
+        for tail in [f"| {command} x" for command in listed] + [
+                "|COLLECT index=y", "|\n  outputlookup x.csv", "| append [search index=y | sendemail to=x]", "| `quiet_macro`"]:
+            calls = []
+            hunt = {"id": "H-AGT-999", "splunk": {"search": "| tstats count from datamodel=Web " + tail, "placeholders": [],
+                                                  "earliest": "-1d", "latest": "now"}}
+            saved = list(sys.path)
+            try:
+                with self.subTest(tail=tail), mock.patch.object(ex, "build", lambda **_: {"hunts": [hunt]}):
+                    with self.assertRaisesRegex(ValueError, "H-AGT-999"):
+                        exec(code, {"run_search": lambda search, **window: calls.append(search)})
+                    self.assertEqual(calls, [])
+            finally:
+                sys.path[:] = saved
+
     def test_the_record_shown_is_the_record_exported(self):
         (shown,) = [b for b in self.blocks("text") if '"id": "H-AGT-' in b]
         hunt_id = re.search(r'"id": "(H-AGT-\d{3})"', shown).group(1)
@@ -745,6 +769,48 @@ class ReadmeTests(unittest.TestCase):
         # runs the loop twice where there is a bash to run it; this line holds where
         # there is none.
         self.assertIn('ln -sfn "$SIEM_FUN/$skill" ".claude/skills/$skill"', loop)
+
+    def test_the_update_shown_reads_what_the_agent_takes_before_it_is_merged(self):
+        """REGRESSION: the section said to clone and to link, and nothing of what a `git pull` changes for an
+        agent that reads through the links."""
+        (update,) = [b for b in self.blocks("bash") if "merge" in b]
+        (fetch, diff, merge) = [shlex.split(line) for line in update.splitlines()]
+        self.assertEqual(fetch, ["git", "-C", "$SIEM_FUN", "fetch", "origin"])
+        self.assertEqual(diff[:6], ["git", "-C", "$SIEM_FUN", "diff", "HEAD...origin/main", "--"])
+        self.assertEqual(merge, ["git", "-C", "$SIEM_FUN", "merge", "--ff-only", "origin/main"])
+        # Every folder this section has an agent link, import or read from, and each one there is.
+        self.assertEqual(sorted(diff[6:]), sorted([*pack.grader.SKILLS, "scripts", "examples/agentic-ai-attacks"]))
+        for name in diff[6:]:
+            self.assertTrue((ROOT / name).is_dir(), name)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash") and shutil.which("git"), "needs bash and git")
+    def test_the_update_shown_prints_the_change_and_then_takes_it(self):
+        (update,) = [b for b in self.blocks("bash") if "merge" in b]
+        with tempfile.TemporaryDirectory() as tmp:
+            origin, clone = pathlib.Path(tmp) / "origin", pathlib.Path(tmp) / "clone"
+            env = dict(os.environ, SIEM_FUN=str(clone), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+            def run(script, cwd=origin):
+                done = subprocess.run(["bash", "-e", "-c", script], cwd=str(cwd), env=env, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return done.stdout
+
+            commit = "git add -A && git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m t"
+            for name in [*pack.grader.SKILLS, "scripts", "examples/agentic-ai-attacks"]:
+                (origin / name).mkdir(parents=True)
+                (origin / name / "file").write_text("as read\n", encoding="ascii")
+            run("git init -q -b main . && " + commit)
+            run(f"git clone -q {shlex.quote(str(origin))} {shlex.quote(str(clone))}")
+            skill = clone / "splunk-sentinel-query-builder" / "file"
+            (origin / "splunk-sentinel-query-builder" / "file").write_text("as changed\n", encoding="ascii")
+            run(commit)
+            lines = update.splitlines()
+            shown = run("\n".join(lines[:2]), cwd=tmp)
+            self.assertIn("\n-as read\n+as changed\n", shown)
+            self.assertEqual(skill.read_text(encoding="ascii"), "as read\n", "the change reached the agent before it was read")
+            run(lines[2], cwd=tmp)
+            self.assertEqual(skill.read_text(encoding="ascii"), "as changed\n")
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "needs bash and symbolic links")
     def test_the_link_loop_run_twice_leaves_the_clone_alone(self):

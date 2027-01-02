@@ -19,9 +19,10 @@
   ],
 
   "_kql_tables_comment": [
-    "Every table a kql block references: the source of each statement, plus union",
-    "and join operands and any table bound by let, with comments and string",
-    "contents not read. The two implementations split at",
+    "Every table a kql block references: the source of each statement, plus union,",
+    "join and lookup operands, any table bound by let and the source of any query",
+    "inside another, with comments and string contents not read. A function's own",
+    "tabular parameter is a local. The two implementations split at",
     "different seams, so each reader normalises before comparing:",
     "  - the grader's kql_tables() filters the placeholder names itself, because",
     "    it has no registry to check them against",
@@ -191,6 +192,99 @@
       "name": "a dotted union option after another option",
       "query": "union isfuzzy=true hint.spread=2 SigninLogs, AuditLogs\n| take 5",
       "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "a table read inside materialize()",
+      "why": "The form for a query used twice. Neither tool read it, so an answer to fixture 18 that read its one table there failed for not reading it, and an invented table written that way would have passed (2027-01-02).",
+      "query": "let recent = materialize(\n    SigninLogs\n    | where TimeGenerated > ago(1d)\n);\nrecent | take 5",
+      "tables": ["SigninLogs"]
+    },
+    {
+      "name": "a let bound to a table in brackets, with nothing after it",
+      "why": "No pipe follows the name, so nothing but the reader named here can find it: the reader of a query inside brackets would otherwise hide that this one is broken.",
+      "query": "let recent = (DeviceProcessEvents);\nrecent | take 5",
+      "tables": ["DeviceProcessEvents"]
+    },
+    {
+      "name": "a bare union operand after a query in brackets",
+      "why": "No pipe follows the name, so nothing but the reader named here can find it: the reader of a query inside brackets would otherwise hide that this one is broken.",
+      "query": "union (SigninLogs | take 5), AuditLogs",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "a whole table handed to materialize()",
+      "query": "let recent = materialize(SigninLogs);\nrecent | take 5",
+      "tables": ["SigninLogs"]
+    },
+    {
+      "name": "a table read inside toscalar()",
+      "query": "let newest = toscalar(AuditLogs | summarize max(TimeGenerated));\nSigninLogs\n| where TimeGenerated > newest",
+      "tables": ["AuditLogs", "SigninLogs"]
+    },
+    {
+      "name": "a function called inside materialize() is not a table",
+      "query": "let hits = materialize(_Im_WebSession(starttime=ago(1d))\n    | take 5);\nhits | take 1",
+      "tables": []
+    },
+    {
+      "name": "a union inside materialize()",
+      "query": "let both = materialize(union SigninLogs, AuditLogs);\nboth | take 5",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "a table read by a subquery of in()",
+      "query": "SigninLogs\n| where TimeGenerated > ago(1d)\n| where UserPrincipalName in ((AuditLogs | distinct Identity))",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "a list or a column handed to in() is not a table",
+      "query": "SigninLogs\n| where TimeGenerated > ago(1d)\n| where AppId in (watched) or AppId in~ (\"a\", \"b\")",
+      "tables": ["SigninLogs"]
+    },
+    {
+      "name": "a table read in the body of a function",
+      "query": "let failures = (since: timespan) {\n    SigninLogs\n    | where TimeGenerated > ago(since)\n};\nfailures(1d) | take 5",
+      "tables": ["SigninLogs"]
+    },
+    {
+      "name": "a function's tabular parameter is its own local",
+      "query": "let newest = (T: (TimeGenerated: datetime), n: int) { T | top n by TimeGenerated };\nnewest(SigninLogs, 5)\n| take 1",
+      "tables": []
+    },
+    {
+      "name": "a join operand without brackets",
+      "query": "SigninLogs\n| where TimeGenerated > ago(1d)\n| join kind=leftanti hint.strategy=shuffle AuditLogs on CorrelationId",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "a join with no operand gives up no letter of its option",
+      "query": "SigninLogs\n| join kind=inner\n| join kind=inner (\n    AuditLogs\n) on CorrelationId",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "a lookup operand, bare and in brackets",
+      "query": "SigninLogs\n| where TimeGenerated > ago(1d)\n| lookup kind=leftouter IdentityInfo on AccountUPN\n| lookup (AuditLogs) on CorrelationId",
+      "tables": ["SigninLogs", "IdentityInfo", "AuditLogs"]
+    },
+    {
+      "name": "a column named lookup is not an operator",
+      "query": "SigninLogs\n| where TimeGenerated > ago(1d)\n| extend lookup = AppId\n| project lookup, AppId",
+      "tables": ["SigninLogs"]
+    },
+    {
+      "name": "the tables a search is told to read",
+      "query": "search kind=case_sensitive in (SigninLogs, AuditLogs, Security*) \"x\"\n| take 5",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "the tables a find is told to read",
+      "query": "find withsource=Source in (SigninLogs, AuditLogs) where AppId in (watched)",
+      "tables": ["SigninLogs", "AuditLogs"]
+    },
+    {
+      "name": "a table of another workspace",
+      "query": "workspace(\"other\").SigninLogs\n| where TimeGenerated > ago(1d)",
+      "tables": ["SigninLogs"]
     }
   ],
 

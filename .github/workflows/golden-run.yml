@@ -16,6 +16,13 @@ name: Golden run
 # workflow_run it never appears on a pull request at all. workflow_run uses this
 # file as it is on the default branch, whichever branch the validate run was on.
 #
+# `branches` below keeps the validate run of a topic branch from starting this
+# workflow. Until 2027-01-02 every pull request's run started one, whose only job
+# was then skipped: most of 68 skipped runs in two weeks. A push to main still
+# starts one that is skipped, and so would a pull request from a fork whose
+# branch is called main. So the job's own condition stays: it is what decides
+# whether the job with the key runs.
+#
 # The default-branch condition keeps the marker branch below honest: a manual
 # dispatch on a topic branch would otherwise check out that branch and propose
 # it, with the marker on top, for main.
@@ -36,14 +43,19 @@ name: Golden run
 #     a required check is satisfied only by a run a pull_request or push event
 #     started.
 #
-# ANTHROPIC_API_KEY is a repository secret (Settings -> Secrets and variables ->
-# Actions), never a workflow literal; CI is a second, narrower credential path
+# ANTHROPIC_API_KEY belongs in the environment `model` (Settings -> Environments,
+# limited there to the branch main), never in a workflow literal. Saved for the
+# whole repository it works too, and is then handed to a workflow of any branch:
+# one old branch holds a validate.yml that can be started by hand and reads it.
+# GitHub makes the environment by itself, with no rules, the first time this job
+# runs. CI is a second, narrower credential path
 # alongside the weekly subagent-driven Routine described in issue #44, not a
 # replacement for it.
 on:
   workflow_run:
     workflows: ["Validate skill pack"]
     types: [completed]
+    branches: [main]
 
 jobs:
   golden-run:
@@ -52,6 +64,7 @@ jobs:
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
       && github.event.workflow_run.head_branch == github.event.repository.default_branch }}
     runs-on: ubuntu-latest
+    environment: model
     # This job holds the API key, and what it reads is a model's answers. With
     # no limit of its own a step that never ends holds the runner, and the key
     # in its environment, for GitHub's six hours: until 2027-01-01 one line of
@@ -71,11 +84,16 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      # The commit the validate run checked, not whatever main is by now.
+      # The commit the validate run checked, not whatever main is by now. The
+      # token this job holds can write, and packages from outside run in it, so
+      # the checkout does not leave it on the disk for them: until 2027-01-02
+      # every later step could read it there. The one step that pushes is handed
+      # it by name.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -120,8 +138,10 @@ jobs:
 
       - name: Fail on a setup or credential problem
         if: ${{ !cancelled() && steps.golden_run.outputs.status != '0' && steps.golden_run.outputs.status != '1' }}
+        env:
+          STATUS: ${{ steps.golden_run.outputs.status }}
         run: |
-          echo "golden-run setup or credential problem (exit ${{ steps.golden_run.outputs.status }}); see the run log above" >&2
+          echo "golden-run setup or credential problem (exit $STATUS); see the run log above" >&2
           exit 1
 
       # A real fixture failure. run_golden_prompts.py records a marker only when
@@ -195,6 +215,10 @@ jobs:
       # If main has moved since the validated commit in a file the run depends
       # on, the marker is already stale when it merges and the validator's
       # NOTICE names the file; that was equally true of the direct push.
+      #
+      # git signs in through gh, which reads GH_TOKEN from this step's own
+      # environment: `gh auth setup-git` writes the name of that program into
+      # git's configuration and no token anywhere.
       - name: Open a pull request with the refreshed marker
         if: ${{ !cancelled() && steps.golden_run.outputs.status == '0' }}
         env:
@@ -211,6 +235,7 @@ jobs:
           git checkout -B "$MARKER_BRANCH"
           git add examples/golden-run.json
           git commit -m "Record a full passing golden-run"
+          gh auth setup-git
           git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"
 
           open=$(gh pr list --head "$MARKER_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')

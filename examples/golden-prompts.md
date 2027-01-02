@@ -738,8 +738,8 @@ Grader spec:
     "\\bby\\b[^\\n]*\\bsrc\\b"
   ],
   "matches": [
-    "(?i)baseline",
-    "(?is)summariesonly=true|summariesonly=false.*(not yet summar|unsummar|recent|fresh)"
+    "(?i)baseline|\\bfrom\\b[^.\\n]{0,40}\\byour own (data|logs|history)\\b",
+    "(?is)summariesonly=true|summariesonly=false.*(not yet summar|unsummar|recent|fresh|newest|summaries yet)"
   ],
   "indexes": [],
   "sourcetypes": []

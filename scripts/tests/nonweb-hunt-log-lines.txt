@@ -9,6 +9,10 @@
 # file) and the OpenSSH sftp client again (from 127.0.0.2: an authorized_keys file). Nothing here
 # was edited.
 #
+# The sftp-read-write section was NOT captured. OpenSSH 9.6p1 names READ before WRITE in the flags of
+# an open (string_from_portable in sftp-server.c, read 2027-01-02), and the clients above opened no
+# file for both. The two lines are the shape of the captured ones with that flag added.
+#
 # The netscaler section was NOT captured from an appliance. Each line is written from the formats
 # in NetScaler's syslog message reference (13.0: SSLVPN LOGIN, SSLVPN ICASTART) and the example
 # lines in Citrix article CTX550269, with documentation addresses, and a time in front for the
@@ -65,6 +69,9 @@
 2026-12-06T22:04:26.363630+00:00 vm sshd[3292]: Received disconnect from 127.0.0.2 port 57347:11: disconnected by user
 2026-12-06T22:04:26.363755+00:00 vm sshd[3292]: Disconnected from user ftptest 127.0.0.2 port 57347
 2026-12-06T22:04:26.364098+00:00 vm sshd[3281]: pam_unix(sshd:session): session closed for user ftptest
+## sftp-read-write
+2026-12-06T22:10:00.000001+00:00 vm internal-sftp[3301]: session opened for local user ftptest from [127.0.0.2]
+2026-12-06T22:10:00.000002+00:00 vm internal-sftp[3301]: open "/home/ftptest/up.php" flags READ,WRITE,CREATE,TRUNCATE mode 0644
 ## netscaler
 2026-12-01T09:00:00Z <local0.info> 192.0.2.10 12/01/2026:09:00:00 GMT ns 0-PPE-0 : default SSLVPN LOGIN 36493 0 : Context staff2@198.51.100.7 - SessionId: 1767 - User staff2 - Client_ip 198.51.100.7 - Nat_ip "Mapped Ip" - Vserver 192.0.2.20:443 - Browser_type "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" - SSLVPN_client_type ICA - Group(s) "N/A"
 2026-12-01T09:01:00Z <local0.info> 192.0.2.10 12/01/2026:09:01:00 GMT ns 0-PPE-0 : default SSLVPN ICASTART 37373 0 : Source 198.51.100.7:54148 - Destination 10.20.0.15:2598 - customername  - username:domainname staff2:test.lab - applicationName Win2022 Desktop - startTime "12/01/2026:09:01:00 " - connectionId 7949858

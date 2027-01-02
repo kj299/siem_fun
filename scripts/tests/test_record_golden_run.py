@@ -345,6 +345,16 @@ class DocumentedCommandTests(unittest.TestCase):
             self.assertTrue(rec.full_pass(result), result)
 
 
+    def test_a_person_is_told_to_install_the_locked_packages_as_the_weekly_job_does(self):
+        """REGRESSION: both workflows took built files only, and four places told a person to run the same
+        install without that. The lock file holds the digest of each source archive too, and installing from
+        one runs the package's build script, on the machine where the API key is exported next."""
+        root = Path(__file__).resolve().parents[2]
+        for (name, count) in (("README.md", 1), ("CLAUDE.md", 1), ("scripts/run_golden_prompts.py", 2)):
+            told = re.findall(r"pip install [^\n]*golden-run/requirements\.txt", (root / name).read_text(encoding="utf-8"))
+            self.assertEqual(told, ["pip install --only-binary :all: --require-hashes -r .github/golden-run/requirements.txt"] * count, name)
+
+
 class WorkflowTests(unittest.TestCase):
     """The workflows read as text: nothing here can run one.
 
@@ -401,8 +411,9 @@ class WorkflowTests(unittest.TestCase):
     ROOT = WORKFLOWS.parents[1]
     LOCK = ROOT / ".github" / "golden-run" / "requirements.txt"
     INSTALLS = re.compile(r"\bpip3?[\"']?[ \t]+install\b[^\n]*")
-    MODULE = re.compile(r"^[ \t]*Install-(?:Module|PSResource)\b[^\n]*", re.M)
-    VERSION = re.compile(r"-RequiredVersion[ \t]+(\d+\.\d+\.\d+)(?![\w.*-])")
+    # Every command that takes something from the PowerShell Gallery by its name. None of them can be told
+    # the digest of what it should get.
+    MODULE = re.compile(r"(?i)^[^#\n]*?\b((?:Install|Save|Update)-(?:Module|PSResource|Package|Script)\b[ \t]+[^\n]*)", re.M)
     REQUIREMENT = re.compile(r"[a-z0-9][a-z0-9._-]*==\d[\w.!+]*(?: ; [^\\\n]+)? \\")
     DIGEST = re.compile(r"    --hash=sha256:[0-9a-f]{64}(?: \\)?")
 
@@ -414,8 +425,8 @@ class WorkflowTests(unittest.TestCase):
     def test_a_workflow_installs_only_what_is_pinned(self):
         # The golden run holds the API key, and "the newest release" is whatever was published last.
         (pip, modules) = ([], [])
-        # The PowerShell module is installed by a script that the jobs call, so that its version and its
-        # retries are written once for every job that needs it. Read with the workflows: it is part of them.
+        # The PowerShell module is installed by a script that the jobs call, so that its version, its digest and
+        # its retries are written once for every job that needs it. Read with the workflows: it is part of them.
         texts = dict(self._texts(), **{self.INSTALLER: (self.ROOT / self.INSTALLER).read_text(encoding="utf-8")})
 
         for (name, text) in texts.items():
@@ -426,14 +437,13 @@ class WorkflowTests(unittest.TestCase):
                 # installing from one runs the package's build script, in the job that holds the API key.
                 self.assertIn(" --only-binary :all: ", line, name)
 
-            for line in self.MODULE.findall(self._code(text)):
-                modules.append(line)
-                self.assertIsNotNone(self.VERSION.search(line), "%s installs a module at no named version: %s" % (name, line))
+            modules.extend((name, line) for line in self.MODULE.findall(self._code(text)))
 
-        self.assertEqual((len(pip), len(modules)), (2, 1), (pip, modules))
-        # The one module is installed by the script and by no workflow's own words, and every job that
-        # runs the validator or the mutation harness, which runs it, calls the script first.
-        self.assertEqual(self.MODULE.findall(self._code(texts[self.INSTALLER])), modules)
+        # REGRESSION: the module was installed by name and version, which says what was asked for and not what
+        # came. The script downloads the one file and compares it with the digest it holds (below).
+        self.assertEqual((len(pip), modules), (2, []), pip)
+        # Every job that runs the validator or the mutation harness, which runs it, calls the script first, and
+        # with no argument: the script's arguments are for its tests, and one of them is the digest.
         called = 0
 
         for (job, block) in self._jobs(texts["validate.yml"]).items():
@@ -563,6 +573,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.SHELL.findall(block), ["bash {0}"])
         self.assertEqual(len(self.STEP.findall(block)), 3)
 
+    def test_the_startup_check_runs_before_anything_of_the_tree(self):
+        """REGRESSION: the check ran only as a test of `python -m unittest discover`, started at the root. A
+        `unittest.py` there, which the check refuses, was what that command imported: it ran first, took itself
+        out of the index and off the disk, and the check passed on the tree that was left."""
+        steps = self.STEP.split(self._jobs(self._texts()["validate.yml"])["python"])[1:]
+        self.assertIn("uses: actions/checkout@", steps[0])
+        self.assertEqual([line.strip() for line in steps[1].split("\n") if line.strip()][1:],
+                         ["run: python3 -I scripts/check_agent_startup.py"])
+
     def test_every_job_of_the_validate_workflow_has_a_time_limit(self):
         # A step that never ends holds a runner for the six-hour default. `python` had none until
         # 2027-01-01, when the other four did.
@@ -575,7 +594,7 @@ class WorkflowTests(unittest.TestCase):
 
     def _in_parts(self, job, runs_on, command, shells, steps):
         """Hold a job that runs the harness in parts, one job for each part, and return the number of parts
-        its command names. `command` is the whole of its last `run:` with the number left open, `shells`
+        its command names. `command` is the whole of its last `run:`, with the number as a group, `shells`
         the shell of each step that names one, `steps` how many steps it has.
 
         A part that no job runs is mutations nobody runs, and every other job would still be green: the list
@@ -589,8 +608,13 @@ class WorkflowTests(unittest.TestCase):
         # went on after it failed: the part was green then, and the gate saw "success", with no mutation run.
         ran = self.RUNS.findall(block)
         self.assertEqual(ran[:-1], ["./" + self.INSTALLER], ran)
-        found = re.fullmatch(command % r"\$\{\{ matrix\.part \}\}/([1-9]\d*)", ran[-1])
+        found = re.fullmatch(command, ran[-1])
         self.assertIsNotNone(found, ran[-1])
+        # The part the command reads is the one this job is for, and nothing else is handed to the harness: with
+        # `PART: 0` every leg would run the first part, and be green, and nobody would run the others.
+        last = [line.strip() for line in self.STEP.split(block)[-1].split("\n") if line.strip()]
+        self.assertEqual(last[1:], (["shell: " + shells[-1]] if len(shells) > 1 else []) +
+                         ["env:", "PART: ${{ matrix.part }}", "run: " + ran[-1]])
         # A step's shell decides whether a failing command fails the step.
         self.assertEqual(self.SHELL.findall(block), shells, job)
         self.assertEqual(len(self.STEP.findall(block)), steps, job)
@@ -613,9 +637,11 @@ class WorkflowTests(unittest.TestCase):
 
     # The two jobs that run in parts: every mutation on Linux, and the ones PowerShell judges (the
     # validator's, and those of the validator's own code that its suite judges) a second time on Windows.
-    LINUX_PARTS = ("mutations", "ubuntu-latest", r"python scripts/tests/mutation-check\.py --part %s --jobs auto")
+    # The part comes as a variable of the step, which bash and PowerShell each read in their own way.
+    LINUX_PARTS = ("mutations", "ubuntu-latest", r'python scripts/tests/mutation-check\.py --part "\$PART/([1-9]\d*)" --jobs auto')
     WINDOWS_LEGS = "windows-powershell-mutations"
-    WINDOWS_PARTS = (WINDOWS_LEGS, "windows-latest", r"python scripts/tests/mutation-check\.py --powershell --part %s --jobs auto")
+    WINDOWS_PARTS = (WINDOWS_LEGS, "windows-latest",
+                     r'python scripts/tests/mutation-check\.py --powershell --part "\$env:PART/([1-9]\d*)" --jobs auto')
     # The job that runs the harness's environment section on Linux; the Windows job runs it on Windows.
     LINUX_ENVIRONMENT = "linux-environment"
     ENVIRONMENT_RUN = "python scripts/tests/mutation-check.py --environment"
@@ -646,7 +672,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(uses.findall(legs), uses.findall(windows))
         self.assertEqual(len(uses.findall(legs)), 1)
         for block in (legs, windows):
-            self.assertIsNone(re.search(r"(?m)^ +with:|autocrlf|git config", block))
+            self.assertEqual(self._actions(block), [self.CHECKOUT])
+            self.assertIsNone(re.search(r"autocrlf|git config", block))
         # The gate needs it, by name.
         self.assertIn(self.WINDOWS_LEGS, self._job_key(jobs["validate"], "needs"))
 
@@ -670,9 +697,9 @@ class WorkflowTests(unittest.TestCase):
         # and in its Linux job.
         every = [command for text in texts.values() for command in self.MUTATION_RUN.findall(self._code(text))]
         self.assertEqual(sorted(every), ["mutation-check.py --environment", "mutation-check.py --environment",
-                                         "mutation-check.py --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
+                                         "mutation-check.py --part \"$PART/%d\" --jobs auto" % self._in_parts(
                                              *self.LINUX_PARTS, shells=["pwsh"], steps=4),
-                                         "mutation-check.py --powershell --part ${{ matrix.part }}/%d --jobs auto" % self._in_parts(
+                                         "mutation-check.py --powershell --part \"$env:PART/%d\" --jobs auto" % self._in_parts(
                                              *self.WINDOWS_PARTS, shells=["pwsh", "pwsh"], steps=3)], every)
         # The choice's old name, under which the Windows legs ran the validator's mutations alone, is in no workflow.
         self.assertNotIn("--validator", "".join(texts.values()))
@@ -724,18 +751,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self._actions(block), [("a/checkout", []), ("a/python", ["with:", 'python-version: "3.11"']),
                                                 ("a/checkout", ["with: {ref: main}", "env:", "A: b"])])
 
-    CHECKOUT = ("actions/checkout", [])
+    NO_TOKEN = "persist-credentials: false"
+    CHECKOUT = ("actions/checkout", ["with:", NO_TOKEN])
     PYTHON = ("actions/setup-python", ["with:", 'python-version: "3.x"'])
 
     def test_every_job_checks_out_the_commit_it_was_started_for_and_is_handed_nothing_else(self):
         """A job that checks out another commit, branch or repository than the one its run was started for
         is green whatever the pull request holds: `with: ref: main` under the checkout of a job left every
-        test here passing. The Windows jobs were held on it (no `with:` at all); the Linux jobs could not
+        test here passing. The Windows jobs were held on it (no `with:` at all then); the Linux jobs could not
         be held that way, because they hand the Python step a version, and so were not held at all: the
         `mutations` legs, `python` and `waf-engines` from the day each was written, and the Linux run of
         the environment section from its first draft, where a review found it (2027-01-01). So what each
         step that uses an action is handed is compared whole, for every job of the workflow: the checkout
-        nothing, by any key and in any form, and the Python step its version and nothing else."""
+        the one setting every checkout has (the next test), and the Python step its version and nothing else."""
         jobs = self._jobs(self._texts()["validate.yml"])
         handed = {job: [(action, [re.sub(r'^python-version: "3\.\d+"$', 'python-version: "3.x"', line) for line in lines])
                         for (action, lines) in self._actions(block)] for (job, block) in jobs.items()}
@@ -744,9 +772,107 @@ class WorkflowTests(unittest.TestCase):
                                   self.LINUX_ENVIRONMENT: linux, "mutations": linux, "python": linux, "waf-engines": linux,
                                   "validate": []})
         # Nor is an action used as some other key of a job: there are as many `uses:` in the file as were
-        # read. A step written in braces is seen by neither count; the next test refuses one.
+        # read. A step written in braces is seen by neither count; a test below refuses one.
         every = self.USES.findall(self._code(self._texts()["validate.yml"]))
         self.assertEqual(len(every), sum(len(steps) for steps in handed.values()), every)
+
+    def test_no_checkout_leaves_its_token_on_the_disk(self):
+        """REGRESSION: the checkout writes the job's token into a file for the steps after it, unless it is told
+        not to. In the golden run that token can write to the repository, and the packages that the job installs
+        ran beside it; in the jobs of validate.yml it can read, and beside it ran the pull request's own code. So
+        every checkout of every workflow is told, and a step that pushes signs in by itself."""
+        pushing = 0
+
+        for (name, text) in self._texts().items():
+            code = self._code(text)
+            # A step written in braces is read by nothing below, so no workflow has one.
+            self.assertEqual(self.BRACED_STEP.findall(code), [], name)
+            read = 0
+
+            for (job, block) in self._jobs(text).items():
+                for (action, lines) in self._actions(block):
+                    if (action.lower() == "actions/checkout"):
+                        read += 1
+                        self.assertEqual(lines.count(self.NO_TOKEN), 1, "%s, job %s: %s" % (name, job, lines))
+                        self.assertIn("with:", lines[:lines.index(self.NO_TOKEN)])
+
+                for step in self.STEP.split(block)[1:]:
+                    if (self.PUSH.search(step)):
+                        # gh hands git the token this step has in its environment, when git asks for it, and
+                        # writes it nowhere. Without the first line git has no name to push under.
+                        pushing += 1
+                        self.assertIn("          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n", step, name)
+                        self.assertIn("\n          gh auth setup-git\n", step[:self.PUSH.search(step).start()], name)
+
+            self.assertEqual(read, len(re.findall(r"(?i)\bactions/checkout\b", code)), name)
+
+        self.assertEqual(pushing, 1)
+
+    EXPRESSION = re.compile(r"\$\{\{")
+
+    def _expressions(self, text):
+        """(the map a line stands in, its key) for each line of a workflow that holds an expression. A line of a
+        block (`run: |`) has the block's key, whatever it holds; a line that is no `key: value` has no key."""
+        (found, above, block) = ([], [], None)
+
+        for line in self._code(text).split("\n"):
+            stripped = line.strip()
+            # In `- run: x` the key stands where a key on a line of its own would.
+            lead = re.match(r" *(?:- +)*", line)
+            indent = len(lead.group(0)) if lead and "-" in lead.group(0) else len(line) - len(line.lstrip())
+
+            if (not stripped):
+                continue
+
+            if (block is not None and indent > block[0]):
+                if (self.EXPRESSION.search(line)):
+                    found.append(block[1])
+
+                continue
+
+            block = None
+            key = re.fullmatch(r"[\"']?([\w.-]+)[\"']?[ \t]*:(?:[ \t]+(.*))?", line[indent:].rstrip())
+            above = [(depth, name) for (depth, name) in above if depth < indent]
+            where = (above[-1][1] if above else None, key.group(1) if key else None)
+
+            if (self.EXPRESSION.search(line)):
+                found.append(where)
+
+            if (key):
+                above.append((indent, key.group(1)))
+
+                if (self.BLOCK_HEADER.fullmatch(key.group(2) or "")):
+                    block = (indent, where)
+
+        return found
+
+    def _pasted(self, text):
+        """Where a workflow has an expression outside the places that only hand a value over: a condition, a
+        variable of a step, and the commit a checkout takes."""
+        return [(above, key) for (above, key) in self._expressions(text)
+                if not (key == "if" or (above == "env" and key) or (above, key) == ("with", "ref"))]
+
+    def test_no_expression_is_pasted_into_a_script(self):
+        """REGRESSION: three scripts held one (an `echo` of the golden run, and the command of both jobs that run
+        in parts). GitHub writes the value into the script before a shell reads the line, so a branch name or the
+        title of a pull request would be commands there. None of the three was text a stranger writes, and no test
+        would have refused one that is. An expression may stand where it hands a value over, and nowhere else."""
+        for (name, text) in self._texts().items():
+            self.assertEqual(self._pasted(text), [], name)
+
+        self.assertGreater(sum(len(self._expressions(text)) for text in self._texts().values()), 8)
+
+    def test_the_expression_reader_sees_the_shapes_it_is_for(self):
+        for step in ("      - run: echo ${{ a.b }}", "        run: |\n          set -e\n\n          echo ${{ a.b }}",
+                     "        'run': echo ${{ a.b }}", "        run: >-\n          echo\n          ${{ a.b }}",
+                     "        run:\n          echo ${{ a.b }}", "        run: |\n          env:\n            A: ${{ a.b }}",
+                     "        shell: ${{ a.b }}", "        with:\n          script: ${{ a.b }}", "        working-directory: ${{ a.b }}"):
+            self.assertEqual(len(self._pasted("jobs:\n  one:\n    steps:\n      - name: a\n%s\n" % step)), 1, step)
+
+        kept = ("jobs:\n  one:\n    if: >-\n      ${{ a.b\n      && c.d }}\n    steps:\n      # ${{ a.b }}\n      - name: a\n        if: ${{ a.b }}\n"
+                "        with:\n          ref: ${{ a.b }}\n        env:\n          A: ${{ a.b }}/x\n        run: echo \"$A\"\n")
+        self.assertEqual(self._pasted(kept), [])
+        self.assertEqual(self._expressions(kept), [("one", "if"), ("steps", "if"), ("with", "ref"), ("env", "A")])
 
     # A git command, or a variable git reads its settings from (GIT_CONFIG_COUNT and the like).
     GIT = re.compile(r"(?i)\bgit\b|\bGIT_")
@@ -780,17 +906,78 @@ class WorkflowTests(unittest.TestCase):
         for line in ("      - name: a {b}", "        part: [0, 1]", "        with: {ref: main}"):
             self.assertIsNone(self.BRACED_STEP.search(line), line)
 
+    # The workflow that holds two things here to another repository, kj299/Morpheus, and the one line it runs.
+    MORPHEUS = "morpheus-snapshot.yml"
+    MORPHEUS_RUN = ("python -m unittest -v test_export_behaviors.MorpheusSnapshotTests.test_the_snapshot_is_the_checkout_s_catalog "
+                    "test_agentic_ai_attacks.TwinHuntTests.test_the_agent_folders_are_the_ones_the_morpheus_audit_reads")
+
+    def test_a_job_compares_what_is_taken_from_morpheus_with_its_main(self):
+        """REGRESSION: the snapshot of Morpheus's agent hunts is compared with a Morpheus checkout by a test
+        that skips without one, and no job had one. The snapshot was a day behind with every check green, and
+        a person found it (2027-01-02). The job is compared whole, since each way it could compare nothing
+        while green, or hold up a pull request of this repository for a change in the other one, is one line."""
+        texts = self._texts()
+        self.assertIn(self.MORPHEUS, texts)
+        text = self._code(texts[self.MORPHEUS])
+        # By schedule and by hand, and never for a pull request or after another workflow.
+        events = text.partition("\non:\n")[2].partition("\npermissions:")[0]
+        self.assertEqual(re.findall(r"(?m)^  ([\w-]+):", events), ["schedule", "workflow_dispatch"])
+        self.assertEqual(len(re.findall(r"(?m)^    - cron: \"\d+ \d+ \* \* [0-6]\"$", events)), 1, events)
+        # It runs a program of the other checkout, so its token can read and nothing else.
+        self.assertEqual(re.findall(r"(?m)^ *permissions:[^\n]*\n((?: +[^\n]*\n)*)", text), ["  contents: read\n"])
+        self.assertNotIn("secrets", text)
+        jobs = self._jobs(text)
+        self.assertEqual(list(jobs), ["morpheus-snapshot"])
+        block = jobs["morpheus-snapshot"]
+        self.assertEqual(self._job_key(block, "runs-on"), "ubuntu-latest")
+        self.assertRegex(self._job_key(block, "timeout-minutes") or "", r"^[1-9]\d?$")
+        for word in ("if:", "continue-on-error", "shell:", "defaults:"):
+            self.assertNotIn(word, text)
+        # Morpheus with no `ref`, which is its default branch, and only the folders the two tests read.
+        alone = "persist-credentials: false"
+        self.assertEqual([(action, [re.sub(r'^python-version: "3\.\d+"$', 'python-version: "3.x"', line) for line in lines])
+                          for (action, lines) in self._actions(block)],
+                         [("actions/checkout", ["with:", alone]),
+                          ("actions/checkout", ["with:", "repository: kj299/Morpheus", "path: morpheus", alone, "sparse-checkout: |",
+                                                "examples/agentic_ai_hunting", "python/morpheus/morpheus/utils/agentic_hunt"]),
+                          self.PYTHON])
+        self.assertEqual(self.RUNS.findall(block), [self.MORPHEUS_RUN])
+        self.assertEqual([line.strip() for line in self.STEP.split(block)[-1].split("\n") if line.strip()],
+                         ["name: Compare with Morpheus", "working-directory: scripts/tests", "env:",
+                          "MORPHEUS_DIR: ${{ github.workspace }}/morpheus", 'MORPHEUS_REQUIRED: "1"', "run: " + self.MORPHEUS_RUN])
+        # No other workflow waits for it, by the name it reports under.
+        name = re.search(r"(?m)^name: (.+)$", text).group(1)
+        for (other, read) in texts.items():
+            if (other != self.MORPHEUS):
+                self.assertNotIn(name, self._code(read), other)
+
+    def test_the_job_names_every_test_that_needs_a_morpheus_checkout(self):
+        named = [test.rpartition(".")[2] for test in self.MORPHEUS_RUN.split() if test.startswith("test_")]
+        needs = []
+        for path in sorted((self.ROOT / "scripts" / "tests").glob("test_*.py")):
+            needs += re.findall(r"@unittest\.skipUnless\([^\n]*MORPHEUS_DIR[^@]*?\n    def (\w+)\(", path.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(needs), sorted(named))
+
+    def test_without_a_morpheus_checkout_the_job_fails_and_skips_nothing(self):
+        # The job's own line, as it would run if its second checkout were lost: a skip there is a green job.
+        environment = {name: value for (name, value) in os.environ.items() if name != "MORPHEUS_DIR"}
+        command = [sys.executable, "-B"] + self.MORPHEUS_RUN.split()[1:]
+        ran = subprocess.run(command, cwd=str(self.ROOT / "scripts" / "tests"), env=dict(environment, MORPHEUS_REQUIRED="1"),
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+        said = ran.stdout.decode("utf-8", "replace")
+        self.assertEqual(ran.returncode, 1, said)
+        self.assertIn("FAILED (errors=2)", said)
+
     def test_the_install_patterns_see_the_shapes_they_are_for(self):
         for line in ("run: pip install anthropic", '"$ENV/bin/pip" install x', "python -m pip3 install -U x"):
             self.assertIsNotNone(self.INSTALLS.search(line), line)
 
-        for line in ("Install-Module x -Force", "Install-Module x -RequiredVersion 1.2", "Install-Module x -RequiredVersion 1.*.0",
-                     "Install-Module x -MinimumVersion 1.2.3", "Install-PSResource x -RequiredVersion 1.2.3-rc1"):
+        for line in ("Install-Module x -Force", "  Install-Module x -RequiredVersion 1.2.3", "$m = Save-Module x -Path .",
+                     "run: pwsh -c 'Install-PSResource x'", "update-module x", "Install-Package x -Source y"):
             self.assertIsNotNone(self.MODULE.search(line), line)
-            self.assertIsNone(self.VERSION.search(line), line)
 
-        self.assertIsNone(self.MODULE.search('throw "Install-Module returned"'))
-        self.assertEqual(self.VERSION.search("Install-Module x -RequiredVersion 0.4.12 -Force").group(1), "0.4.12")
+        for line in ("# as `Install-Module -Force` did", "x  # Install-Module y", "./scripts/install-powershell-yaml.ps1"):
+            self.assertIsNone(self.MODULE.search(line), line)
 
     def test_every_locked_package_has_one_version_and_a_digest(self):
         lines = [line for line in self.LOCK.read_text(encoding="utf-8").split("\n") if line and not line.startswith("#")]
@@ -808,10 +995,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)), names)
         self.assertGreaterEqual(len(names), 10, names)
 
-    def test_one_version_of_the_powershell_module_is_named_everywhere(self):
-        # The workflow installs it, and README.md, CLAUDE.md and the validator tell a person how to.
-        command = "Install-Module " + "powershell-yaml"
-        found = {}
+    def test_the_powershell_module_is_one_file_held_to_its_digest(self):
+        # What the script does with another file is tested where it runs, in validate-skill-pack.tests.ps1. This
+        # reads that the digest is there, that one version is named, and the order: the file is compared before
+        # anything in it is unpacked, and unpacked before it is imported.
+        code = self._code((self.ROOT / self.INSTALLER).read_text(encoding="utf-8"))
+        self.assertEqual(len(re.findall(r'(?m)^    \[string\]\$Sha256 = "[0-9a-f]{64}",$', code)), 1)
+        self.assertEqual(len(re.findall(r'(?m)^\$version = "\d+\.\d+\.\d+"$', code)), 1)
+        self.assertEqual(re.findall(r"https?://[^\s\"']+", code),
+                         ["https://www.powershellgallery.com/api/v2/package/$name/$version"])
+        steps = [code.index(step) for step in ("Invoke-WebRequest -Uri $url ", "if ($found -cne $Sha256) {", "ExtractToDirectory(",
+                                               "Import-Module ")]
+        self.assertEqual(steps, sorted(steps))
+
+    def test_a_person_is_told_to_install_the_module_as_ci_does(self):
+        # README.md, CLAUDE.md and the validator each said `Install-Module`, which takes whatever the Gallery
+        # sends under a version. They name the script now, and no file here tells anybody to do the other.
+        command = "pwsh -NoProfile -File ./" + self.INSTALLER
+        (named, other) = ([], [])
 
         for path in sorted(self.ROOT.rglob("*")):
             parts = path.relative_to(self.ROOT).parts
@@ -821,14 +1022,13 @@ class WorkflowTests(unittest.TestCase):
                     or not path.is_file()):
                 continue
 
-            for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):
-                if (command in line):
-                    version = self.VERSION.search(line)
-                    found.setdefault(version.group(1) if version else None, []).append("/".join(parts))
+            text = path.read_text(encoding="utf-8", errors="replace")
+            named.extend(["/".join(parts)] if command in text else [])
+            other.extend(["/".join(parts)] if re.search(r"(?i)(?:Install|Save|Update)-(?:Module|PSResource)[ \t]+(?:-Name[ \t]+)?powershell-yaml",
+                                                        text) else [])
 
-        self.assertEqual(len(found), 1, found)
-        self.assertNotIn(None, found)
-        self.assertGreaterEqual(len(next(iter(found.values()))), 4, found)
+        self.assertEqual(other, [])
+        self.assertEqual(named, sorted(["CLAUDE.md", "README.md", self.INSTALLER, "scripts/validate-skill-pack.ps1"]))
 
     def test_dependabot_watches_the_actions_and_the_locked_packages(self):
         text = self._code((self.ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
@@ -844,6 +1044,32 @@ class WorkflowTests(unittest.TestCase):
         for block in blocks.values():
             # Seven days: a hijacked release is usually withdrawn before then.
             self.assertRegex(block, r"(?m)^    cooldown:[ \t]*\n      default-days:[ \t]*(?:[7-9]|\d\d+)[ \t]*$")
+
+    def test_the_golden_run_follows_the_validate_runs_of_main_and_runs_for_two_kinds_of_them(self):
+        """REGRESSION: with no branch filter the validate run of every pull request started a golden run,
+        whose one job was then skipped, while CLAUDE.md said that a pull request never triggers it. Both
+        halves are held whole: the filter keeps the runs of other branches from starting it, and the job's
+        own condition is what keeps a push to main, and a fork's branch called main, from a paid model call
+        with the key."""
+        text = self._code(self._texts()["golden-run.yml"])
+        events = text.partition("\non:\n")[2].partition("\njobs:\n")[0]
+        self.assertEqual([line.strip() for line in events.split("\n") if line.strip()],
+                         ["workflow_run:", 'workflows: ["Validate skill pack"]', "types: [completed]", "branches: [main]"])
+        jobs = self._jobs(text)
+        self.assertEqual(list(jobs), ["golden-run"])
+        condition = re.search(r"(?m)^    if: >-\n((?:      [^\n]*\n)+)", jobs["golden-run"])
+        self.assertIsNotNone(condition, "the job has no condition")
+        self.assertEqual(" ".join(condition.group(1).split()),
+                         "${{ github.event.workflow_run.conclusion == 'success' "
+                         "&& (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') "
+                         "&& github.event.workflow_run.head_branch == github.event.repository.default_branch }}")
+
+    def test_the_golden_run_s_token_can_write_three_things(self):
+        # What the job does with it: push the marker's branch, open an issue, open a pull request. No test held
+        # this, so `id-token: write` or `actions: write` beside them passed every one.
+        text = self._code(self._texts()["golden-run.yml"])
+        self.assertEqual(re.findall(r"(?m)^( *)[\"']?permissions[\"']?[ \t]*:([^\n]*)\n((?:      [^\n]*\n)*)", text),
+                         [("    ", "", "      contents: write\n      issues: write\n      pull-requests: write\n")])
 
     def test_the_golden_run_proposes_its_marker_in_a_pull_request(self):
         text = self._texts()["golden-run.yml"]
@@ -877,6 +1103,18 @@ class WorkflowTests(unittest.TestCase):
         limits = re.findall(r"(?m)^    timeout-minutes:[ \t]*(\d+)[ \t]*$", code)
         self.assertEqual(len(limits), 1, "golden-run.yml has one job and it must name its limit")
         self.assertLessEqual(int(limits[0]), 60)
+
+    def test_a_job_that_reads_a_secret_names_an_environment(self):
+        """A secret saved for the whole repository is handed to a workflow of any branch, and an old one here
+        can be started by hand and reads the API key (found 2027-01-02). An environment can be limited to
+        main, and only the owner can do that; without the line there is nothing to limit."""
+        found = []
+        for (name, text) in self._texts().items():
+            for (job, body) in self._jobs(self._code(text)).items():
+                # GITHUB_TOKEN is the run's own and no saved secret.
+                if (set(re.findall(r"\bsecrets\b(?:\.(\w+))?", body)) - {"GITHUB_TOKEN"}):
+                    found.append((name, job, re.findall(r"(?m)^    environment:[ \t]*(\S+)[ \t]*$", body)))
+        self.assertEqual(found, [("golden-run.yml", "golden-run", ["model"])])
 
     KEY_LINE = re.compile(r"(?:- )?[\w.-]+:(?:[ \t]+(.*))?")
     BLOCK_HEADER = re.compile(r"[|>][+-]?[0-9]?[ \t]*(?:#.*)?")
@@ -963,7 +1201,8 @@ class WorkflowTests(unittest.TestCase):
         # The log itself is read once, by the step's first command, to make the copy without NUL bytes that
         # everything else reads. REGRESSION: the fence was counted in the log as it stood, and the shell drops
         # a NUL from what it substitutes. Read from the text here because the test that runs the step needs
-        # a shell, and the harness that puts this defect back also runs where there is none.
+        # a shell: the harness that puts this defect back ran on Windows until 2027-01-01, and this suite
+        # still runs there at baseline.
         self.assertEqual(script.split("\n")[0], "tr -d '\\000' < golden-run-output.log > golden-run-whole.log")
         self.assertEqual(script.count("golden-run-output.log"), 1, "read once, into the copy")
         self.assertEqual(script.count("golden-run-whole.log"), 3, "written, then its end kept and its length asked")

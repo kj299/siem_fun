@@ -348,6 +348,30 @@ class NavigatorLayerTests(unittest.TestCase):
             self.assertEqual(name, want_name, tid)
             self.assertIn(tactic, tactics, f"{tid} is not under {tactic} in ATT&CK 20.1")
 
+    def test_a_sentinel_rule_names_a_tactic_for_each_of_its_techniques(self):
+        # Microsoft's page on this format (sentinel/isv/sentinel-analytic-rules-creation, read
+        # 2027-01-02): "Each technique must belong to at least one of the listed tactics." Four rules
+        # broke that. Sentinel keeps one Defense Evasion tactic where ATT&CK 20 has Stealth and
+        # Defense Impairment.
+        sentinel_name = {"Stealth": "DefenseEvasion", "Defense Impairment": "DefenseEvasion",
+                         "Command and Control": "CommandAndControl"}
+        catalogue = attack_catalogue()
+        pairs, wrong = 0, []
+        for doc in re.split(r"^---$", read_asset("sentinel-rules.yaml"), flags=re.M):
+            name = re.search(r"^name: (\S+)", doc, re.M)
+            if not name:
+                continue
+            tactics, techniques = (
+                re.findall(r"^- (\S+)$", re.search(rf"^{key}:\n((?:- \S+\n)+)", doc, re.M).group(1), re.M)
+                for key in ("tactics", "relevantTechniques"))
+            for tid in techniques:
+                own = {sentinel_name.get(t, t.replace(" ", "")) for t in catalogue[tid][1]}
+                pairs += 1
+                if not own & set(tactics):
+                    wrong.append(f"{name.group(1)}: {tid} is under {sorted(own)}")
+        self.assertEqual(wrong, [])
+        self.assertGreater(pairs, 50)
+
 
 class ReferenceDocTests(unittest.TestCase):
     def test_doc_names_every_framework_and_the_assets(self):
@@ -457,6 +481,43 @@ class WafRulePackTests(unittest.TestCase):
         for entry in doc["ratePolicies"]:
             # A rate threshold copied from someone else's traffic must not ship as a deny.
             self.assertEqual(entry["action"], "alert")
+
+    # A place the README's Where column names, and the Akamai conditions that read it: a condition
+    # type, and the header for a header condition. An upload's file name has none.
+    AKAMAI_READS = {
+        "user-agent header": [("requestHeaderMatch", "User-Agent")], "authorization": [("requestHeaderMatch", "Authorization")],
+        "cookies": [("cookieMatch", None), ("requestHeaderMatch", "Cookie")], "header": [("requestHeaderMatch", None)],
+        "request headers": [("requestHeaderMatch", None)], "request headers for the host marker": [("requestHeaderMatch", "*")],
+        "request method": [("requestMethodMatch", None)], "path": [("pathMatch", None), ("filenameMatch", None)],
+        "query": [("uriQueryMatch", None)], "url": [("uriQueryMatch", None)], "body": [("argsPostMatch", None)],
+        "form body": [("argsPostMatch", None)], "sign-up, login and recovery bodies": [("argsPostMatch", None)],
+        "multipart body": [], "upload filename": [], "client address": [("ipMatch", None), ("clientListMatch", None)],
+    }
+
+    def test_the_where_column_says_what_the_akamai_file_does_not_read(self):
+        # REGRESSION: the column named cookies, form bodies and uploads for rules whose Akamai copy
+        # reads none of them, so a reader on Akamai took an unsigned token in a cookie for refused.
+        conditions = {}
+        for entry in json.loads((WAF / "akamai-custom-rules.json").read_text())["customRules"]:
+            conditions.setdefault(entry["rule"]["name"][:9], []).extend(entry["rule"]["conditions"])
+        compared = 0
+        for line in (WAF / "README.md").read_text().splitlines():
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
+            if len(cells) != 5 or not cells[0].startswith("W-AGT-"):
+                continue
+            compared += 1
+            where, _, note = cells[2].lower().partition(" (")
+            places = [where] if where in self.AKAMAI_READS else re.split(r"[,;] ", where)
+            # The second shape shares its id with the first and has no copy on Akamai.
+            own = [] if "second shape" in cells[0] else conditions.get(cells[0][:9], [])
+            missing = [p for p in places if not any(c["type"] == kind and name in (None, c.get("name"))
+                                                    for kind, name in self.AKAMAI_READS[p] for c in own)]
+            if own or not missing:
+                expected = "not on akamai: " + ", ".join(missing) + ")" if missing else ""
+                self.assertEqual(note, expected, f"{cells[0]}: {cells[2]}")
+            else:   # what stands in for the rule may follow
+                self.assertRegex(note, r"^no rule on akamai(: .+)?\)$", f"{cells[0]}: {cells[2]}")
+        self.assertGreater(compared, 15)
 
     def test_no_legitimate_service_or_do_not_block_indicator_in_a_rule_file(self):
         forbidden = [r["value"] for r in self.rows
@@ -646,17 +707,83 @@ class DetectionAssetTests(unittest.TestCase):
                     self.assertLess(line.count("$"), 2, f"{name}: {line[:80]}")
 
     def test_the_identity_chain_reads_the_writes_its_first_rule_reads(self):
-        # REGRESSION: on Splunk the chain reads R-B-AGT-008's own risk events; on Sentinel it lists
-        # the operations again, and that copy lacked "Add owner to service principal", so the
-        # Sentinel chain missed a write the Splunk chain sees.
-        rules = read_asset("sentinel-rules.yaml")
-        lists = []
+        # REGRESSION: the chain lists the operations again, and the Sentinel copy lacked "Add owner
+        # to service principal", so the chain missed a write its first rule sees. Since 2027-01-02
+        # the Splunk chain reads the audit log as the Sentinel one does, so there are four lists.
+        lists = {}
         for rule in ("R-B-AGT-008", "R-C-AGT-002"):
-            text = rules[rules.index(f"name: {rule} "):]
-            listed = re.search(r'\(\[?("Add service principal credentials".*?)\]?\)', text, re.S).group(1)
-            lists.append(set(re.findall(r'"([^"]+)"', listed)))
-        self.assertGreaterEqual(len(lists[0]), 7)
-        self.assertEqual(lists[0], lists[1])
+            for platform, text in self._identity_rule(rule).items():
+                listed = re.search(r'\(\[?("Add service principal credentials".*?)\]?\)', text, re.S).group(1)
+                lists[rule, platform] = set(re.findall(r'"([^"]+)"', listed))
+        self.assertEqual(len(lists), 4)
+        self.assertGreaterEqual(len(lists["R-B-AGT-008", "sentinel"]), 7)
+        for key, listed in lists.items():
+            self.assertEqual(listed, lists["R-B-AGT-008", "sentinel"], key)
+
+    @staticmethod
+    def _identity_rule(rule):
+        """{platform: query} of an identity rule, comments left out on Sentinel."""
+        spl = next(keys["search"] for _f, name, keys in splunk_searches() if name.startswith(rule + " "))
+        return {"sentinel": dict(kql_units())[rule], "splunk": spl}
+
+    def test_a_rule_that_appends_a_second_index_says_what_to_do_without_it(self):
+        # REGRESSION: R-D-AGT-013 told a reader to "add the query-log half below if you collect MySQL
+        # logs", when the search had that half in it already.
+        seen = 0
+        for file, name, keys in splunk_searches():
+            if file != "splunk-savedsearches.conf":
+                continue
+            first, *appended = re.split(r"\| *append *\[", keys["search"])
+            for clause in appended:
+                index = re.match(r" *search index=(<[A-Z_]+>)", clause)
+                if index and index.group(1) not in first:
+                    seen += 1
+                    self.assertRegex(keys["description"], r"The append clause reads .*?: delete it if you do not collect that log\.", name)
+        self.assertEqual(seen, 1)
+
+    def test_a_role_activation_raises_no_alert_of_its_own_and_still_ends_the_chain(self):
+        # REGRESSION: "Add member to role" opens the name of every activation event of Privileged
+        # Identity Management too. The Sentinel rule left those out and the Splunk one did not, so a
+        # person turning on a role they hold was written at risk 70 on Splunk only. The Sentinel rule
+        # left out more than that: every name with PIM in it, an assignment made through PIM
+        # included. And the chain must go on seeing an activation, so on Splunk it may not read the
+        # findings of a rule that leaves them out. The names are Microsoft's (Entra audit activity
+        # reference, read 2027-01-02); no Splunk and no Sentinel ran either query.
+        rule, chain = self._identity_rule("R-B-AGT-008"), self._identity_rule("R-C-AGT-002")
+        self.assertIn('| where OperationName !has "PIM activation"\n', rule["sentinel"])
+        self.assertIn('| where NOT like(op, "%(PIM activation)%") \\\n', rule["splunk"])
+        for platform in ("sentinel", "splunk"):
+            self.assertEqual(rule[platform].count("PIM"), 1, f"{platform}: a second test on the name")
+            self.assertNotIn("PIM", chain[platform], platform)
+        self.assertNotIn("R-B-AGT-008", chain["splunk"])
+        self.assertIn("[search index=<AAD_INDEX> sourcetype=<AAD_AUDIT_SOURCETYPE> (", chain["splunk"])
+
+    def test_the_actor_r_d_agt_024_looks_up_is_the_form_the_header_tells_a_reader_to_list(self):
+        # REGRESSION: the header said "the account name in lower case, without domain", and event
+        # 4769 writes dadmin@CONTOSO.LOCAL, so an account listed as told was never matched, nor was an
+        # address, which both Kerberos events write as ::ffff:10.0.0.12. The two values are the ones in
+        # Microsoft's examples (read 2027-01-02); neither platform ran the query.
+        spl = next(keys["search"] for _f, name, keys in splunk_searches() if name.startswith("R-D-AGT-024 "))
+        kql = dict(kql_units())["R-D-AGT-024"]
+        address = re.search(r'address = replace\(IpAddress, "([^"]*)", ""\)', spl)
+        self.assertIsNotNone(address, "the Splunk rule reads the address as Windows writes it")
+        self.assertEqual(re.sub(address.group(1), "", "::ffff:10.0.0.12"), "10.0.0.12")
+        self.assertIn('signal="user_enumeration", address, signal="kerberoast", mvindex(split(TargetUserName, "@"), 0), true(), SubjectUserName', spl)
+        self.assertIn('| stats dc(item) AS distinct_items count values(address) AS src_ips', spl)
+        self.assertIn("""ClientAddress = replace_string(extract(@'Name="IpAddress">([^<]*)<', 1, EventData), "::ffff:", "")""", kql)
+        self.assertIn('Signal == "user enumeration", ClientAddress, Signal == "kerberoast", tostring(split(Requester, "@")[0]), SubjectUserName', kql)
+        header = " ".join(read_asset("splunk-savedsearches.conf").replace("\n# ", " ").split())
+        self.assertIn("the account name in lower case, without domain or realm (024, 027)", header)
+        # Every rule that reads the list is in the header's account of it, and in the lookup's row.
+        told = header[header.index("agt_sp_change_actors.csv is matched exactly."):]
+        told = told[:told.index(" ------")]
+        row = next(l for l in read_asset("lookups/README.md").splitlines() if l.startswith("| agt_sp_change_actors.csv |"))
+        readers = {re.match(DETECTION_ID, name).group(0) for _f, name, keys in splunk_searches()
+                   if "lookup agt_sp_change_actors.csv" in keys["search"]}
+        self.assertGreater(len(readers), 5)
+        for rule in readers:
+            self.assertRegex(told, r"\([^)]*\b" + rule[-3:] + r"\b[^)]*\)", rule)
+            self.assertIn(rule, row)
 
     def test_conf_stanza_names_are_unique_in_every_file(self):
         for name in CONF_FILES:
@@ -829,6 +956,25 @@ class IocSweepTests(unittest.TestCase):
         self.assertEqual(set(re.findall(r'"([0-9a-f-]{36})"', block.group(1))), apps)
 
 
+class LookupFileTests(unittest.TestCase):
+    """The lookup files the searches read: Splunk's inputlookup errors on one that is missing."""
+
+    def test_every_lookup_a_search_reads_ships_or_is_written_by_a_search(self):
+        text = "\n".join(path.read_text() for path in sorted(ASSETS.glob("*.conf")))
+        read = set(re.findall(r"\| *(?:lookup|inputlookup)(?: +\w+=\w+)* +(\w+\.csv)", text))
+        written = set(re.findall(r"\| *outputlookup(?: +\w+=\w+)* +(\w+\.csv)", text))
+        shipped = {path.name for path in (ASSETS / "lookups").glob("*.csv")}
+        self.assertGreater(len(read), 9)
+        self.assertEqual(read - shipped - written, set())
+
+    def test_the_validator_requires_every_lookup_file(self):
+        # REGRESSION: its list named six, and its comment said the seeds were all there. The four it
+        # left out could be deleted with every suite green.
+        text = (ROOT / "scripts" / "validate-skill-pack.ps1").read_text()
+        required = set(re.findall(r'^ +"examples/agentic-ai-attacks/lookups/([^"]+)",?$', text, re.M))
+        self.assertEqual(required, {path.name for path in (ASSETS / "lookups").glob("*.csv")})
+
+
 class SavedSearchScheduleTests(unittest.TestCase):
     """REGRESSION. A rule that judges single events and reads a window longer than its schedule
     writes an event in the overlap to the risk index twice. Nine of the first rules did; the rules
@@ -845,6 +991,7 @@ class SavedSearchScheduleTests(unittest.TestCase):
         "R-B-AGT-004": "first contact, judged against an hour and a baseline",
         "R-B-AGT-005": "novel child process, judged against an hour and a baseline",
         "R-B-AGT-008": "a day's writes against a 30-day envelope",
+        "R-P-AGT-010": "a line fitted over 14 daily points, once a day",
         "R-C-AGT-001": "chain: steps up to 26 hours apart",
         "R-C-AGT-002": "chain: steps up to 5 hours apart",
         "R-D-AGT-017": "pair: a specification fetch, then routes within two minutes",
@@ -870,10 +1017,15 @@ class SavedSearchScheduleTests(unittest.TestCase):
         text = read_asset("splunk-savedsearches.conf") + "\n" + read_asset("splunk-morpheus-native.conf")
         for stanza in re.split(r"\n(?=\[)", text):
             head = re.match(r"\[(R-[A-Z]-AGT-\d{3}(?:-M)?) ", stanza)
-            earliest = re.search(r"^dispatch\.earliest_time\s*=\s*(\S+)", stanza, re.M)
-            if not head or not earliest:
-                continue  # a baseline builder, or a rule that bounds time inside its own search
-            latest = re.search(r"^dispatch\.latest_time\s*=\s*(\S+)", stanza, re.M).group(1)
+            if not head:
+                continue  # a baseline builder
+            # A rule with no time range in its stanza bounds itself in the first line of its search.
+            # Until 2027-01-02 it was passed over here, so R-P-AGT-010, which reads 14 days every day,
+            # stood in no list.
+            earliest = re.search(r"^dispatch\.earliest_time\s*=\s*(\S+)", stanza, re.M) or \
+                re.search(r"^search = .*?(?<![.\w])earliest=(\S+)", stanza, re.M)
+            latest = (re.search(r"^dispatch\.latest_time\s*=\s*(\S+)", stanza, re.M) or
+                      re.search(r"^search = .*?(?<![.\w])latest=(\S+)", stanza, re.M)).group(1)
             minute, hour = re.search(r"^cron_schedule\s*=\s*(\S+) (\S+) ", stanza, re.M).groups()
             if minute.startswith("*/"):
                 period = int(minute[2:])
@@ -900,14 +1052,38 @@ class SavedSearchScheduleTests(unittest.TestCase):
             window, period = found[rule]
             self.assertGreater(window, period, f"{rule} no longer overlaps; take it off the list")
 
+    def test_the_header_names_every_rule_that_overlaps(self):
+        # REGRESSION: the header tells a reader which rules to count once per window, and R-P-AGT-010,
+        # which writes the same client every day for as long as its line holds, was not among them.
+        text = read_asset("splunk-savedsearches.conf")
+        header = " ".join(text[:text.index("\n[")].replace("\n# ", " ").split())
+        listed = re.search(r"reports again while its condition holds: (.*?) and the two chains\.", header).group(1)
+        named, prefix = {"R-C-AGT-001", "R-C-AGT-002"}, None
+        for family, number in re.findall(r"(R-[A-Z]-AGT-)?(\d{3})", listed):
+            prefix = family or prefix
+            named.add(prefix + number)
+        self.assertEqual(named, {rule for rule in self.SLIDING if not rule.endswith("-M")})
+
+    # A bound inside a search that is meant to differ from its stanza, and why.
+    OWN_WINDOW = {
+        ("R-C-AGT-003-M", "-4h@h"): "the calls are read two hours further back, so that a host that was already calling is not reported",
+    }
+
     def test_a_time_bound_inside_a_search_agrees_with_its_stanza(self):
         # An earliest= typed in the search string overrides dispatch.earliest_time, so a stanza
-        # edited alone changes nothing. Only the minute-scale bounds are compared: a baseline or a
-        # tstats subsearch that reads days is a different window on purpose.
+        # edited alone changes nothing. Every bound is compared, a subsearch's too. Until 2027-01-02
+        # only those in minutes on the first line were, and R-C-AGT-002's subsearch read -6h under a
+        # stanza of -6h@h.
+        seen = set()
         for rule, _window, _period, stanza, earliest in self._rules():
-            first_line = re.search(r"^search = (.*)$", stanza, re.M).group(1)
-            for inline in re.findall(r"(?<![.\w])earliest=(-\d+m@m)", first_line):
+            search = re.search(r"^search = (.*)", stanza, re.M | re.S).group(1)
+            search = "\n".join(l for l in search.splitlines() if not l.startswith("#"))
+            for inline in re.findall(r"(?<![.\w])earliest=([^\s\]]+)", search):
+                if (rule, inline) in self.OWN_WINDOW:
+                    seen.add((rule, inline))
+                    continue
                 self.assertEqual(inline, earliest, f"{rule}: earliest={inline} in the search, {earliest} in the stanza")
+        self.assertEqual(seen, set(self.OWN_WINDOW), "a window listed here as the search's own is gone")
 
 
 
@@ -1116,7 +1292,10 @@ class TwinHuntTests(unittest.TestCase):
     def test_the_signals_of_h_agt_067_are_the_same_and_the_base_search_admits_each(self):
         k, s = self.kql["H-AGT-067"], self.spl["H-AGT-067"]
         kql_terms = self._case_terms(k, "cmd", r' contains "([^"]+)"')
-        self.assertEqual(len(kql_terms), 22)
+        self.assertEqual(len(kql_terms), 25)
+        # REGRESSION: Morpheus's own hunt for this (AAH-011) had these three for two weeks before this one did. The first is
+        # not found by the term without "allow": the two dashes stand elsewhere.
+        self.assertLessEqual({"--allow-dangerously-skip-permissions", "--dangerously-bypass-hook-trust", "--allow-all-urls"}, kql_terms)
         self.assertEqual({v.strip("%") for v in self._case_terms(s, "like(cmd", r', "(%[^"%]+%)"\)')}, kql_terms)
         self.assertEqual(set(re.findall(r'cmd contains "[^"]+", "([^"]+)"', k)),
                          set(re.findall(r'like\(cmd, "%[^"%]+%"\), "([^"]+)"', s)))
@@ -1124,7 +1303,7 @@ class TwinHuntTests(unittest.TestCase):
         # term there, a branch joined by "and" needs one of them.
         base = {v.lower() for v in re.findall(r'Processes\.process="\*([^"*]+)\*"', s)}
         branches = re.findall(r'^\s+(cmd contains .*?), "[^"]+",\s*$', k, re.M)
-        self.assertEqual(len(branches), 14)
+        self.assertEqual(len(branches), 16)
         for b in branches:
             terms = {v.lower() for v in re.findall(r'contains "([^"]+)"', b)}
             if " or " in b:
@@ -1996,7 +2175,8 @@ class TwinHuntTests(unittest.TestCase):
         self.assertEqual(self._thresholds(k), set())
         self.assertEqual(self._thresholds(s), set())
 
-    @unittest.skipUnless(os.environ.get("MORPHEUS_DIR"), "set MORPHEUS_DIR to a kj299/Morpheus checkout to compare the folders")
+    @unittest.skipUnless(os.environ.get("MORPHEUS_DIR") or os.environ.get("MORPHEUS_REQUIRED") == "1",
+                         "set MORPHEUS_DIR to a kj299/Morpheus checkout to compare the folders")
     def test_the_agent_folders_are_the_ones_the_morpheus_audit_reads(self):
         """Three tools read a script in an agent's skill folder: this repository's check of a tree, H-AGT-097, and the
         configuration audit in kj299/Morpheus. H-AGT-097 was written with four folders while the other two read
@@ -2413,11 +2593,26 @@ class NonWebHuntTests(unittest.TestCase):
         for platform, rx, risky in nonweb_ftp_readers():
             with self.subTest(platform=platform):
                 self.assertEqual(nonweb_ftp_sessions(platform, rx, risky, lines), expected)
-        # What the Splunk base search admits: every line either platform keeps.
+
+    def test_h_agt_079_reads_a_file_an_sftp_client_opened_for_reading_and_writing(self):
+        lines = self.sections["sftp-read-write"]
+        for platform, rx, risky in nonweb_ftp_readers():
+            with self.subTest(platform=platform):
+                self.assertEqual(nonweb_ftp_sessions(platform, rx, risky, lines),
+                                 {("internal-sftp", frozenset({"ftptest"}), frozenset({"127.0.0.2"}), frozenset({"/home/ftptest/up.php"}))})
+
+    def test_h_agt_079_s_base_search_admits_every_line_its_patterns_keep(self):
+        # REGRESSION: the base search asked for the phrase "flags WRITE", and an SFTP client that
+        # opens a file for reading and writing is logged as "flags READ,WRITE". The rex below it
+        # takes that line, the KQL hunt takes it, and the Splunk hunt never saw it. The captured
+        # lines hold no such open, so this test passed until 2027-01-02.
         terms = re.findall(r'"([^"]+)"', re.search(r"earliest=-30d@d \(([^)]*)\)", self.spl["H-AGT-079"]).group(1))
-        for line in lines:
+        kept = 0
+        for line in self.sections["ftp-sftp"] + self.sections["sftp-read-write"]:
             if re.search(r"OK (?:UPLOAD|RENAME)|flags \S*WRITE|rename old|session opened for local user", line):
+                kept += 1
                 self.assertTrue(any(t in line for t in terms), line)
+        self.assertGreater(kept, 12)
 
     def test_h_agt_081_patterns_are_the_same_on_both_platforms(self):
         (_, k), (_, s) = nonweb_ica_readers()
@@ -3175,6 +3370,101 @@ class KqlShapeTests(unittest.TestCase):
                 self.assertRegex(body[:m.start()], guard,
                                  f'{uid}: parse_url({m.group(1)}) is not guarded by iff({m.group(1)} has "://", ...)')
         self.assertGreater(seen, 5)
+
+
+class HuntTextTests(unittest.TestCase):
+    """What the comment above a Sentinel hunt says of the query, where the query can be asked."""
+
+    def setUp(self):
+        text = read_asset("hunting.kql")
+        self.hunts = {re.search(r"H-AGT-\d{3}", b).group(0): b for b in re.split(r"(?m)^(?=// --- H-AGT-)", text)[1:]}
+
+    def test_a_baseline_that_stops_short_of_the_last_day_is_given_its_own_length(self):
+        # REGRESSION: a baseline read from ago(30d) to ago(1d) is 29 days long. Two comments gave it
+        # the outer number, and the Splunk twin of one said 29.
+        seen = 0
+        for hunt, block in self.hunts.items():
+            comment = " ".join(l.lstrip("/ ") for l in block.splitlines() if l.startswith("//"))
+            for outer, inner in re.findall(r"between \(ago\((\d+)d\) \.\. ago\((\d+)d\)\)", block):
+                seen += 1
+                self.assertNotRegex(comment, rf"\b(?:prior|previous|preceding) {outer} days\b",
+                                    f"{hunt}: the baseline is {int(outer) - int(inner)} days")
+        self.assertGreater(seen, 2)
+
+    def test_the_lists_read_over_the_network_are_two_and_say_so(self):
+        # A list fetched at every run is whatever its publisher's file holds that day, and an emptied
+        # file reads as a clean result. A new one is named here, in the README and in its comment.
+        fetched = {h: re.findall(r"externaldata\([^)]*\)\s*\[@\"([^\"]+)\"\]", b) for h, b in self.hunts.items() if "externaldata" in b}
+        self.assertEqual(fetched, {
+            "H-AGT-045": ["https://raw.githubusercontent.com/wiz-sec-public/wiz-research-iocs/main/reports/agentic_attacks_in_the_wild_iocs.csv"],
+            "H-AGT-063": ["https://raw.githubusercontent.com/Cisco-Talos/IOCs/main/2026/11/artex-and-beyond.txt"]})
+        for hunt in fetched:
+            comment = " ".join(l.lstrip("/ ") for l in self.hunts[hunt].splitlines() if l.startswith("//"))
+            self.assertIn("before you read an empty result as clean", comment, hunt)
+        self.assertNotIn("externaldata", read_asset("sentinel-rules.yaml"))
+
+
+class BracketTests(unittest.TestCase):
+    """R-D-AGT-026's search closed one bracket more than it opened, from 2026-11-25 to 2027-01-02. A
+    search like that does not parse, so the rule could not run, and every other test here passed:
+    they read names, lists and numbers, and none reads whether a bracket has its pair. Every search
+    of the .conf files and every Sentinel query is read here. No Splunk and no Sentinel was at hand
+    to run them."""
+
+    PAIRS = {")": "(", "]": "[", "}": "{"}
+
+    @classmethod
+    def _fault(cls, text, kql):
+        """What is wrong with the brackets outside quotation marks, or None. In KQL a backslash is a
+        plain character inside @"..." and two slashes outside a string open a comment."""
+        opened, quote, verbatim, i = [], None, False, 0
+        while i < len(text):
+            c = text[i]
+            if quote:
+                if c == "\\" and not verbatim:
+                    i += 1
+                elif c == quote:
+                    quote = None
+            elif c in "\"'":
+                quote, verbatim, start = c, kql and text[i - 1:i] == "@", i
+            elif kql and text.startswith("//", i):
+                i = text.find("\n", i)
+                if i < 0:
+                    break
+            elif c in "([{":
+                opened.append((c, i))
+            elif c in cls.PAIRS and (not opened or opened.pop()[0] != cls.PAIRS[c]):
+                return f"{c} closes nothing: ...{text[max(0, i - 60):i + 1]!r}"
+            i += 1
+        if quote:
+            return f"a quotation mark is not closed: {text[start:start + 60]!r}"
+        return f"{opened[-1][0]} is not closed: {text[opened[-1][1]:][:60]!r}" if opened else None
+
+    def test_every_bracket_of_every_query_has_its_pair(self):
+        # REGRESSION: R-D-AGT-026 had one closing bracket too many before its BY clause.
+        faults, searches, queries = [], 0, 0
+        for fname, name, keys in splunk_searches():
+            searches += 1
+            fault = self._fault(re.sub(r"\\\n", "\n", keys["search"]), kql=False)
+            faults += [f"{fname} [{name[:40]}]: {fault}"] if fault else []
+        for uid, body in kql_units():
+            queries += 1
+            fault = self._fault(body, kql=True)
+            faults += [f"{uid} on Sentinel: {fault}"] if fault else []
+        self.assertEqual(faults, [], "\n" + "\n".join(faults))
+        self.assertGreater(searches, 100)
+        self.assertGreater(queries, 100)
+
+    def test_the_count_reads_strings_and_comments_as_each_language_does(self):
+        for text, kql, good in (
+                ('where (a="x)" OR b="\\"(")', False, True),
+                ('where (a="x"))', False, False),
+                ('where (a="x"', False, False),
+                ('[search (a=1])', False, False),
+                (r'T | where a matches regex @"\(" // ) a comment', True, True),
+                (r'T | where a == "\"(" and (b == @"c:\")', True, True),
+                ('T | where a in ("x", "y")) // ( a comment', True, False)):
+            self.assertEqual(self._fault(text, kql) is None, good, text)
 
 
 class ContinuationTests(unittest.TestCase):

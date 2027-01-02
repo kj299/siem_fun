@@ -25,5 +25,97 @@
     ],
     "splunk-enrichment-query-builder": [],
     "splunk-sentinel-query-builder": []
+  },
+  "folders": {
+    "": [
+      ".claude/",
+      ".env.example",
+      ".github/",
+      ".gitignore",
+      "CLAUDE.md",
+      "QUERY_SKILL_PLAN.md",
+      "README.md",
+      "SECURITY.md",
+      "examples/",
+      "scripts/",
+      "splunk-data-dictionary-builder/",
+      "splunk-enrichment-query-builder/",
+      "splunk-sentinel-query-builder/"
+    ],
+    ".claude": [
+      "settings.json"
+    ],
+    ".github": [
+      "dependabot.yml",
+      "golden-run/requirements.txt",
+      "workflows/golden-run.yml",
+      "workflows/morpheus-snapshot.yml",
+      "workflows/validate.yml"
+    ],
+    "examples": [
+      "agentic-ai-attacks/attack-navigator-layer.json",
+      "agentic-ai-attacks/behaviors.csv",
+      "agentic-ai-attacks/behaviors.json",
+      "agentic-ai-attacks/hunting.kql",
+      "agentic-ai-attacks/iocs.csv",
+      "agentic-ai-attacks/lookups/*.csv",
+      "agentic-ai-attacks/lookups/README.md",
+      "agentic-ai-attacks/morpheus-agent-hunts.json",
+      "agentic-ai-attacks/sentinel-rules.yaml",
+      "agentic-ai-attacks/splunk-*.conf",
+      "agentic-ai-attacks/waf/",
+      "golden-prompts.md",
+      "golden-run.json"
+    ],
+    "examples/agentic-ai-attacks/waf": [
+      "README.md",
+      "akamai-custom-rules.json",
+      "blocklist-ipv4.txt",
+      "f5-data-groups.tmsh",
+      "f5-irule-agentic.tcl",
+      "modsecurity-agentic.conf",
+      "ua-alert.txt",
+      "ua-block.txt"
+    ],
+    "scripts": [
+      "agent-startup-allow.json",
+      "check_agent_startup.py",
+      "export_agentic_hunts.py",
+      "export_behaviors.py",
+      "grade_golden_output.py",
+      "install-powershell-yaml.ps1",
+      "record_golden_run.py",
+      "required-checks.txt",
+      "run_golden_prompts.py",
+      "tests/",
+      "validate-skill-pack.ps1"
+    ],
+    "scripts/tests": [
+      "attack-enterprise-20.1.tsv",
+      "mutation-check.py",
+      "nonweb-hunt-log-lines.txt",
+      "shared-rule-cases.json",
+      "test_*.py",
+      "validate-skill-pack.tests.ps1",
+      "waf/*.tcl",
+      "waf/*.txt"
+    ],
+    "splunk-data-dictionary-builder": [
+      "SKILL.md",
+      "agents/*.yaml",
+      "references/*.md",
+      "scripts/build_splunk_dictionary.py",
+      "tests/test_build_splunk_dictionary.py"
+    ],
+    "splunk-enrichment-query-builder": [
+      "SKILL.md",
+      "agents/*.yaml",
+      "references/*.md"
+    ],
+    "splunk-sentinel-query-builder": [
+      "SKILL.md",
+      "agents/*.yaml",
+      "references/*.md"
+    ]
   }
 }

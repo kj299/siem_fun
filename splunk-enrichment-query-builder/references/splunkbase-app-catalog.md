@@ -37,7 +37,7 @@ Each Splunkbase listing describes:
 
 | Metadata | Description |
 | --- | --- |
-| App name / slug | Installable package name (e.g., `Splunk_TA_paloalto`) |
+| App name / slug | Installable package name (e.g., `Splunk_TA_paloalto_networks`) |
 | Type | Add-on (TA) vs. App vs. Premium App |
 | CIM version | Which CIM release the add-on targets |
 | Platform compatibility | Splunk Cloud, Enterprise (on-prem), or both |
@@ -54,6 +54,10 @@ List installed add-ons:
 ```spl
 | rest /services/apps/local | search title="Splunk_TA_*" OR title="TA-*" | table title, version, visible
 ```
+
+`title` is the folder the app is installed in. An app whose folder has another
+name is not listed, `cloudflare` and `SA-GreyNoise` below among them: take the
+`search` out to see every app.
 
 Check CIM tagging for a sourcetype:
 
@@ -128,7 +132,7 @@ On-host Windows Defender operational log (via `Splunk_TA_windows`):
 | Add-on | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- | --- |
 | Carbon Black Cloud (Endpoint Standard app) | `carbonblack:defense:json` | Endpoint, Malware | process_name, cmdline, parent_name, sha256, device_name, username | [Cb Defense app README, cbdefense macro](https://github.com/carbonblack/cb-defense-splunk-app/blob/master/DA-ESS-CbDefense/README.md) |
-| Splunk Add-on for Carbon Black EDR (app 2790) | `bit9:carbonblack:json` | Endpoint | process_name, cmdline, parent_name, md5, hostname | [Carbon Black add-on source types](https://docs.splunk.com/Documentation/AddOns/released/Bit9CarbonBlack/Sourcetypes)<br>[Carbon Black EDR Splunk app guide](https://developer.carbonblack.com/reference/enterprise-response/connectors/splunk-user-guide/) |
+| Splunk Add-on for Carbon Black EDR (app 2790) | `bit9:carbonblack:json` | Endpoint | process_name, cmdline, parent_name, md5, hostname | [Carbon Black EDR Splunk app guide](https://developer.carbonblack.com/reference/enterprise-response/connectors/splunk-user-guide/) |
 
 The Endpoint Standard app is no longer supported; its Splunkbase listing
 (app 3905) directs users to the unified VMware Carbon Black Cloud app (app
@@ -138,7 +142,7 @@ detections.
 
 ## Network security add-ons
 
-### Palo Alto Networks Add-on (`Splunk_TA_paloalto`)
+### Palo Alto Networks Add-on (`Splunk_TA_paloalto_networks`)
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
@@ -149,15 +153,16 @@ detections.
 | `pan:hipmatch` | -- | host_id, match_name, user | [Palo Alto Networks add-on source types](https://splunk.github.io/splunk-add-on-for-palo-alto-networks/Cimmapping/) |
 
 The page cited is for the Splunk-built add-on (Splunkbase app 7523), which lists
-`pan:globalprotect`. The add-on Palo Alto Networks built (app 2757) is archived,
-and no page read here lists its sourcetypes: on a deployment that still runs it,
-confirm `pan:globalprotect` with a discovery query.
+`pan:globalprotect`. The add-on Palo Alto Networks built (app 2757, folder
+`Splunk_TA_paloalto`) is archived, and no page read here lists its sourcetypes:
+on a deployment that still runs it, confirm `pan:globalprotect` with a discovery
+query.
 
-### Cisco ASA (`Splunk_TA_cisco_asa`)
+### Cisco ASA (`Splunk_TA_cisco-asa`)
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
-| `cisco:asa` | Network_Traffic, Authentication, Network_Sessions | src, dest, dest_port, action, transport, user, bytes_in, bytes_out, signature | [Cisco ASA add-on source and event types](https://docs.splunk.com/Documentation/AddOns/released/CiscoASA/DataTypes)<br>[SC4S Cisco ASA](https://splunk.github.io/splunk-connect-for-syslog/main/sources/vendor/Cisco/cisco_asa/) |
+| `cisco:asa` | Network_Traffic, Authentication, Network_Sessions | src, dest, dest_port, action, transport, user, bytes_in, bytes_out, signature | [Cisco ASA add-on source and event types](https://splunk.github.io/splunk-add-on-for-cisco-asa/DataTypes/)<br>[SC4S Cisco ASA](https://splunk.github.io/splunk-connect-for-syslog/main/sources/vendor/Cisco/cisco_asa/) |
 
 Key message IDs: %ASA-4-106023 (deny by ACL), %ASA-6-106015 (deny TCP with no
 existing connection -- a state-table drop evaluated BEFORE the ACL, so it is
@@ -228,7 +233,7 @@ iRule-based LTM access logging via Splunk Connect for Syslog uses
 
 ## Web and proxy add-ons
 
-### Zscaler (`Splunk_TA_zscaler` / NSS or Cloud NSS)
+### Zscaler (`TA-Zscaler_CIM` / NSS or Cloud NSS)
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
@@ -241,9 +246,9 @@ iRule-based LTM access logging via Splunk Connect for Syslog uses
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
-| `bluecoat:proxysg:access:kv` | Web | src, dest, url, action, status, http_method, http_user_agent, bytes_in, bytes_out, category | [Blue Coat ProxySG add-on sourcetypes](https://docs.splunk.com/Documentation/AddOns/released/BlueCoatProxySG/Sourcetypes) |
+| `bluecoat:proxysg:access:kv` | Web | src, dest, url, action, status, http_method, http_user_agent, bytes_in, bytes_out, category | [SC4S Broadcom ProxySG/ASG](https://splunk.github.io/splunk-connect-for-syslog/main/sources/vendor/Broadcom/proxy/) |
 
-### Cloudflare (`cloudflare-app-for-splunk`)
+### Cloudflare (`cloudflare`)
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
@@ -261,7 +266,7 @@ Field availability depends on Logpush field selection; treat as partial until ve
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
-| `squid:access` | Web | src, dest, url, action, status, http_method, bytes_out | [Squid Proxy add-on source types](https://docs.splunk.com/Documentation/AddOns/released/Squid/Sourcetypes) |
+| `squid:access` | Web | src, dest, url, action, status, http_method, bytes_out | [Squid Proxy add-on source types](https://docs.splunk.com/Documentation/AddOns/released/Squid/Sourcetypes) (page gone: that host now sends every address to help.splunk.com; read from the Internet Archive's copy on 2026-09-05) |
 
 ### Imperva WAF
 
@@ -282,11 +287,12 @@ Field availability depends on Logpush field selection; treat as partial until ve
 Splunk Connect for Syslog parses the on-premises Proofpoint Protection Server's
 remote syslog and assigns the two sourcetypes below, under the keys
 `proofpoint_pps_filter` and `proofpoint_pps_sendmail`, into an `email` index.
-Its page links Splunkbase app 4327 as the add-on, and the Proofpoint on Demand
-section below cites that same listing for the hosted product; no page read for
-this catalogue settles which product the listing covers, so treat the add-on
-number as unconfirmed. The two sourcetype names, which are what a search needs,
-are confirmed by the page itself.
+The add-on is the
+[Proofpoint Email Security Add-On using Remote Syslog](https://splunkbase.splunk.com/app/3080)
+(Splunkbase app 3080, folder `TA_pps`), whose listing names Proofpoint
+Protection Server. SC4S's page links app 4327 instead, which by its own listing
+is for the hosted product below. The two sourcetype names, which are what a
+search needs, are confirmed by SC4S's page; neither listing names one.
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
@@ -299,10 +305,10 @@ be identifiable by a hostname glob or CIDR block.
 
 ### Proofpoint on Demand (PoD)
 
-The Proofpoint On Demand Email Security Add-on, listed on Splunkbase as app
-4327, covers the hosted service and assigns different names. Splunk Connect for
-Syslog links that same listing number from its on-premises page, so the number
-alone does not tell the two products apart; the sourcetype names do. Earlier versions of this catalogue listed
+The
+[Proofpoint On Demand Email Security Add-on](https://splunkbase.splunk.com/app/4327)
+(Splunkbase app 4327, folder `TA-pps_ondemand`) covers the hosted service and
+assigns different names. Earlier versions of this catalogue listed
 `pps_messagelog` under the PPS heading; it belongs here.
 
 | Sourcetype | CIM data model | Key fields | Reference |
@@ -400,7 +406,8 @@ Splunk Add-on for Microsoft Azure (TA-MS-AAD, community-supported):
 | `azure:aad:audit` | Change | operationType, result, initiatedBy | [TA-MS-AAD props.conf](https://github.com/splunk/splunk-add-on-microsoft-azure/blob/main/package/default/props.conf) |
 
 TA-MS-AAD's inputs have migrated to the Splunk Add-on for Microsoft Cloud
-Services; its own README points at the migration guide. Its `eventtypes.conf`
+Services; its own README points at the migration guide, and Splunkbase lists it
+(app 3757) as archived, read 2027-01-02. Its `eventtypes.conf`
 searches the older `ms:aad:signin` name alongside `azure:aad:signin`, so
 either can appear in a long-lived index.
 

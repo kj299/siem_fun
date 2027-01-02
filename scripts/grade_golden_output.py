@@ -389,6 +389,24 @@ _KQL_LET_SOURCE_RE = re.compile(r"""[ \t\r\n(]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t
 # allowlist exists to catch, and reading capitals only let it through. A
 # lower-case local (`hits | take 5`) is removed below with the other locals.
 _KQL_LEAD_RE = re.compile(r"[ \t\r\n(]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*\()")
+# A table inside a query, wherever that query stands. Only a tabular expression can be followed by a pipe, so a name
+# between an opening bracket and a pipe is a source: `materialize(T | ...)`, `where X in (T | ...)`, `{ T | ... }`.
+_KQL_INNER_SOURCE_RE = re.compile(r"[({][ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]*\|")
+# The two functions that take a query, given a whole table: `materialize(T)`.
+_KQL_TABULAR_CALL_RE = re.compile(
+    r"""\b(?:materialize|toscalar)[ \t\r\n]*\([ \t\r\n(]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(.:\["'])""")
+# What a lookup joins with, in brackets or bare, and what a join does when it has no brackets: `| join kind=inner T on
+# Id`. A join's operand in brackets is read by _join_operands. The name must follow a blank or a bracket, or
+# `kind=inner` with no operand gives its last letter up as one.
+_KQL_OPTIONS = r"(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*"
+_KQL_JOINED_RE = re.compile(r"\|[ \t\r\n]*(?:lookup\b" + _KQL_OPTIONS + r"[ \t\r\n(]*|join\b" + _KQL_OPTIONS +
+                            r"[ \t\r\n]*)(?<=[ \t\r\n(])([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])")
+# The tables `search in (A, B)` and `find in (A, B)` are told to read.
+_KQL_SEARCHED_RE = re.compile(r"\b(?:search|find)\b" + _KQL_OPTIONS + r"[ \t\r\n]+in[ \t\r\n]*\(([^()]*)\)")
+# A table of another workspace: `workspace("name").T`. The name in quotes is emptied before this is read.
+_KQL_WORKSPACE_RE = re.compile(r"\bworkspace\([^()]*\)[ \t\r\n]*\.[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)")
+# A function's parameter that is itself a table, `(T:(*)) { T | ... }`: a local of that function.
+_KQL_TABLE_PARAMETER_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]*:[ \t\r\n]*\(")
 # Operators that can stand where a table would, so they are never table names.
 KQL_KEYWORDS = frozenset({
     "let", "union", "search", "find", "print", "range", "datatable",
@@ -728,10 +746,21 @@ def _join_operands(text: str) -> list[str]:
             pos = opening + 1
 
 
+def _inner_tables(text: str) -> set[str]:
+    """The tables a statement names past its first word: in a query inside it, or as what an operator reads."""
+    names = {m.group(1) for pattern in (_KQL_INNER_SOURCE_RE, _KQL_TABULAR_CALL_RE, _KQL_JOINED_RE, _KQL_WORKSPACE_RE)
+             for m in pattern.finditer(text)}
+    for m in _KQL_SEARCHED_RE.finditer(text):
+        # A wildcard (`Security*`) names no table.
+        names.update(n for n in (part.strip() for part in m.group(1).split(",")) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n))
+    return names
+
+
 def kql_tables(body: str) -> set[str]:
     """Every table a kql block references: the source of each statement, the
-    value of each `let`, and `union` and `join` operands. Function calls
-    (`let x = toscalar(...)`) and operators are not tables.
+    value of each `let`, `union` and `join` operands, and the source of every
+    query inside another (`_inner_tables`). Function calls and operators are
+    not tables.
 
     Read statement by statement and whole-statement rather than a line at a
     time, because a join operand may sit on the line after its `(`, a union
@@ -747,6 +776,7 @@ def kql_tables(body: str) -> set[str]:
         let = _KQL_LET_HEAD_RE.match(statement)
         if let:
             locals_.add(let.group(1))
+            locals_.update(m.group(1) for m in _KQL_TABLE_PARAMETER_RE.finditer(statement, let.end()))
             source = _KQL_LET_SOURCE_RE.match(statement, let.end())
         else:
             source = _KQL_LEAD_RE.match(statement)
@@ -754,6 +784,7 @@ def kql_tables(body: str) -> set[str]:
             tables.add(source.group(1))
         tables.update(_union_operands(statement))
         tables.update(_join_operands(statement))
+        tables.update(_inner_tables(statement))
     tables -= locals_
     return {t for t in tables
             if t not in KQL_KEYWORDS and t not in PLACEHOLDER_TABLES and not t.startswith("YOUR_")}

@@ -49,18 +49,19 @@ share the work out, and none changes what a mutation is or how it is judged:
                     PowerShell. That leaves two groups: the mutations of the
                     repository that the validator must report (section [C]:
                     the checks and the freshness notices), and the mutations
-                    of the validator's own code that its PowerShell suite must
-                    catch. What judges a mutation is recorded on it when it is
-                    registered (its judge), so the choice is a rule and not a
-                    list of labels. With --part the rule is the same one, a
-                    place's remainder, so part I of K of these mutations is
-                    these mutations of part I of K, and the K restricted parts
-                    hold each of them once. The run says how many of each
-                    group are registered and how many it owes, the count of
-                    what ran is held against that, [E] is still held over
-                    everything registered, and a restricted run fails before
-                    it runs anything when it owes nothing or when a group that
-                    is registered is not in its choice at all: it would have
+                    of the validator's own code and its module's installer
+                    that the PowerShell suite must catch. What judges a
+                    mutation is recorded on it when it is registered (its
+                    judge), so the choice is a rule and not a list of labels.
+                    With --part the rule is the same one, a place's
+                    remainder, so part I of K of these mutations is these
+                    mutations of part I of K, and the K restricted parts hold
+                    each of them once. The run says how many of each group are
+                    registered and how many it owes, the count of what ran is
+                    held against that, [E] is still held over everything
+                    registered, and a restricted run fails before it runs
+                    anything when it owes nothing or when a group that is
+                    registered is not in its choice at all: it would have
                     nothing to be wrong about.
     --list          print every registered mutation (place, part, section,
                     kind, judge, label) and run nothing; with --part, that
@@ -114,7 +115,8 @@ BT = chr(96) * 3
 
 fails: list[str] = []
 
-# Every suite below runs once per mutation. The WAF engine suites start two web
+# A mutation runs the modules under scripts/tests one after another until one is
+# red, so most of them many times in a run. The WAF engine suites start two web
 # servers and take half a minute where the engines are installed, and they are
 # not what any mutation here is aimed at: the static tests in the same file are.
 os.environ["WAF_ENGINES_SKIP"] = "1"
@@ -182,14 +184,14 @@ def py_suite(path: str | None = None) -> str:
 GRADER = "scripts/grade_golden_output.py"
 
 # The modules under scripts/tests, smallest file first as a rough proxy for
-# cheapest. A mutation is CAUGHT when any
-# test in the directory fails, which is still exactly what grader_suite decides:
-# it runs every module until one goes red. What changed is the order and the
-# stopping. Running the whole directory once per mutation cost about 2 s on
+# cheapest. grader_suite runs them one after another and stops at the first red
+# one, and a mutation is CAUGHT when there is one. It leaves out one module,
+# test_mutation_setups.py, or runs only its HarnessTests: see SETUP_MODULE below
+# for why. Running the whole directory once per mutation cost about 2 s on
 # Linux and several times that on the Windows runner, where the mutations ran
-# until 2027-01-01, across some 400 mutations,
-# while most mutations are caught by the one module that names the file they
-# break. A wrong guess about which module that is costs time, never a catch.
+# until 2027-01-01, across some 400 mutations, while most mutations are caught
+# by the one module that names the file they break. A wrong guess about which
+# module that is costs time, never a catch.
 SCRIPT_TESTS_DIR = os.path.join(REPO, "scripts", "tests")
 SCRIPT_TEST_MODULES = sorted(
     (f for f in os.listdir(SCRIPT_TESTS_DIR) if f.startswith("test_") and f.endswith(".py")),
@@ -509,7 +511,7 @@ def share_of(total: int, part: int, parts: int, among: list[int] | None = None) 
 # marked and not named here) is refused before a leg runs a share that is short of a whole group.
 POWERSHELL_GROUPS = (
     ("validator", "that the validator must report"),
-    ("powershell-suite", "of the validator's own code that its PowerShell suite must catch"),
+    ("powershell-suite", "of the validator's own code and its module's installer that the PowerShell suite must catch"),
 )
 # The validator's are also the ones written under this section, whatever registered them.
 VALIDATOR_SECTION = "C"
@@ -814,9 +816,10 @@ def baseline_again() -> list[str]:
     A mutation reads CAUGHT when a suite is red, whatever made it red. The baseline before the
     mutations says the suites were green then; this says they still are, on the same machine,
     under the load of the other processes of a --jobs run. On 2027-01-01 a baseline here read
-    validator FAILED and grader FAILED on a fresh clone where both passed three minutes later
-    with nothing changed, and what made them red was never found: the same thing in the middle of a run would have turned a
-    missed mutation into a caught one without a word.
+    validator FAILED and grader FAILED on a fresh clone where both passed three minutes later.
+    The likely cause, which was not reproduced: a second program had copied a folder of its own
+    into that clone for about a minute while the baseline ran. The same thing in the middle of a
+    run would have turned a missed mutation into a caught one without a word.
     """
     fresh()
     return [f"after the mutations: {problem}, so a CAUGHT above may be that and not its mutation"
@@ -1127,6 +1130,10 @@ BUILDER_DOC_MUTS = [
     ("builder docs: the skill lists an output key the script does not write",
      "splunk-data-dictionary-builder/SKILL.md",
      "- `tls_verified` (", "- `tls_checked` ("),
+    ("builder docs: the settings template asks for a session token, which the script sends in the wrong form",
+     ".env.example", "replace-with-splunk-authentication-token", "replace-with-splunk-session-or-bearer-token"),
+    ("builder docs: the settings template names a setting the script does not read",
+     ".env.example", "SPLUNK_VERIFY_SSL=true", "SPLUNK_VERIFY_TLS=true"),
 ]
 for label, path, old, new in BUILDER_DOC_MUTS:
     unit_mutation(label, path, old, new, py_suite)
@@ -1171,6 +1178,24 @@ PS_MUTS = [
      "$script:kqlLetSourceRegex = [regex]'\\G[ \\t\\r\\n(]*",
      "$script:kqlLetSourceRegex = [regex]'\\G[ \\t\\r\\n]*"),
     # P2V-5 and P2V-4, each mirrored in GRADER_MUTS.
+    ("validator: a table read inside another query is read",
+     '$script:kqlInnerSourceRegex, ',
+     ''),
+    ("validator: a whole table handed to materialize() is read",
+     '$script:kqlTabularCallRegex, ',
+     ''),
+    ("validator: a join operand without brackets, and a lookup's, is read",
+     '$script:kqlJoinedRegex, ',
+     ''),
+    ("validator: a table of another workspace is read",
+     ', $script:kqlWorkspaceRegex)',
+     ')'),
+    ("validator: the tables a search or a find is told to read are read",
+     "    foreach ($m in $script:kqlSearchedRegex.Matches($Text)) {",
+     "    foreach ($m in @()) {"),
+    ("validator: a function's tabular parameter is a local",
+     "            foreach ($m in $script:kqlTableParameterRegex.Matches($statement, $let.Index + $let.Length)) {",
+     "            foreach ($m in @()) {"),
     ("validator: a union option name may carry a dot",
      "$script:kqlUnionHeadRegex = [regex]'\\bunion\\b(?:[ \\t\\r\\n]+[A-Za-z_][\\w.]*[ \\t]*=",
      "$script:kqlUnionHeadRegex = [regex]'\\bunion\\b(?:[ \\t\\r\\n]+\\w+[ \\t]*="),
@@ -1240,6 +1265,23 @@ PS_MUTS = [
 ]
 for label, old, new in PS_MUTS:
     unit_mutation(label, VAL, old, new, ps_suite)
+
+# The installer of the module the validator needs. What it does with a file
+# that is not the one it was written for can only be seen by running it.
+INSTALLER = "scripts/install-powershell-yaml.ps1"
+INSTALLER_MUTS = [
+    ("installer: a package with another digest is installed",
+     "    if ($found -cne $Sha256) {\n", "    if ($false) {\n"),
+    ("installer: another digest is reported and the package installed all the same",
+     "        throw \"the package for $name $version has the SHA-256",
+     "        Write-Host \"the package for $name $version has the SHA-256"),
+    ("installer: what an earlier install left stays beside the new files",
+     "        Remove-Item -LiteralPath $place -Recurse -Force\n", ""),
+    ("installer: a module that loads and parses nothing counts as installed",
+     "if (@($read.answer).Count -ne 2) {\n", "if ($false) {\n"),
+]
+for label, old, new in INSTALLER_MUTS:
+    unit_mutation(label, INSTALLER, old, new, ps_suite)
 
 # The golden-prompt grader applies the validator's rules to model OUTPUT, so a
 # grader check that silently stopped firing would let a bad answer pass the
@@ -1343,6 +1385,24 @@ GRADER_MUTS = [
     ("grader: a fence label is read lower-cased",
      "        lang = label.lower()",
      "        lang = label"),
+    ("grader: a table read inside another query is read",
+     '_KQL_INNER_SOURCE_RE, ',
+     ''),
+    ("grader: a whole table handed to materialize() is read",
+     '_KQL_TABULAR_CALL_RE, ',
+     ''),
+    ("grader: a join operand without brackets, and a lookup's, is read",
+     '_KQL_JOINED_RE, ',
+     ''),
+    ("grader: a table of another workspace is read",
+     ', _KQL_WORKSPACE_RE)',
+     ')'),
+    ("grader: the tables a search or a find is told to read are read",
+     "    for m in _KQL_SEARCHED_RE.finditer(text):",
+     "    for m in ():"),
+    ("grader: a function's tabular parameter is a local",
+     "            locals_.update(m.group(1) for m in _KQL_TABLE_PARAMETER_RE.finditer(statement, let.end()))\n",
+     ""),
     ("grader: a union option name may carry a dot",
      '_KQL_UNION_HEAD_RE = re.compile(r"\\bunion\\b(?:[ \\t\\r\\n]+[A-Za-z_][\\w.]*[ \\t]*=',
      '_KQL_UNION_HEAD_RE = re.compile(r"\\bunion\\b(?:[ \\t\\r\\n]+\\w+[ \\t]*='),
@@ -1435,6 +1495,12 @@ unit_mutation("fixture 16 accepts 'no source ... shows'", "examples/golden-promp
 unit_mutation("fixture 16 accepts 'not in the ... map'", "examples/golden-prompts.md",
               r"|not in the\\b[^.\\n]{0,40}\\bmap\\b", "", grader_suite)
 
+# Fixture 17's two patterns failed a correct answer, one wording each.
+unit_mutation("fixture 17 accepts 'from ... your own data' for a baseline", "examples/golden-prompts.md",
+              r"|\\bfrom\\b[^.\\n]{0,40}\\byour own (data|logs|history)\\b", "", grader_suite)
+unit_mutation("fixture 17 accepts 'not in the summaries yet' as the reason", "examples/golden-prompts.md",
+              "|newest|summaries yet)", ")", grader_suite)
+
 # The recorder is the path a run by subagents must take, and it is the only
 # writer of the marker the freshness notice reads. A check that stopped firing
 # here would let a partial or failing run silence the notice, which is worse
@@ -1458,11 +1524,26 @@ RECORDER_MUTS = [
 for label, old, new in RECORDER_MUTS:
     unit_mutation(label, RECORDER, old, new, grader_suite)
 
+# A hard rule of CLAUDE.md that nothing held (2027-01-02): written so that the run stays green with the
+# package absent, which is how one would come in unseen.
+unit_mutation("imports: a script takes in a third-party package where it is installed",
+              RECORDER, "import json\n", "import json\ntry:\n    import requests\nexcept ImportError:\n    requests = None\n",
+              grader_suite)
+
 # The golden-run workflow proposes its marker in a pull request. Until 2026-12-21 it pushed the
 # marker to main, which the branch rule on main now refuses.
 unit_mutation("golden-run: the workflow pushes its marker to main again",
               ".github/workflows/golden-run.yml",
               'git push --force origin "HEAD:refs/heads/$MARKER_BRANCH"', 'git push origin HEAD:main', grader_suite)
+
+# What starts it, and what its one job asks before it runs (2027-01-02).
+unit_mutation("golden-run: the validate run of every pull request starts one again",
+              ".github/workflows/golden-run.yml",
+              "    types: [completed]\n    branches: [main]\n", "    types: [completed]\n", grader_suite)
+unit_mutation("golden-run: a push to main makes a paid model call",
+              ".github/workflows/golden-run.yml",
+              "      && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')\n", "",
+              grader_suite)
 
 # The harness's own list. A mutation whose text its file no longer holds is refused when its turn
 # comes, half an hour in; test_mutation_setups.py makes the same count in the `python` job. Here
@@ -1634,6 +1715,8 @@ HARNESS_MUTS = [
     ("harness: a restricted run says what the choice holds of a group where it should say what the run owes of it",
      "                     f\"{len([m for m in group if m.index in" + " owing])} of them\")\n",
      "                     f\"{len([m for m in group if m.index in picked])} of them\")\n"),
+    ("harness: the closing line of a whole run leaves out what the PowerShell suite judges",
+     'f"{suite} by the' + ' PowerShell suite, {kinds', 'f"{kinds'),
     ("harness: a worker is not told that the other mutations are left out, and runs every mutation of its part",
      ' + (["--powershell"] if options' + ".powershell else [])\n", "\n"),
     ("harness: a run of the PowerShell-judged mutations alone does not hold the coverage section",
@@ -1723,7 +1806,7 @@ VALIDATE_YML = ".github/workflows/validate.yml"
 # mutation's text must stand once in its file, so each is named with the job it belongs to.
 LINUX_LEGS = "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n"
 WINDOWS_LEGS = "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n"
-WINDOWS_LEG_RUN = "        run: python scripts/tests/mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto\n"
+WINDOWS_LEG_RUN = '        run: python scripts/tests/mutation-check.py --powershell --part "$env:PART/4" --jobs auto\n'
 # The gate's list of the jobs it stands for, and the two steps that run the environment section: the
 # command is the same in both, so each is named with the line above it.
 GATE_NEEDS = "    needs: [windows, linux-environment, mutations, windows-powershell-mutations]\n"
@@ -1736,7 +1819,7 @@ VALIDATE_MUTS = [
     ("workflows: a part of the mutations is run by no job",
      LINUX_LEGS + "        part: [0, 1, 2, 3]\n", LINUX_LEGS + "        part: [0, 1, 2]\n"),
     ("workflows: the command names more parts than there are jobs",
-     "mutation-check.py --part ${{ matrix.part }}/4 ", "mutation-check.py --part ${{ matrix.part }}/5 "),
+     'mutation-check.py --part "$PART/4" ', 'mutation-check.py --part "$PART/5" '),
     ("workflows: one red part of the mutations cancels the others",
      "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n",
      "    runs-on: ubuntu-latest\n    timeout-minutes: 45\n    strategy:\n"),
@@ -1769,10 +1852,10 @@ VALIDATE_MUTS = [
     ("workflows: a part of the mutations prints its command and does not run it",
      "        run: python scripts/tests/mutation-check.py --part", "        run: echo python scripts/tests/mutation-check.py --part"),
     ("workflows: a part of the mutations goes on after its command failed, and ends green",
-     "        run: python scripts/tests/mutation-check.py --part ${{ matrix.part }}/4 --jobs auto\n",
-     "        run: |\n          set +e\n          python scripts/tests/mutation-check.py --part ${{ matrix.part }}/4 --jobs auto\n          true\n"),
+     '        run: python scripts/tests/mutation-check.py --part "$PART/4" --jobs auto\n',
+     '        run: |\n          set +e\n          python scripts/tests/mutation-check.py --part "$PART/4" --jobs auto\n          true\n'),
     ("workflows: a part of the mutations runs under a shell that does not stop at a failure",
-     "one part\n        run: python", "one part\n        shell: bash {0}\n        run: python"),
+     "one part\n        env:\n", "one part\n        shell: bash {0}\n        env:\n"),
     ("workflows: a job of the validate workflow has no time limit",
      "    timeout-minutes: 10\n", ""),
     # The Windows legs of the mutations PowerShell judges: what was lost when every mutation moved to
@@ -1784,20 +1867,20 @@ VALIDATE_MUTS = [
     ("workflows: a part of the mutations PowerShell judges is run by no Windows leg",
      WINDOWS_LEGS + "        part: [0, 1, 2, 3]\n", WINDOWS_LEGS + "        part: [0, 1, 2]\n"),
     ("workflows: the Windows legs' command names more parts than there are legs",
-     "--powershell --part ${{ matrix.part }}/4 ", "--powershell --part ${{ matrix.part }}/5 "),
+     '--powershell --part "$env:PART/4" ', '--powershell --part "$env:PART/5" '),
     ("workflows: one red Windows leg cancels the others",
      "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n",
      "    runs-on: windows-latest\n    timeout-minutes: 45\n    strategy:\n"),
     ("workflows: a Windows leg is not restricted to the mutations PowerShell judges",
      "mutation-check.py --powershell --part", "mutation-check.py --part"),
     ("workflows: a Windows leg runs the harness's environment section and no mutation",
-     "mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto\n", "mutation-check.py --environment\n"),
+     'mutation-check.py --powershell --part "$env:PART/4" --jobs auto\n', "mutation-check.py --environment\n"),
     ("workflows: a Windows leg prints its command and does not run it",
      "        run: python scripts/tests/mutation-check.py --powershell", "        run: echo python scripts/tests/mutation-check.py --powershell"),
     ("workflows: a Windows leg goes on after its command failed, and ends green",
-     WINDOWS_LEG_RUN, "        run: |\n          python scripts/tests/mutation-check.py --powershell --part ${{ matrix.part }}/4 --jobs auto\n          exit 0\n"),
+     WINDOWS_LEG_RUN, '        run: |\n          python scripts/tests/mutation-check.py --powershell --part "$env:PART/4" --jobs auto\n          exit 0\n'),
     ("workflows: a Windows leg runs under a shell that is not the one the Windows job runs the harness under",
-     "one part\n        shell: pwsh\n        run: python", "one part\n        shell: bash {0}\n        run: python"),
+     "one part\n        shell: pwsh\n        env:\n", "one part\n        shell: bash {0}\n        env:\n"),
     ("workflows: a Windows leg runs the validator with no YAML module installed",
      "      # The module every run of the validator needs, by the script the other jobs call.\n      - name: Install powershell-yaml\n"
      "        shell: pwsh\n        run: ./scripts/install-powershell-yaml.ps1\n\n", ""),
@@ -1830,11 +1913,29 @@ VALIDATE_MUTS = [
     # Windows job are for: three checks of the validator were silent on exactly that. The test had the
     # assertion and no mutation behind it until a review took the assertion out and all 782 stayed caught.
     ("workflows: a Windows leg's checkout is given options of its own",
-     "\n\n      # The module every run of the validator needs", "\n        with:\n          sparse-checkout: scripts\n\n      # The module every run of the validator needs"),
+     "\n\n      # The module every run of the validator needs", "\n          sparse-checkout: scripts\n\n      # The module every run of the validator needs"),
     ("workflows: the Windows legs hand git a setting for line ends, and check out what Linux does",
      WINDOWS_LEGS, GIT_WITHOUT_CRLF + WINDOWS_LEGS),
     ("workflows: the Windows job hands git a setting for line ends, and checks out what Linux does",
      "  windows:\n    runs-on: windows-latest\n", "  windows:\n" + GIT_WITHOUT_CRLF + "    runs-on: windows-latest\n"),
+    # The part is a variable of the step since 2027-01-02, and the number in it is what the command reads.
+    ("workflows: every part of the mutations runs the first part",
+     "one part\n        env:\n          PART: ${{ matrix.part }}\n", "one part\n        env:\n          PART: 0\n"),
+    ("workflows: every Windows leg runs the first part",
+     "one part\n        shell: pwsh\n        env:\n          PART: ${{ matrix.part }}\n", "one part\n        shell: pwsh\n        env:\n          PART: 0\n"),
+    ("workflows: the part is pasted into the script again",
+     'mutation-check.py --part "$PART/4" --jobs auto', "mutation-check.py --part ${{ matrix.part }}/4 --jobs auto"),
+    ("workflows: a pull request's title is pasted into a script of the python job",
+     "        run: python3 -I scripts/check_agent_startup.py\n",
+     "        run: python3 -I scripts/check_agent_startup.py\n\n      - name: Say what this is for\n"
+     "        run: |\n          echo checking ${{ github.event.pull_request.title }}\n"),
+    # The guard ran as a test alone, and the command that started it imported from the tree it was to check.
+    ("workflows: the startup check runs as a test alone, after the tree's own code",
+     "        run: python3 -I scripts/check_agent_startup.py\n", "        run: python3 --version\n"),
+    ("workflows: the startup check takes its modules from the tree it reads",
+     "python3 -I scripts/check_agent_startup.py", "python3 scripts/check_agent_startup.py"),
+    ("workflows: a red startup check is reported as passed",
+     "        run: python3 -I scripts/check_agent_startup.py\n", "        run: python3 -I scripts/check_agent_startup.py || true\n"),
     ("workflows: the validate workflow is renamed, and the golden run is chained to nothing",
      "name: Validate skill pack\n", "name: Validate\n"),
 ]
@@ -1846,7 +1947,7 @@ def _windows_legs_in_two_parts() -> bool:
     """Both places of the Windows legs changed together, so that the job agrees with itself and
     only the comparison with the Linux legs sees a difference."""
     return (edit(VALIDATE_YML, WINDOWS_LEGS + "        part: [0, 1, 2, 3]\n", WINDOWS_LEGS + "        part: [0, 1]\n")
-            and edit(VALIDATE_YML, "--powershell --part ${{ matrix.part }}/4 ", "--powershell --part ${{ matrix.part }}/2 "))
+            and edit(VALIDATE_YML, '--powershell --part "$env:PART/4" ', '--powershell --part "$env:PART/2" '))
 
 
 function_mutation("workflows: the Windows legs run in another number of parts than the Linux legs",
@@ -1857,7 +1958,7 @@ function_mutation("workflows: the Windows legs run in another number of parts th
 # Windows jobs were held on it; the four Linux jobs that check out were not (a review, 2027-01-01,
 # of the Linux run of the environment section). By pattern: the line above the place is the
 # action's commit, which Dependabot moves.
-CHECKOUT_OF = r"(^  %s:\n(?:    .*\n)+?      - name: Checkout\n        uses: actions/checkout@\S+ # \S+\n)"
+CHECKOUT_OF = r"(^  %s:\n(?:    .*\n)+?      - name: Checkout\n        uses: actions/checkout@\S+ # \S+\n        with:\n          persist-credentials: false\n)"
 CHECKOUT_MUTS = [
     ("workflows: the environment section's Linux job checks out another commit than the one its run was started for",
      CHECKOUT_OF % "linux-environment"),
@@ -1869,7 +1970,28 @@ CHECKOUT_MUTS = [
      CHECKOUT_OF % "waf-engines"),
 ]
 for label, pattern in CHECKOUT_MUTS:
-    pattern_mutation(label, VALIDATE_YML, pattern, r"\1        with:\n          ref: main\n", grader_suite)
+    pattern_mutation(label, VALIDATE_YML, pattern, r"\1          ref: main\n", grader_suite)
+
+# What a checkout leaves behind for the steps after it: the job's token, in a file, unless it is told not to.
+# In the golden run, which installs packages and asks a model, that token can write (2027-01-02).
+unit_mutation("golden-run: the checkout leaves a token that can write on the disk, for every package the job runs",
+              ".github/workflows/golden-run.yml",
+              "          persist-credentials: false\n", "", grader_suite)
+pattern_mutation("workflows: the python job's checkout leaves its token on the disk", VALIDATE_YML,
+                 r"(^  python:\n(?:    .*\n)+?)        with:\n          persist-credentials: false\n", r"\1", grader_suite)
+unit_mutation("golden-run: the step that pushes does not sign in, and has nothing to push with",
+              ".github/workflows/golden-run.yml",
+              "          gh auth setup-git\n", "", grader_suite)
+# What GitHub writes into a script before a shell reads it, and what the job's token may do.
+unit_mutation("golden-run: the exit status is pasted into the script again",
+              ".github/workflows/golden-run.yml",
+              "problem (exit $STATUS)", "problem (exit ${{ steps.golden_run.outputs.status }})", grader_suite)
+unit_mutation("golden-run: the job may ask for an identity token as well",
+              ".github/workflows/golden-run.yml",
+              "      pull-requests: write\n", "      pull-requests: write\n      id-token: write\n", grader_suite)
+unit_mutation("golden-run: a pull request from a fork starts it with the secrets of this repository",
+              ".github/workflows/golden-run.yml",
+              "    branches: [main]\n", "    branches: [main]\n  pull_request_target:\n", grader_suite)
 
 # And what a job could do after a checkout that is handed nothing, or have done to it by the trigger.
 ANOTHER_TREE_MUTS = [
@@ -1886,6 +2008,36 @@ ANOTHER_TREE_MUTS = [
 ]
 for label, pattern, other in ANOTHER_TREE_MUTS:
     pattern_mutation(label, VALIDATE_YML, pattern, other, grader_suite)
+
+# The weekly comparison with Morpheus (2027-01-02), and each way it could compare nothing and be green.
+MORPHEUS_YML = ".github/workflows/morpheus-snapshot.yml"
+MORPHEUS_MUTS = [
+    ("workflows: the comparison with Morpheus prints its command and does not run it",
+     "        run: python -m unittest", "        run: echo python -m unittest"),
+    ("workflows: the comparison with Morpheus leaves out the agent folders",
+     " test_agentic_ai_attacks.TwinHuntTests.test_the_agent_folders_are_the_ones_the_morpheus_audit_reads\n", "\n"),
+    ("workflows: without a Morpheus checkout the comparison is skipped and its job is green",
+     '          MORPHEUS_REQUIRED: "1"\n', ""),
+    ("workflows: a change in Morpheus holds up a pull request here",
+     "  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"),
+    ("workflows: the comparison with Morpheus is no longer on a schedule",
+     '  schedule:\n    - cron: "23 5 * * 3"\n', ""),
+    ("workflows: the job that runs a program of Morpheus has a token that may write here",
+     "  contents: read\n", "  contents: write\n"),
+    ("workflows: the Morpheus checkout leaves its token on the disk",
+     "          path: morpheus\n          persist-credentials: false\n", "          path: morpheus\n"),
+    ("workflows: the snapshot is compared with one commit of Morpheus for ever",
+     "          path: morpheus\n", "          path: morpheus\n          ref: eb7d096f611013aae0e53bca16202d93c7287924\n"),
+]
+for label, old, new in MORPHEUS_MUTS:
+    unit_mutation(label, MORPHEUS_YML, old, new, grader_suite)
+unit_mutation("behaviors: the comparison with Morpheus skips where a checkout is required",
+              "scripts/tests/test_export_behaviors.py",
+              'skipUnless(MORPHEUS_DIR or os.environ.get("MORPHEUS_REQUIRED") == "1",', "skipUnless(MORPHEUS_DIR,", grader_suite)
+unit_mutation("hunts: the comparison with Morpheus's agent folders skips where a checkout is required",
+              "scripts/tests/test_agentic_ai_attacks.py",
+              'os.environ.get("MORPHEUS_DIR") or os.environ.get("MORPHEUS_REQUIRED") == "1",', 'os.environ.get("MORPHEUS_DIR"),',
+              grader_suite)
 
 # A tag can be moved to other code; a commit cannot. This is the form every action had until 2026-12-23.
 pattern_mutation("workflows: an action is named by its tag again",
@@ -1927,6 +2079,9 @@ unit_mutation("workflows: the validate workflow's token may write to the reposit
 pattern_mutation("golden-run: the job that holds the API key has no time limit again",
                  ".github/workflows/golden-run.yml",
                  r"^    timeout-minutes: \d+$", "", grader_suite)
+unit_mutation("golden-run: the job that holds the API key names no environment again",
+              ".github/workflows/golden-run.yml",
+              "    environment: model\n", "", grader_suite)
 unit_mutation("golden-run: the issue's code block is fenced with three tildes whatever the log holds",
               ".github/workflows/golden-run.yml",
               'print("~" * max(3, 1 + max(map(len, runs), default=0)))', 'print("~~~")', grader_suite)
@@ -1959,12 +2114,20 @@ unit_mutation("golden-run: the issue's title is the log's last line, however lon
 unit_mutation("golden-run: an issue that leaves out the start of the log does not say so",
               ".github/workflows/golden-run.yml",
               '-gt "$keep" ]; then', "-gt 60000000 ]; then", grader_suite)
-unit_mutation("workflows: the PowerShell module is installed at whatever is newest again",
-              "scripts/install-powershell-yaml.ps1",
-              "Install-Module powershell-yaml -RequiredVersion 0.4.12 ", "Install-Module powershell-yaml ", grader_suite)
-unit_mutation("workflows: the validator's install hint names another version than the workflow",
+unit_mutation("workflows: the PowerShell module is installed by its version alone again",
+              INSTALLER, "                Invoke-WebRequest -Uri $url -OutFile $file -TimeoutSec 60\n",
+              "                Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force; exit 0\n",
+              grader_suite)
+unit_mutation("workflows: a job hands the installer a digest of its own",
+              ".github/workflows/validate.yml",
+              "      # As the other jobs install it.\n      - name: Install powershell-yaml\n        shell: pwsh\n"
+              "        run: ./scripts/install-powershell-yaml.ps1\n",
+              "      # As the other jobs install it.\n      - name: Install powershell-yaml\n        shell: pwsh\n"
+              "        run: ./scripts/install-powershell-yaml.ps1 -Sha256 $env:DIGEST\n", grader_suite)
+unit_mutation("workflows: the validator's hint tells a person to take what the Gallery sends",
               "scripts/validate-skill-pack.ps1",
-              "powershell-yaml -RequiredVersion 0.4.12 ", "powershell-yaml -RequiredVersion 0.4.11 ", grader_suite)
+              "  pwsh -NoProfile -File ./scripts/install-powershell-yaml.ps1", "  Install-Module powershell-yaml -Scope CurrentUser",
+              grader_suite)
 pattern_mutation("lock: a package is given as a range", LOCK, r"^anthropic==(\S+) \\$", r"anthropic>=\1 \\", grader_suite)
 pattern_mutation("lock: a package is listed with no digest", LOCK,
                  r"^(sniffio==\S+ \\\n)", r"\1idna==3.22 \\\n", grader_suite)
@@ -1986,6 +2149,19 @@ RUNNER_MUTS = [
 ]
 for label, old, new in RUNNER_MUTS:
     unit_mutation(label, RUNNER, old, new, grader_suite)
+
+# What a person is told to type before a model run, held to what the two workflows run.
+LOCKED_INSTALL = "--only-binary :all: --require-hashes -r .github/golden-run/requirements.txt"
+LOCKED_INSTALL_MUTS = [
+    ("runner docs: the README installs the locked packages from a source archive too", "README.md", LOCKED_INSTALL),
+    ("runner docs: CLAUDE.md installs the locked packages from a source archive too", "CLAUDE.md", LOCKED_INSTALL),
+    ("runner docs: the script's own heading installs the locked packages from a source archive too",
+     RUNNER, LOCKED_INSTALL + "   # once"),
+    ("runner docs: the script's message installs the locked packages from a source archive too",
+     RUNNER, LOCKED_INSTALL + '", file'),
+]
+for label, path, old in LOCKED_INSTALL_MUTS:
+    unit_mutation(label, path, old, old.replace("--only-binary :all: ", ""), grader_suite)
 
 # The hunt exporter hands the hunts to another program as JSON, and README.md tells a
 # reader how to load them into an agent of their own. Each mutation is a way that
@@ -2018,6 +2194,18 @@ EXPORT_MUTS = [
      "README.md", 'run_search(search, earliest=spl["earliest"], latest=spl["latest"])', 'run_search(search)'),
     ("README: the loop it shows sends a raw-event search without the search command",
      "README.md", '    if not search.lstrip().startswith("|"):\n        search = "search " + search\n', ''),
+    ("README: the loop it shows runs a search that writes",
+     "README.md", '    if risky.search(search):\n', '    if False:\n'),
+    ("README: the loop it shows runs a search that holds a macro",
+     "README.md", '(?i)`|\\|\\s*(collect', '(?i)\\|\\s*(collect'),
+    ("README: the loop it shows does not know one of the commands Splunk warns about",
+     "README.md", '|outputcsv|outputlookup"', '|outputcsv"'),
+    ("README: a file it shows how to download comes from main and not from a commit",
+     "README.md", "siem_fun/$COMMIT/examples/agentic-ai-attacks/behaviors.json", "siem_fun/main/examples/agentic-ai-attacks/behaviors.json"),
+    ("README: the update it shows takes a change before it is read",
+     "README.md", 'git -C "$SIEM_FUN" fetch origin\n', 'git -C "$SIEM_FUN" pull --ff-only origin main\n'),
+    ("README: the update it shows leaves a folder out of what is read",
+     "README.md", "splunk-enrichment-query-builder scripts examples/agentic-ai-attacks\n", "splunk-enrichment-query-builder examples/agentic-ai-attacks\n"),
     ("README: an exporter command it shows uses an option the script does not take",
      "README.md", 'export_agentic_hunts.py" --list\n', 'export_agentic_hunts.py" --table\n'),
     ("README: a hunt that fetches its list at run time is not among those said to need one",
@@ -2181,9 +2369,10 @@ for label, path, old, new in SWEEP_MUTS:
 # The guard against files that make an agent or editor run something unasked. Each mutation
 # switches one refusal off, or puts back the one defect it shipped with: the digest of a listed
 # file was taken over the bytes on disk, so a CRLF checkout of that file was refused on
-# windows-latest and passed everywhere else. No mutation covers the symbolic-link refusals: their
-# tests skip where a link cannot be made, and a mutation that only a skipped test catches would
-# read as MISSED on that machine.
+# windows-latest and passed everywhere else. Five of them are refusals of a symbolic link. A test
+# that makes a link on the disk skips where none can be made, and a mutation that only a skipped
+# test catches reads as MISSED on that machine: these run on Linux, as every mutation does that a
+# Python suite judges.
 GUARD = "scripts/check_agent_startup.py"
 
 GUARD_MUTS = [
@@ -2288,7 +2477,7 @@ GUARD_MUTS = [
     ("guard: a link is known only by asking the disk",
      '        link = (mode == "120000" or os.path.islink(path))', "        link = os.path.islink(path)"),
     ("guard: a link inside a skill is accepted",
-     "if (not kinds and link and (dotted or skill is not None)):", "if (not kinds and link and dotted):"),
+     "            if (kinds or dotted or skill is not None):", "            if (kinds or dotted):"),
     ("guard: what a plugin ships beside its manifest is not read",
      '            kinds.append("plugin_part")', "            pass"),
     ("guard: a plugin manifest may hold any key but hooks",
@@ -2377,8 +2566,8 @@ GUARD_MUTS = [
      '    del sys.path[0]\n',
      '    pass\n'),
     ('guard: a folder laid out as a git repository is accepted',
-     'if parts == {"head", "objects", "refs"}):',
-     'if False):'),
+     'GIT_LAYOUT = re.compile(r"(?:^|/)head$")',
+     'GIT_LAYOUT = re.compile(r"(?:^|/)head/never$")'),
     ('guard: an option of a JavaScript runtime repeats without a bound',
      '(?:[ \\t]+(?:run|-[^\\s`]+)){0,8}',
      '(?:[ \\t]+(?:run|-[^\\s`]+))*'),
@@ -2536,17 +2725,80 @@ GUARD_MUTS = [
      'if _skill_of(name, folders) in skills and DOCUMENTS.search(folded) and not MODULES.match(folded)',
      'if _skill_of(name, folders) in skills and folded.endswith(".md") and not MODULES.match(folded)'),
     ('guard: a link outside every dot folder and skill passes under a name this check reads',
-     '        if (link):\n            bad(name, "is a symbolic link, so what an agent would read cannot be cleared")',
-     '        if (link and (dotted or skill is not None)):\n            bad(name, "is a symbolic link, so what an agent would read cannot be cleared")'),
+     '            if (kinds or dotted or skill is not None):',
+     '            if (dotted or skill is not None):'),
     ('guard: tasks.json is read only at the top of the repository',
      'TASKS = re.compile(r"(?:^|/)tasks\\.json$")',
      'TASKS = re.compile(r"^\\.vscode/tasks\\.json$")'),
     ('guard: an MCP file in a subfolder is not read',
      'MCP = re.compile(r"(?:^|/)(?:\\.mcp\\.json',
      'MCP = re.compile(r"^(?:\\.mcp\\.json'),
+    # Added 2027-01-02: outside the dot folders the check still worked from names to refuse, and 179 of 199 planted
+    # carriers passed it. What may stand in a folder is a list now, and each of these opens it again.
+    ("guard: a closed folder holds whatever is put there",
+     "            if (not name.startswith(base) or not any(_stands(inside, entry) for entry in listed)):", "            if (False):"),
+    ("guard: a folder's entry clears files whose names begin as it does",
+     "        return inside.startswith(entry)\n", '        return inside.startswith(entry.rstrip("/"))\n'),
+    ("guard: a kind of file in a folder is that kind in every folder below it",
+     ' and "/" not in between', ""),
+    ("guard: a kind of file is read from its two ends, which may overlap",
+     "        return inside == head + between + tail and", "        return inside.startswith(head) and inside.endswith(tail) and"),
+    ("guard: a file that lands in a closed folder where a disk folds names is outside it",
+     "            if (not _normal(name).startswith(_normal(base))):", "            if (not name.startswith(base)):"),
+    ("guard: a folder whose list is no list is passed over",
+     "        if (not isinstance(entries_there, list)):\n            found.append((ALLOW_FILE,", "        if (False):\n            found.append((ALLOW_FILE,"),
+    ("guard: an allow file need not say what may stand at the root",
+     'CLOSED_FOLDERS = ("", ".github")', 'CLOSED_FOLDERS = (".github",)'),
+    ("guard: an allow file need not say what may stand in .github",
+     'CLOSED_FOLDERS = ("", ".github")', 'CLOSED_FOLDERS = ("",)'),
+    ("guard: the root or .github may be opened by a kind of file",
+     '        elif (any("*" in str(entry) for entry in entries_there)):', "        elif (False):"),
+    ("guard: a CLAUDE.md below the root passes by its text",
+     'NESTED = re.compile(r"/claude\\.md$|', 'NESTED = re.compile(r"'),
+    ("guard: a CLAUDE.local.md at the root passes by its text",
+     '|(?:^|/)claude\\.local\\.md$")', '|/claude\\.local\\.md$")'),
+    ("guard: characters that do not show are not looked for in a page",
+     '        for what in _hidden(data.decode("utf-8-sig", "replace")):', "        for what in ():"),
+    ("guard: characters that do not show are not looked for in the other documents of a skill, or in an import",
+     "                        found.extend((name, why + what) for what in _hidden(texts[name]))", "                        pass"),
+    ("guard: a sentence in tag characters passes",
+     "\\U000e0000-\\U000e0fff]", "\\U000e0fff]"),
+    ("guard: bytes in variation selectors pass",
+     "\\ufe00-\\ufe0e", ""),
+    ("guard: the mark that makes an emoji passes where there is no sign before it",
+     '|"\n                    "(?<![^\\\\w\\\\s\\ufe0f])(?<![0-9\\u2139])\\ufe0f")', '")'),
+    ("guard: an escape a terminal acts on passes",
+     "\\x0b\\x0e-\\x1f", "\\x0b"),
+    ("guard: a page in another encoding passes, and a diff shows a binary file",
+     "        if (_not_text(data) and not LFS_POINTER.match(data)):", "        if (False):"),
+    ("guard: a file that Windows runs is known by twelve names again",
+     'COMMAND_FILE = re.compile(r"\\.(?:cmd|bat|com|exe|scr|pif|cpl|vbs|vbe|jse|wsf|wsh|msc|hta|lnk|url|dll)$|"',
+     'COMMAND_FILE = re.compile(r"(?:^|/)(?:python[0-9.]*|git|gh)\\.(?:cmd|bat|com|exe)$|"'),
+    ("guard: a package is known by __init__.py alone",
+     '/__init__(?:\\.[^/]*)?\\.(?:py[cdow]?|so)$")', '/__init__\\.py[cw]?$")'),
+    ("guard: a package named sitecustomize passes",
+     '        elif (module and module.group(1) in ("sitecustomize", "usercustomize")):', "        elif (False):"),
+    ("guard: a link that nothing lists passes outside the dot folders",
+     "            elif (name not in packages and (name not in allowed_links or allowed_links[name] != _target(path))):",
+     "            elif (False):"),
+    ("guard: a listed link may lead anywhere",
+     " or allowed_links[name] != _target(path)", ""),
+    ("guard: a .gitattributes may fold a change out of the diff",
+     "if not KNOWN_ATTRIBUTE.fullmatch(word))", "if False)"),
 ]
 for label, old, new in GUARD_MUTS:
     unit_mutation(label, GUARD, old, new, grader_suite)
+
+# The list itself: what it opens whole, and what it goes on naming after the file is gone.
+GUARD_LIST = "scripts/agent-startup-allow.json"
+GUARD_LIST_MUTS = [
+    ("guard's list: a folder is opened whole, with no list of its own",
+     '    "examples/agentic-ai-attacks/waf": [\n', '    "examples/agentic-ai-attacks/old-waf": [\n'),
+    ("guard's list: a file that is gone is still listed, and another of its name would pass",
+     '      "record_golden_run.py",\n', '      "prepare.py",\n      "record_golden_run.py",\n'),
+]
+for label, old, new in GUARD_LIST_MUTS:
+    unit_mutation(label, GUARD_LIST, old, new, grader_suite)
 
 # The unscheduled Splunk hunts, the other query files, the reference and the Navigator layer
 # (second retrospective, 2026-11-28). Before these, the tests added for the hunts had no mutation,
@@ -2559,6 +2811,7 @@ AGENTIC_DOC = "splunk-sentinel-query-builder/references/agentic-ai-attacks.md"
 AGENTIC_LAYER = "examples/agentic-ai-attacks/attack-navigator-layer.json"
 IOCS_CSV = "examples/agentic-ai-attacks/iocs.csv"
 AKAMAI = "examples/agentic-ai-attacks/waf/akamai-custom-rules.json"
+WAF_README = "examples/agentic-ai-attacks/waf/README.md"
 H033 = " ATT&CK T1552, T1530.\nenableSched            = 0\n"
 H033_END = "| sort 0 -secret_searches -calls\n"
 
@@ -2598,6 +2851,10 @@ ASSET_MUTS = [
      "examples/agentic-ai-attacks/sentinel-rules.yaml",
      '"Add owner to service principal", "Add app role assignment to service principal", "Add member to role", "Consent to application")\n      // Privileged',
      '"Add app role assignment to service principal", "Add member to role", "Consent to application")\n      // Privileged'),
+    ("rules: a Sentinel rule that lists a technique without its tactic",
+     "examples/agentic-ai-attacks/sentinel-rules.yaml",
+     "- CommandAndControl\n- Persistence\nrelevantTechniques:\n- T1190\n- T1505\n",
+     "- CommandAndControl\nrelevantTechniques:\n- T1190\n- T1505\n"),
     ("hunts: a hunt that writes a CSV",
      SPLUNK_HUNTS, H033_END, H033_END.rstrip("\n") + " \\\n| outputcsv agt_hunt_033\n"),
     ("hunts: a description that names no ATT&CK technique",
@@ -2832,6 +3089,10 @@ ASSET_MUTS = [
      SPLUNK_HUNTS, ' OR Processes.process="*--trust-all-tools*"', ''),
     ("hunts (KQL): H-AGT-067 reads codex's sandbox but not its approval policy",
      HUNTS, 'cmd contains "danger-full-access" or cmd contains "--ask-for-approval never" or cmd contains "--ask-for-approval=never"', 'cmd contains "danger-full-access"'),
+    ("hunts (KQL): H-AGT-067 takes the flag that allows the bypass mode for the one that starts in it",
+     HUNTS, '    cmd contains "--allow-dangerously-skip-permissions", "claude with bypassPermissions in reach of the session",\n', ''),
+    ("hunts: the Splunk base search of H-AGT-067 no longer admits codex running hooks nobody trusted",
+     SPLUNK_HUNTS, ' OR Processes.process="*--dangerously-bypass-hook-trust*"', ''),
     # Added 2026-12-10: H-AGT-082 to H-AGT-084 and the two new H-AGT-076 signals, read from the
     # source of ARTEX (failsafe-security/artex) and CyberStrike (CyberStrikeus/CyberStrike).
     ("hunts (KQL): H-AGT-076 tests the basic-auth realm first, which also matches the bearer one",
@@ -3059,8 +3320,55 @@ ASSET_MUTS = [
      "scripts/export_behaviors.py",
      '    ("network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",',
      '    ("network and firewall logs (connections, firewall audit events; CEF, NDR or EDR network events)",'),
+    ("behavior list: an OWASP entry is written out without the year of its list",
+     "scripts/export_behaviors.py", '    return f"{number}:2025 {name}"\n', "    return entry\n"),
+    ("behavior list: an OWASP entry of another list is given the year 2025",
+     "scripts/export_behaviors.py", "    if OWASP_2025.get(number) != name:\n", "    if number not in OWASP_2025:\n"),
+    ("behavior list: whoever downloads it is not told under which licence the agent hunts are",
+     "scripts/export_behaviors.py", "under the Apache License 2.0.", "as the catalogue has it."),
     ("behavior list: --refresh-morpheus with an empty path does nothing and exits 0",
      "scripts/export_behaviors.py", "    if args.refresh_morpheus is not None:\n", "    if args.refresh_morpheus:\n"),
+    # Put back on 2027-01-02, one by one, after a review for drift between the twins, the headers
+    # and the code. Each stood in the pack in this form or a near one. The first left a search with a
+    # bracket too many, which was read and not run: there is no Splunk here.
+    ("rules: R-D-AGT-026 on Splunk closes a bracket it never opened",
+     SAVED_SEARCHES, '"ncat","ncat.exe")) by Processes.dest', '"ncat","ncat.exe"))) by Processes.dest'),
+    ("hunts: the base search of H-AGT-079 drops a file an SFTP client opened for both, which its pattern keeps",
+     SPLUNK_HUNTS, ' OR "flags READ,WRITE"', ''),
+    ("rules: a role activation raises an alert of its own on Splunk",
+     SAVED_SEARCHES, '| where NOT like(op, "%(PIM activation)%") \\\n', ''),
+    ("rules: a role assigned through PIM is left out on Sentinel, as an activation is",
+     SENTINEL_RULES, '!has "PIM activation"', '!has "PIM"'),
+    ("rules: the Splunk identity chain reads R-B-AGT-008's findings, where no activation is",
+     SAVED_SEARCHES, '[search index=<AAD_INDEX> sourcetype=<AAD_AUDIT_SOURCETYPE> (', '[search index=<RISK_INDEX> rule_id="R-B-AGT-008" ('),
+    ("rules: R-D-AGT-024 on Splunk looks an account up with its realm",
+     SAVED_SEARCHES, 'mvindex(split(TargetUserName, "@"), 0)', 'TargetUserName'),
+    ("rules: R-D-AGT-024 on Splunk looks an address up with ::ffff: in front",
+     SAVED_SEARCHES, 'replace(IpAddress, "^::ffff:", "")', 'IpAddress'),
+    ("rules: R-D-AGT-024 on Sentinel looks an account up with its realm",
+     SENTINEL_RULES, 'tostring(split(Requester, "@")[0])', 'Requester'),
+    ("rules: the header leaves out a rule that reports the same client every day",
+     SAVED_SEARCHES, "005, 008, R-P-AGT-010, R-D-AGT-003", "005, 008, R-D-AGT-003"),
+    ("rules: a subsearch of a chain reads another window than its stanza",
+     SAVED_SEARCHES, 'earliest=-6h@h by Authentication.src', 'earliest=-6h by Authentication.src'),
+    ("rules: R-D-AGT-013 tells a reader to add the query log its search already reads",
+     SAVED_SEARCHES, "The append clause reads the MySQL query log: delete it if you do not collect that log",
+     "Add the query-log half below if you collect MySQL logs"),
+    ("hunts: H-AGT-043 on Sentinel gives its baseline the day it leaves out",
+     HUNTS, "who made none in the 29 days before it", "who made none in the previous 30 days"),
+    ("hunts: H-AGT-063 stops saying that an emptied list reads as a clean result",
+     HUNTS, "run `talos | count` on its own before you read an\n// empty result as clean. ", "\n// "),
+    ("behavior list: a placeholder table no entry holds is left out without a word",
+     "scripts/export_behaviors.py", "        if unnamed:\n", "        if False:\n"),
+    ("behavior list: a note in the Akamai file that a rule is not shipped counts as the rule",
+     "scripts/export_behaviors.py", '    if not rel.endswith(".json"):\n', '    if True:\n'),
+    ("validator: a lookup file the searches read is not among the required files",
+     VAL, '    "examples/agentic-ai-attacks/lookups/agt_host_roles.csv",\n', ''),
+    ("waf: the rule table says the Akamai file reads a token in a cookie",
+     WAF_README, "Authorization, cookies, URL (not on Akamai: cookies, URL)", "Authorization, cookies, URL"),
+    ("waf (Akamai): the table's note stays when the file stops reading a place",
+     AKAMAI, '"type": "argsPostMatch",\n            "positiveMatch": true,\n            "name": "*",\n            "nameWildcard": true,\n            "value": [\n              "i??probe1',
+     '"type": "uriQueryMatch",\n            "positiveMatch": true,\n            "name": "*",\n            "nameWildcard": true,\n            "value": [\n              "i??probe1'),
 ]
 for label, path, old, new in ASSET_MUTS:
     unit_mutation(label, path, old, new, grader_suite)
@@ -3174,6 +3482,23 @@ FUNCTION_MUTS = [
 for label, breaker in FUNCTION_MUTS:
     function_mutation(label, breaker, grader_suite)
 
+# The add-on folder names and the links of the catalogue, as they stood until 2027-01-02.
+ADDON_CATALOGUE = "splunk-enrichment-query-builder/references/splunkbase-app-catalog.md"
+CATALOGUE_MUTS = [
+    ("catalogue: Cisco ASA under a folder name no add-on has", "(`Splunk_TA_cisco-asa`)", "(`Splunk_TA_cisco_asa`)"),
+    ("catalogue: Palo Alto Networks under the folder of the archived add-on",
+     "### Palo Alto Networks Add-on (`Splunk_TA_paloalto_networks`)", "### Palo Alto Networks Add-on (`Splunk_TA_paloalto`)"),
+    ("catalogue: Zscaler under a folder name no add-on has", "(`TA-Zscaler_CIM` /", "(`Splunk_TA_zscaler` /"),
+    ("catalogue: Cloudflare under a folder name no app has", "### Cloudflare (`cloudflare`)", "### Cloudflare (`cloudflare-app-for-splunk`)"),
+    ("catalogue: a row cites docs.splunk.com and does not say that the page is gone",
+     "https://splunk.github.io/splunk-add-on-for-cisco-asa/DataTypes/", "https://docs.splunk.com/Documentation/AddOns/released/CiscoASA/DataTypes"),
+]
+for label, old, new in CATALOGUE_MUTS:
+    unit_mutation(label, ADDON_CATALOGUE, old, new, grader_suite)
+unit_mutation("vendors: Palo Alto Networks under the folder of the archived add-on",
+              "splunk-sentinel-query-builder/references/cim-vendor-alignment.md",
+              "(Splunk_TA_paloalto_networks)", "(Splunk_TA_paloalto)", grader_suite)
+
 # The shared rule corpus, and the two readers that consume it. Kept separate
 # from the lists above because these mutations target the TEST files and the
 # corpus itself rather than one tool's source, so each carries its own path and
@@ -3183,10 +3508,7 @@ for label, breaker in FUNCTION_MUTS:
 # file and then compares nothing, or a corpus emptied of its cases, would leave
 # both suites green while the two implementations were free to diverge again --
 # which is the exact state this file was added to end.
-PS_TESTS = "scripts/tests/validate-skill-pack.tests.ps1"
-GRADER_TESTS = "scripts/tests/test_grade_golden_output.py"
-CORPUS = "scripts/tests/shared-rule-cases.json"
-
+#
 # The corpus's own cases are proved load-bearing by GUTTING the data, not by
 # weakening a reader: a mutation that deletes an assertion makes a suite pass,
 # and every mutation here asserts a suite goes red. See NOT_MUTATABLE for that
@@ -4172,19 +4494,21 @@ def main(arguments: list[str]) -> int:
         print(f"RESULT: {f'part {part} of {parts}, ' if options.part else ''}PowerShell-judged mutations only: "
               f"all {len(ran)} of its mutations caught, of {len(among)} PowerShell-judged mutations among {len(MUTATIONS)} registered "
               f"({kinds.count('check')} validator checks, {kinds.count('notice')} freshness notices, "
-              f"{judges.count('powershell-suite')} of the validator's code by its PowerShell suite; "
+              f"{judges.count('powershell-suite')} of its code and its module's installer by the PowerShell suite; "
               + ("the environment section is not run by a part)" if options.part else f"{run_counts['environment']} environment)"))
     elif options.part:
         print(f"RESULT: part {part} of {parts}: all {len(ran)} of its mutations caught, of {len(MUTATIONS)} registered "
               f"({len(kinds) - kinds.count('check') - kinds.count('notice')} unit, {kinds.count('check')} validator checks, "
               f"{kinds.count('notice')} freshness notices; the environment section is not run by a part)")
     else:
-        print(f"RESULT: all mutations caught ({len(PY_MUTS)} python + {len(PS_MUTS)} powershell + "
-              f"{len(GRADER_MUTS)} grader unit + {len(RECORDER_MUTS)} recorder + "
-              f"{len(RUNNER_MUTS)} runner + {len(EXPORT_MUTS)} hunt exporter and its README + {len(WAF_MUTS)} waf rule file + {len(DETECTION_MUTS)} detection + {len(SWEEP_MUTS)} indicator sweep and schedule + {len(GUARD_MUTS)} agent startup guard + "
-              f"{len(ASSET_MUTS) + len(FUNCTION_MUTS)} hunt, query file, reference and layer + 2 shared corpus, "
-              f"{kinds.count('check')} validator checks, {kinds.count('notice')} freshness notices, "
-              f"{run_counts['environment']} environment)")
+        # From what ran, by kind and judge, as above. Added up from the lists each section reads
+        # its mutations from, this line named 657 of 823 until 2027-01-02: a mutation registered
+        # outside those lists was in none of its figures.
+        suite = [MUTATIONS[index].judge for index in ran].count("powershell-suite")
+        print(f"RESULT: all {len(ran)} mutations caught "
+              f"({len(kinds) - suite - kinds.count('check') - kinds.count('notice')} judged by a Python suite, "
+              f"{suite} by the PowerShell suite, {kinds.count('check')} validator checks, "
+              f"{kinds.count('notice')} freshness notices), and {run_counts['environment']} environment cases")
     return 0
 
 

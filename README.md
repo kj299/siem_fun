@@ -68,6 +68,7 @@ siem_fun/
 |   |   `-- requirements.txt
 |   `-- workflows/
 |       |-- golden-run.yml
+|       |-- morpheus-snapshot.yml
 |       `-- validate.yml
 |-- .claude/
 |   `-- settings.json
@@ -111,17 +112,20 @@ siem_fun/
 |-- CLAUDE.md
 |-- README.md
 |-- QUERY_SKILL_PLAN.md
+|-- SECURITY.md
 |-- scripts/
 |   |-- tests/
 |   |   |-- attack-enterprise-20.1.tsv
 |   |   |-- mutation-check.py
 |   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
+|   |   |-- test_addon_catalogue.py
 |   |   |-- test_agentic_ai_attacks.py
 |   |   |-- test_check_agent_startup.py
 |   |   |-- test_export_agentic_hunts.py
 |   |   |-- test_export_behaviors.py
 |   |   |-- test_grade_golden_output.py
+|   |   |-- test_imports.py
 |   |   |-- test_mutation_setups.py
 |   |   |-- test_record_golden_run.py
 |   |   |-- test_waf_engines.py
@@ -298,9 +302,17 @@ read followed by egress). The same list comes in two formats:
 Download them without cloning anything:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/kj299/siem_fun/main/examples/agentic-ai-attacks/behaviors.csv
-curl -fsSLO https://raw.githubusercontent.com/kj299/siem_fun/main/examples/agentic-ai-attacks/behaviors.json
+COMMIT=$(git ls-remote https://github.com/kj299/siem_fun.git refs/heads/main | cut -f1)
+mkdir -p "behaviors-$COMMIT" && cd "behaviors-$COMMIT"
+curl -fsSLO "https://raw.githubusercontent.com/kj299/siem_fun/$COMMIT/examples/agentic-ai-attacks/behaviors.csv"
+curl -fsSLO "https://raw.githubusercontent.com/kj299/siem_fun/$COMMIT/examples/agentic-ai-attacks/behaviors.json"
 ```
+
+The addresses name a commit and not `main`, which moves: both files are then of
+one state, and the directory says which. For an update, run the same lines
+beside the old directory and read the difference between the two
+(`diff -r behaviors-<old> behaviors-<new>`) before you load it. These files hold
+searches you will run, so a change in them is read like a change to code.
 
 ### What a record holds
 
@@ -322,7 +334,7 @@ platforms this pack ships.
 | `risk_score` | For a Splunk rule: the score it writes to the risk index; empty where the search works the score out. |
 | `waf_engines` | For a WAF rule: the engines that carry it. |
 | `waf_where`, `waf_threshold`, `evidence`, `false_positive_risk` | For a WAF rule: which part of the request it reads, its starting threshold, the reporting behind it, and what it can catch by mistake. |
-| `severity`, `atlas`, `owasp_llm`, `triage`, `grading` | For an agent hunt: its default severity, its OWASP Top 10 for LLM Applications mapping and the triage steps for what it finds, and, where the hunt has them, its MITRE ATLAS mapping and how a finding's severity is set. `false_positive_risk` holds its known benign causes. A Sentinel rule's severity is in `severity` too. |
+| `severity`, `atlas`, `owasp_llm`, `triage`, `grading` | For an agent hunt: its default severity, its OWASP Top 10 for LLM Applications mapping (the 2025 list; each entry carries the year, because the 2026 list gives the same numbers to other entries) and the triage steps for what it finds, and, where the hunt has them, its MITRE ATLAS mapping and how a finding's severity is set. `false_positive_risk` holds its known benign causes. A Sentinel rule's severity is in `severity` too. |
 | `source_files` | Where the behavior lives, for the full context: a file in this repository, or for an agent hunt the snapshot and Morpheus's catalog at the commit it was taken from. |
 
 ### Porting the behaviors to a new environment
@@ -395,10 +407,16 @@ when they fall behind. The agent hunts come from
 [morpheus-agent-hunts.json](examples/agentic-ai-attacks/morpheus-agent-hunts.json),
 a snapshot of Morpheus's catalog that names the Morpheus commit it was taken
 from; the JSON's `morpheus` field carries that commit to whoever downloads
-the list. When Morpheus's hunts change, take a new snapshot from a Morpheus
+the list. The text of those records (`AAH-`) is from
+[kj299/Morpheus](https://github.com/kj299/Morpheus), which is under the
+[Apache License 2.0](https://github.com/kj299/Morpheus/blob/main/LICENSE).
+When Morpheus's hunts change, take a new snapshot from a Morpheus
 checkout with `--refresh-morpheus`, which runs that checkout's own `hunt.py`
 and then rewrites both files; with `MORPHEUS_DIR` set to the checkout, the
-tests also fail while the snapshot differs from it. After changing any of
+tests also fail while the snapshot differs from it. A workflow,
+`morpheus-snapshot`, makes that comparison every Wednesday with Morpheus's
+main and fails when the two differ. It runs on no pull request, since what
+changes then is the other repository. After changing any of
 the files here, refresh the two files (`$SIEM_FUN` is this checkout and
 `$MORPHEUS_DIR` a Morpheus checkout):
 
@@ -423,7 +441,8 @@ and not by loading them in a running agent, and no hunt was run against a
 Splunk or a Sentinel. Nothing here needs a package installed: the scripts
 are standard-library Python 3. The exporter, the function that builds the
 system prompt and the exporter's tests were run here under Python 3.8, 3.9,
-3.10 and 3.13; the repository's CI runs 3.11.
+3.10 and 3.13; the repository's CI runs 3.11 on Linux, and on Windows the
+version that is on the runner (3.12.10 on 2027-01-01).
 
 Clone the repository somewhere the agent can read and note the path. The
 commands below call it `$SIEM_FUN`:
@@ -432,6 +451,19 @@ commands below call it `$SIEM_FUN`:
 git clone https://github.com/kj299/siem_fun.git
 export SIEM_FUN="$PWD/siem_fun"
 ```
+
+What you import from the clone is what your agent obeys and what it runs
+against your SIEM, and the next update changes it. So update in three steps,
+and read what the second one prints before you take the third:
+
+```bash
+git -C "$SIEM_FUN" fetch origin
+git -C "$SIEM_FUN" diff HEAD...origin/main -- splunk-data-dictionary-builder splunk-sentinel-query-builder splunk-enrichment-query-builder scripts examples/agentic-ai-attacks
+git -C "$SIEM_FUN" merge --ff-only origin/main
+```
+
+A `git pull` takes the first and the third at once. To stay where you are,
+take none of them.
 
 ### The skills, for an agent that loads skills
 
@@ -459,8 +491,9 @@ file system goes: each link resolves to a directory with its `SKILL.md`, and
 a second run changes nothing in the clone. It was not loaded in a running
 agent, so confirm that yours lists the three skills after you link them.
 
-Link, do not copy. A copy goes stale the day a hunt or a reference is
-corrected, and the agentic reference names the hunt, rule and indicator files
+Link, do not copy. Through a link the agent reads what the clone holds, so
+it follows the clone when you update it and not before. A copy goes stale the
+day a hunt or a reference is corrected, and the agentic reference names the hunt, rule and indicator files
 by a path that only exists in the clone (`../../examples/agentic-ai-attacks/`
 from the skill's `references/` directory). Through a link the operating
 system resolves that path to the clone. A tool that tidies the `..` out of a
@@ -551,11 +584,15 @@ with the long strings cut short or described here:
 The same catalogue is one call from Python, with no file in between:
 
 ```python
+import re
 import sys
 sys.path.insert(0, "/path/to/siem_fun/scripts")
 import export_agentic_hunts
 
 names = {"<AWS_INDEX>": "aws"}  # your deployment's names, from your data dictionary
+# The commands Splunk warns about, and a macro, which can hide one. No hunt here holds either.
+risky = re.compile(r"(?i)`|\|\s*(collect|delete|dump|map|mcollect|meventcollect|outputcsv|outputlookup"
+                   r"|run|runshellscript|script|sendalert|sendemail|tscollect)\b")
 
 catalogue = export_agentic_hunts.build(platform="splunk")
 for hunt in catalogue["hunts"]:
@@ -567,8 +604,17 @@ for hunt in catalogue["hunts"]:
         search = search.replace(placeholder, names[placeholder])
     if not search.lstrip().startswith("|"):
         search = "search " + search
+    if risky.search(search):
+        raise ValueError(hunt["id"] + " writes, sends or runs something, or holds a macro: read it first")
     run_search(search, earliest=spl["earliest"], latest=spl["latest"])  # your own Splunk tool
 ```
+
+A hunt only reads. The loop stops at a search that holds one of
+[the commands Splunk classes as risky](https://help.splunk.com/en/splunk-cloud-platform/administer/manage-users-and-security/10.7/best-practices-for-splunk-platform-security/spl-safeguards-for-risky-commands/commands-that-trigger-spl-safeguards)
+(read 2027-01-02) or a macro, whose text it cannot see: such a search is not
+one of the hunts as they stand, whoever put it there. It reads the text only,
+so it is the second bound. The first is the account: let your tool sign in to
+Splunk as a user that may search and may not write.
 
 A bare query string does not carry the following, and the record does:
 
@@ -614,8 +660,11 @@ list and name in the placeholder `<TALOS_ARTEX_LOOKUP>`, and H-AGT-100 reads
 `agt_iocs.csv`, the shipped list the scheduled sweep reads. On Sentinel,
 H-AGT-045 and H-AGT-063 fetch their lists from GitHub with `externaldata`
 each time they run, so they depend on those two files staying where they
-are, and H-AGT-100 reads the watchlist `ArtexCairnIocs`, which you upload
-from `lookups/sentinel_watchlist.csv`. No other hunt reads a lookup.
+are and holding what their publishers wrote: an emptied file reads as a clean
+result. Count the rows of the list first, and for a fixed date put a commit
+in the address in place of `main`. H-AGT-100 reads the watchlist
+`ArtexCairnIocs`, which you upload from `lookups/sentinel_watchlist.csv`. No
+other hunt reads a lookup.
 
 This repository ships no client that runs a hunt: the agent runs the query
 with whatever search tool you have given it, and the dictionary builder is
@@ -736,10 +785,12 @@ The script writes one JSON file describing the instance:
 The coverage pass runs extra `tstats` searches; add `--no-cim-coverage` to skip it on large or slow instances. Pass the JSON, or a relevant excerpt, to the query builder as the internal data dictionary.
 
 Validation parses the helper YAML with the `powershell-yaml` module, so install it
-once first:
+once first. The script downloads one version from the PowerShell Gallery and
+installs it only if the file has the SHA-256 the script names, which
+`Install-Module` cannot be told:
 
 ```powershell
-Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force
+pwsh -NoProfile -File ./scripts/install-powershell-yaml.ps1
 ```
 
 Then run validation locally with:
@@ -791,9 +842,10 @@ python3 scripts/tests/mutation-check.py --powershell --part 0/4 --jobs auto
 
 Run the remaining unit tests under `scripts/tests` -- the golden-prompt grader
 and runner, the golden-run marker recorder, the agentic-AI asset
-consistency suite, the hunt exporter's tests, the behavior list's tests, the
-agent startup guard's tests, the mutation list's own test and the WAF engine
-tests, which skip where the engines are absent (stdlib only, also in CI):
+consistency suite, the add-on catalogue's names and links, the hunt exporter's
+tests, the behavior list's tests, the agent startup guard's tests, the mutation
+list's own test and the WAF engine tests, which skip where the engines are
+absent (stdlib only, also in CI):
 
 ```bash
 python -m unittest discover -s scripts/tests -p "test_*.py"
@@ -802,8 +854,8 @@ python -m unittest discover -s scripts/tests -p "test_*.py"
 That command also runs [scripts/tests/test_waf_engines.py](scripts/tests/test_waf_engines.py),
 the only tests that execute the WAF rule pack rather than compare its files
 with each other. Its engine suites skip unless Apache with mod_security2,
-nginx with the ModSecurity v3 connector, the OWASP Core Rule Set and `tclsh` are installed; a third
-CI job, `waf-engines`, installs them and treats a skip as a failure:
+nginx with the ModSecurity v3 connector, the OWASP Core Rule Set and `tclsh` are installed; the
+CI job `waf-engines` installs them and treats a skip as a failure:
 
 ```bash
 sudo apt-get install apache2 libapache2-mod-security2 nginx libnginx-mod-http-modsecurity modsecurity-crs tcl
@@ -814,10 +866,12 @@ Run the golden prompts against a model and grade the answers. `validate`,
 `python` and `waf-engines`, the checks every pull request has to pass, cannot
 run this: a pull_request or a push holds no model credential. A separate
 workflow, `golden-run`, runs it after each scheduled (or manually dispatched)
-validate run on `main` that passed, with a repository secret instead, opening
+validate run on `main` that passed, with a saved secret instead, opening
 a pull request with the refreshed marker on a full pass or an issue on a real
 failure. It needs two things from the repository's owner first: the secret
-`ANTHROPIC_API_KEY`, without which the job fails and files no issue, and the
+`ANTHROPIC_API_KEY`, without which the job fails and files no issue (Settings,
+Environments: make `model`, allow only the branch `main` to use it, and add the
+secret there; saved for the whole repository it is handed to any branch), and the
 setting "Allow GitHub Actions to create and approve pull requests". GitHub then
 holds that pull request's checks until a person approves them. Run
 it locally too after changing a `SKILL.md` or reference file rather than
@@ -825,7 +879,8 @@ waiting for Monday. The SDK reads the key from the environment; the script
 never takes it as an argument.
 
 ```bash
-pip install --require-hashes -r .github/golden-run/requirements.txt   # the versions the weekly job runs
+# The versions the weekly job runs, as built files: a source archive runs its package's build script.
+pip install --only-binary :all: --require-hashes -r .github/golden-run/requirements.txt
 export ANTHROPIC_API_KEY=...            # or `ant auth login`; never paste it into chat
 python3 scripts/run_golden_prompts.py   # answers land in out/golden/NN.md, gitignored
 python3 scripts/grade_golden_output.py --all out/golden
@@ -881,8 +936,9 @@ What the mutation harness proves: each of those checks is broken on purpose,
 under both CRLF and LF line endings, and the validator is asserted to fail
 *and name the right reason*. A check that exists but never fires is
 indistinguishable from no check at all, and three checks in this repository's
-history were exactly that on the only operating system CI runs them on. The
-harness runs in CI on every pull request.
+history were exactly that on Windows, then the only system CI ran them on. The
+harness runs in CI on every pull request, and the mutations of the validator's
+checks run there on Windows and on Linux.
 
 What the golden prompts prove, when run: the checks above verify the documents
 agree with each other; only a model run verifies that a model reading them
@@ -925,17 +981,19 @@ read at its source); no check runs one. They ship marked
 
 ## Security
 
+To report a security problem without making it public, see [SECURITY.md](SECURITY.md).
+
 This public repo has GitHub secret scanning, push protection, Dependabot alerts, and Dependabot security updates enabled. Local secret-like files are ignored by `.gitignore`; use `.env.example` as the documented template and keep real credentials in `.env`. Every GitHub Action is pinned to a commit, and the golden run's packages to versions and digests; [.github/dependabot.yml](.github/dependabot.yml) proposes updates once a release is seven days old.
 
-A repository can carry files that an AI agent or an editor acts on as soon as the folder is opened: a session-start hook in agent settings, a task that runs when the folder opens, a rule file the model reads before every request, an MCP server it launches. The "AI Hulud" campaign committed exactly these to victims' repositories with stolen tokens, and the skills.sh campaign did the same through skills that told the agent to run a script they shipped. [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every tracked file and fails on them, and its test runs in CI with the rest of `scripts/tests`. It uses the standard library only. Run it yourself after a pull, before opening the folder with an agent:
+A repository can carry files that an AI agent or an editor acts on as soon as the folder is opened: a session-start hook in agent settings, a task that runs when the folder opens, a rule file the model reads before every request, an MCP server it launches. The "AI Hulud" campaign committed exactly these to victims' repositories with stolen tokens, and the skills.sh campaign did the same through skills that told the agent to run a script they shipped. [scripts/check_agent_startup.py](scripts/check_agent_startup.py) reads every tracked file and fails on them, and CI runs it before anything else of the tree. It uses the standard library only. Run it yourself after a pull, before opening the folder with an agent:
 
 ```bash
-python3 scripts/check_agent_startup.py
+python3 -I scripts/check_agent_startup.py
 ```
 
-It works from what may pass, not from a list of bad names. A file in a folder whose name starts with a dot, or whose own name does, must be a kind the check knows (agent settings, a task file, an MCP file), one of the few names that make nothing run (`.gitignore`, `.env.example`), or listed by digest in [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json). A command that agent settings pre-approve must be listed there too, and some are refused even when listed: a shell or an interpreter with anything after it, a `git push`, a `gh` command that can post, every tool of an MCP server, and a git command that can write a file. `git log *` and `git diff *` are of that last kind: both take `--output=<file>`, and written to `.git/config` that file names a command the next `git status` runs. Pre-approve the exact command instead. If you add a skill, or a script to one, list it in the same file in the same pull request, or the check fails.
+It works from what may pass, not from a list of bad names. [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) says what may stand in each folder, and a file that is not listed there fails the check whatever it is called, so **a pull request that adds a file adds its line there**. On top of that, a file in a folder whose name starts with a dot, or whose own name does, must be a kind the check knows (agent settings, a task file, an MCP file), one of the few names that make nothing run (`.gitignore`, `.env.example`), or listed by digest in the same file. A command that agent settings pre-approve must be listed there too, and some are refused even when listed: a shell or an interpreter with anything after it, a `git push`, a `gh` command that can post, every tool of an MCP server, and a git command that can write a file. `git log *` and `git diff *` are of that last kind: both take `--output=<file>`, and written to `.git/config` that file names a command the next `git status` runs. Pre-approve the exact command instead. If you add a skill, or a script to one, list it in the same file in the same pull request, or the check fails.
 
-It also refuses a few kinds of file that replace a command or the check itself without touching either: a Python file named as a module of the standard library (`scripts/argparse.py` would be imported in place of the module by any script started in that folder), a compiled `.pyc`, a file named as a command (`python.cmd`), a folder laid out as a git repository, and a `CLAUDE.md` or skill file that is a Git LFS pointer or not UTF-8, since what an agent reads could then differ from what was checked. A `CLAUDE.md` or a skill may not import (`@path`) a file from outside the repository, through a link, or an untracked one under a dot such as `.env`. The script's opening comment lists everything refused and what the check does not see.
+It also refuses a few kinds of file that replace a command or the check itself without touching either: a Python file named as a module of the standard library (`scripts/argparse.py` would be imported in place of the module by any script started in that folder), a compiled `.pyc`, a file with an ending Windows runs (`python.cmd`), a file named `HEAD`, which makes its folder a git repository, and a `CLAUDE.md` or skill file that is a Git LFS pointer or not UTF-8, since what an agent reads could then differ from what was checked. A `CLAUDE.md` or a skill may not import (`@path`) a file from outside the repository, through a link, or an untracked one under a dot such as `.env`. A `CLAUDE.md` below the root, a link that is not listed with where it leads, and characters that do not show in a page are refused as well. The script's opening comment lists everything refused and what the check does not see.
 
 The check reads the tree it is run on; it does not stop a push. A branch rule does that: `main` here takes changes only through a pull request that passes `validate`, `python` and `waf-engines`. A copy of this repository needs its own rule.
 
@@ -1091,6 +1149,7 @@ To get the best results with either model:
 ## Files to read
 
 - [CLAUDE.md](CLAUDE.md): conventions, enforced invariants, and language traps for anyone (human or agent) changing this repo
+- [SECURITY.md](SECURITY.md): what to report as a security problem, and how without making it public
 - [QUERY_SKILL_PLAN.md](QUERY_SKILL_PLAN.md): the design record -- why each part was built, and what the model runs found
 - [.claude/settings.json](.claude/settings.json): shared Claude Code defaults
 - [.env.example](.env.example): optional local helper environment variables
@@ -1098,15 +1157,17 @@ To get the best results with either model:
 - [scripts/run_golden_prompts.py](scripts/run_golden_prompts.py): drives a model through every fixture with the skill loaded as a client would load it, then grades
 - [scripts/grade_golden_output.py](scripts/grade_golden_output.py): grades a model's answer against a fixture's spec and the general rules, two of which are the validator's
 - [scripts/tests/test_grade_golden_output.py](scripts/tests/test_grade_golden_output.py): unit tests for the grader and the runner's request shape, the model call stubbed
+- [scripts/tests/test_addon_catalogue.py](scripts/tests/test_addon_catalogue.py): holds the add-on folder names in the skills to the ones read on Splunkbase, and a link to docs.splunk.com, which serves no page any more, to saying where the page was read
 - [scripts/record_golden_run.py](scripts/record_golden_run.py): writes [examples/golden-run.json](examples/golden-run.json), a content hash of every file the model run depends on, taken at the moment of the run; the validator compares it to the tree and prints a NOTICE naming what changed since; `--result` must record every fixture passing, so a partial or failing run cannot silence the notice
+- [scripts/tests/test_imports.py](scripts/tests/test_imports.py): fails on a Python file that imports a third-party package, other than the model's client in the golden run
 - [scripts/tests/test_record_golden_run.py](scripts/tests/test_record_golden_run.py): unit tests for the marker: line endings do not change the hash, the watched set is a rule rather than a list, and only a run of every fixture with every fixture passing is recorded, by the runner or by hand; also reads the workflows as text: actions and packages pinned, Dependabot's waiting period, no push to `main`, the parts the mutations run in and the jobs the `validate` check stands for
-- [scripts/check_agent_startup.py](scripts/check_agent_startup.py): fails on a tracked file that makes an agent or editor run something unasked; [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) lists the skills and scripts it lets through
+- [scripts/check_agent_startup.py](scripts/check_agent_startup.py): fails on a tracked file that makes an agent or editor run something unasked; [scripts/agent-startup-allow.json](scripts/agent-startup-allow.json) lists what may stand in each folder, so a new file needs its line there
 - [scripts/tests/test_check_agent_startup.py](scripts/tests/test_check_agent_startup.py): plants each kind of file that guard refuses, and runs the guard over this repository
 - [scripts/tests/test_waf_engines.py](scripts/tests/test_waf_engines.py): runs the WAF rules, in Apache and nginx with ModSecurity where they are installed and through stand-ins for the F5 iRule and the Akamai file
 - [scripts/validate-skill-pack.ps1](scripts/validate-skill-pack.ps1): local validation for metadata, links, helpers, and encoding
 - [scripts/tests/validate-skill-pack.tests.ps1](scripts/tests/validate-skill-pack.tests.ps1): unit tests for the validator's helper functions, including regression coverage for past defects
-- [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires; runs whole, or one part of its list (`--part`) in several processes (`--jobs`), which is how CI runs it on Linux, and the mutations that PowerShell judges alone (`--powershell`: the validator's, and those of the validator's own code that its suite judges), which is how CI runs the same parts a second time on Windows
-- [scripts/install-powershell-yaml.ps1](scripts/install-powershell-yaml.ps1): installs the validator's one PowerShell module at its pinned version, with retries, for the CI jobs that run the validator
+- [scripts/tests/mutation-check.py](scripts/tests/mutation-check.py): reintroduces each bug the tests exist for and asserts it is caught, and proves every validator and grader check fires; runs whole, or one part of its list (`--part`) in several processes (`--jobs`), which is how CI runs it on Linux, and the mutations that PowerShell judges alone (`--powershell`: the validator's, and those of the validator's own code and its module's installer that the PowerShell suite judges), which is how CI runs the same parts a second time on Windows
+- [scripts/install-powershell-yaml.ps1](scripts/install-powershell-yaml.ps1): installs the validator's one PowerShell module, for you and for the CI jobs that run the validator: one version, held to its SHA-256, with retries
 - [scripts/tests/test_mutation_setups.py](scripts/tests/test_mutation_setups.py): reads the mutation list without running it and fails when a mutation's text is gone from its file or stands there twice, which the harness itself reports only when that mutation's turn comes; also holds the harness to what a run in parts must not lose: every mutation in exactly one part, a part that counts what it ran, a baseline before and after
 - [scripts/required-checks.txt](scripts/required-checks.txt): the inventory of checks the validator must perform, cross-checked against it in both directions
 - [scripts/tests/shared-rule-cases.json](scripts/tests/shared-rule-cases.json): the cases for the rules the validator and the grader both implement, read by both suites so a rule that drifts between the two tools fails one of them

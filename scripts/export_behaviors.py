@@ -69,6 +69,13 @@ MORPHEUS_CATALOG_URL = ("https://github.com/kj299/Morpheus/blob/{commit}/"
                         ".claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md")
 MORPHEUS_HUNT_KEYS = ("id", "title", "hypothesis", "data", "atlas", "attack", "owasp", "severity", "triage",
                       "false_positives", "grading")
+# OWASP's Top 10 for LLM Applications of 2025 (genai.owasp.org/llm-top-10, read 2027-01-02), which the agent hunts
+# are mapped to. The 2026 list gives the same numbers to other entries: LLM06 is Excessive Agency here and Unbounded
+# Consumption there. So every entry is written out with its year, as OWASP writes it.
+OWASP_2025 = {"LLM01": "Prompt Injection", "LLM02": "Sensitive Information Disclosure", "LLM03": "Supply Chain",
+              "LLM04": "Data and Model Poisoning", "LLM05": "Improper Output Handling", "LLM06": "Excessive Agency",
+              "LLM07": "System Prompt Leakage", "LLM08": "Vector and Embedding Weaknesses", "LLM09": "Misinformation",
+              "LLM10": "Unbounded Consumption"}
 OUT_CSV = f"{ASSETS}/behaviors.csv"
 OUT_JSON = f"{ASSETS}/behaviors.json"
 
@@ -85,8 +92,11 @@ RISK_SCORE = re.compile(r"\brisk_score\s*=\s*(\d+)")
 # The log sources a behavior needs, named so that an institution on any SIEM can tell whether it
 # collects them. Each is recognised from what a query reads: a Splunk CIM data model, a sourcetype
 # or index placeholder, a Microsoft Sentinel table or ASIM parser. The order here is the order in
-# which they are listed. A query that reads nothing on this list is an export error, so a new data
-# source cannot drop out of the portable description unnoticed.
+# which they are listed. A query that reads nothing on this list is an export error, and so is one
+# that reads a placeholder table, an ASIM parser, a placeholder index, a sourcetype or a data model
+# that is not on it, whatever else it reads. Two hunts read a placeholder table no entry held: one
+# went out without that log, and the other had it from its Splunk search alone. A catalogued
+# Sentinel table is held to this list by a test, because the export does not read the catalogue.
 DATA_SOURCES = (
     ("web access logs (web server, reverse proxy, load balancer or WAF)",
      (r"datamodel=Web\.", r"<WAF_INDEX>", r"<NETSCALER_", r"netscaler"),
@@ -108,11 +118,13 @@ DATA_SOURCES = (
     ("endpoint registry events", (r"datamodel=Endpoint\.Registry",), ("DeviceRegistryEvents",)),
     ("endpoint module loads", (), ("DeviceImageLoadEvents",)),
     ("endpoint inventory (device and network adapter details)", (), ("DeviceInfo", "DeviceNetworkInfo")),
+    ("forward proxy logs that record request headers", (), ("<PROXY_HEADERS_TABLE>",)),
     ("network and firewall logs (connections, firewall audit events, CEF, NDR or EDR network events)",
      (r"datamodel=Network_Traffic\.", r"<FIREWALL_INDEX>", r"sourcetype=cp_log"),
      ("_Im_NetworkSession", "DeviceNetworkEvents", "AZFWApplicationRule", "AZFWNetworkRule", "CommonSecurityLog")),
     ("DNS query logs", (r"datamodel=Network_Resolution\.",), ()),
-    ("TLS client fingerprints (JA4 from Zeek, NDR or a TLS-inspecting proxy)", (r"<TLS_INDEX>",), ()),
+    ("TLS client fingerprints (JA4 from Zeek, NDR or a TLS-inspecting proxy)", (r"<TLS_INDEX>",),
+     ("<TLS_LOG_TABLE>",)),
     ("AWS CloudTrail", (r"aws:cloudtrail", r"<AWS_INDEX>"), ("AWSCloudTrail",)),
     ("AWS GuardDuty findings", (r"aws:cloudwatch:guardduty",), ("AWSGuardDuty",)),
     ("Azure activity log (control plane)", (r"<AZURE_ACTIVITY_SOURCETYPE>",), ("AzureActivity",)),
@@ -176,7 +188,8 @@ NOTES = [
     "logs of an attacker's agent. Morpheus runs them with examples/agentic_ai_hunting/hunt.py over JSON lines "
     "in its telemetry schema, the session logs Claude Code and Codex CLI keep, and Microsoft Defender XDR or "
     "Elastic Common Schema exports; elsewhere, rebuild each from its description (the hypothesis), data_sources and "
-    "grading. They are taken from the Morpheus commit named in the catalogue's morpheus field.",
+    "grading. They are taken from the Morpheus commit named in the catalogue's morpheus field, and their text is "
+    "Morpheus's, under the Apache License 2.0.",
     "A WAF rule is described here, not shipped: the rule itself is in the engine files under "
     "examples/agentic-ai-attacks/waf/ named in waf_engines. Run it log-only for a week before it denies.",
 ]
@@ -378,11 +391,26 @@ def waf_rules(text, engine_texts):
     return out
 
 
+KQL_STAND_IN = re.compile(r"\b_Im_[A-Za-z]+|<[A-Z][A-Z0-9_]*_TABLE>")
+SPL_STAND_IN = re.compile(r"\bindex=<[A-Z][A-Z0-9_]*>|\bsourcetype=[^\s()\\]+|\bdatamodel=[A-Za-z_]+(?:\.[A-Za-z_]+)?")
+# An index that holds several of the logs above. It names none of them; the sourcetype beside it does.
+SHARED_INDEXES = ("index=<AZURE_INDEX>",)
+
+
+def unnamed_sources(splunk_search="", kql_query=""):
+    """What a behavior's queries read that no entry of DATA_SOURCES recognises, as written."""
+    kql_names = {name for _, _, names in DATA_SOURCES for name in names}
+    spl_patterns = [p for _, patterns, _ in DATA_SOURCES for p in patterns]
+    return _unique([x for x in KQL_STAND_IN.findall(kql_query) if x not in kql_names]
+                   + [x for x in SPL_STAND_IN.findall(splunk_search)
+                      if x not in SHARED_INDEXES and not any(re.search(p, x) for p in spl_patterns)])
+
+
 def data_sources(splunk_search="", kql_query=""):
     """The DATA_SOURCES a behavior's queries read, in DATA_SOURCES order."""
     from grade_golden_output import kql_tables
     tables = kql_tables(kql_query) if kql_query else set()
-    tables |= set(re.findall(r"\b_Im_[A-Za-z]+|<[A-Z_]+_TABLE>", kql_query))
+    tables |= set(KQL_STAND_IN.findall(kql_query))
     found = []
     for name, spl_patterns, kql_names in DATA_SOURCES:
         if any(re.search(p, splunk_search) for p in spl_patterns) or tables & set(kql_names):
@@ -463,8 +491,31 @@ def morpheus_from_checkout(path):
     return text
 
 
+def owasp_entry(entry):
+    """An OWASP entry with the year of its list: `LLM06:2025 Excessive Agency`. One that carries its year stays as
+    it is. One that does not gets 2025 only where its number and its name are that list's own."""
+    if re.fullmatch(r"LLM\d\d:20\d\d \S.*", entry):
+        return entry
+    number, _, name = entry.partition(" ")
+    if OWASP_2025.get(number) != name:
+        raise ExportError(f"{MORPHEUS_SNAPSHOT}: {entry!r} names no year and is not an entry of OWASP's 2025 list, "
+                          "so a reader cannot tell which list it is from")
+    return f"{number}:2025 {name}"
+
+
 def _read(repo, rel):
     return (repo / rel).read_text(encoding="ascii")
+
+
+def _waf_rule_text(repo, rel):
+    """The part of a WAF rule file that carries rules. The Akamai file is JSON whose notes also name
+    the rules it does not ship, so only the names of its rules and policies count."""
+    text = _read(repo, rel)
+    if not rel.endswith(".json"):
+        return text
+    doc = json.loads(text)
+    return "\n".join([entry["rule"]["name"] for entry in doc["customRules"]]
+                     + [entry["policy"]["name"] for entry in doc["ratePolicies"]])
 
 
 def build(repo=REPO, kinds=None):
@@ -481,7 +532,7 @@ def build(repo=REPO, kinds=None):
     orphans = sorted(set(sentinel) - set(splunk))
     if orphans:
         raise ExportError(f"{SENTINEL_RULES} has rules {SPLUNK_RULES} does not: {', '.join(orphans)}")
-    engine_texts = {e: [_read(repo, f) for f in files] for e, files in WAF_FILES.items()}
+    engine_texts = {e: [_waf_rule_text(repo, f) for f in files] for e, files in WAF_FILES.items()}
     waf = waf_rules(_read(repo, WAF_README), engine_texts)
 
     writers = {}
@@ -565,7 +616,8 @@ def build(repo=REPO, kinds=None):
                 "data_sources": _unique(AGENT_TELEMETRY[t] for t in hunt["data"]),
                 "source_files": [MORPHEUS_SNAPSHOT, morpheus_source["catalog"]],
                 "agent_hunt": {k: hunt[k] for k in ("severity", "data", "atlas", "attack", "owasp", "triage",
-                                                    "false_positives", "grading")},
+                                                    "false_positives", "grading")}
+                              | {"owasp": [owasp_entry(entry) for entry in hunt["owasp"]]},
             })
     for r in records:
         if r["kind"] == "agent_hunt":
@@ -573,9 +625,14 @@ def build(repo=REPO, kinds=None):
         if r["kind"] == "waf_rule":
             r["data_sources"] = ["HTTP requests, inline at a WAF or reverse proxy"]
             continue
-        r["data_sources"] = data_sources(r.get("splunk", {}).get("search", ""), r.get("sentinel", {}).get("query", ""))
+        queries = (r.get("splunk", {}).get("search", ""), r.get("sentinel", {}).get("query", ""))
+        r["data_sources"] = data_sources(*queries)
         if not r["data_sources"]:
             raise ExportError(f"{r['id']} reads no log source this export can name: add it to DATA_SOURCES")
+        unnamed = unnamed_sources(*queries)
+        if unnamed:
+            raise ExportError(f"{r['id']} reads {', '.join(unnamed)}, which no log source this export can name holds: "
+                              "add it to DATA_SOURCES")
     records = [{k: r[k] for k in ("id", "kind", "title", "description", "data_sources", "attack_techniques",
                                   "platforms", "source_files")} | {k: v for k, v in r.items() if k in
                                   ("sentinel", "splunk", "waf", "agent_hunt")} for r in records]
