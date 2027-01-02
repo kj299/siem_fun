@@ -262,6 +262,7 @@ tactics:
 - InitialAccess
 - Execution
 - CommandAndControl
+- Persistence
 relevantTechniques:
 - T1190
 - T1505
@@ -855,6 +856,7 @@ triggerOperator: gt
 triggerThreshold: 0
 tactics:
 - InitialAccess
+- CredentialAccess
 relevantTechniques:
 - T1190
 - T1606
@@ -1146,6 +1148,7 @@ triggerThreshold: 0
 tactics:
 - Persistence
 - Collection
+- DefenseEvasion
 relevantTechniques:
 - T1578
 - T1098
@@ -1315,6 +1318,7 @@ tactics:
 - CredentialAccess
 - Discovery
 - PrivilegeEscalation
+- Reconnaissance
 relevantTechniques:
 - T1558
 - T1589

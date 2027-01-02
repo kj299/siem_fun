@@ -523,7 +523,10 @@ than with the names.
   Splunkbase app 4327, the number the catalogue gives the hosted Proofpoint on
   Demand product below. The uncited add-on number and the uncited `pps_log`
   are gone; the section now says what the cited page says and marks the
-  listing number as unresolved.
+  listing number as unresolved. Settled on 2027-01-02 from Splunkbase's own
+  records (`https://splunkbase.splunk.com/api/v1/app/3080/` and `/4327/`): 3080
+  is the add-on for Protection Server and 4327 the one for Proofpoint on
+  Demand, so the first number was right, and both are linked now.
 - `pps_maillog` was named in prose, with no `Reference` cell, because prose
   escapes the validator's row check. It is a table row now, carrying the same
   third-party listing and the same caveat as `pps_messagelog`.
@@ -1665,7 +1668,16 @@ did not. No query in the reference files or the hunts names a table the wider
 reader refuses. Second grading, with no answer
 changed: 22 of 22.
 
-Seventeen fixture defects and three skill-content gaps across thirty-nine runs,
+Fortieth run, 2027-01-02, by subagents, in the same pull request as the
+thirty-ninth: a finding of the same check, which Splunkbase app is which of
+Proofpoint's two add-ons, had been left unfixed and was found open when each
+finding was compared with the files. Correcting it changed the add-on
+catalogue, which only the enrichment skill loads. Fixtures 8 and 9 were
+answered from rebuilt inputs by two fresh subagents, one answer each; the
+inputs of the other two skills are byte for byte those of the thirty-ninth
+run, and their twenty answers were kept. 22 of 22 on the first grading.
+
+Seventeen fixture defects and three skill-content gaps across forty runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one four times: on the noun "type" in the twenty-fourth run, on
 "share" in the sense of having in common in the twenty-sixth, on a hidden

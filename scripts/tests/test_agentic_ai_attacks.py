@@ -348,6 +348,30 @@ class NavigatorLayerTests(unittest.TestCase):
             self.assertEqual(name, want_name, tid)
             self.assertIn(tactic, tactics, f"{tid} is not under {tactic} in ATT&CK 20.1")
 
+    def test_a_sentinel_rule_names_a_tactic_for_each_of_its_techniques(self):
+        # Microsoft's page on this format (sentinel/isv/sentinel-analytic-rules-creation, read
+        # 2027-01-02): "Each technique must belong to at least one of the listed tactics." Four rules
+        # broke that. Sentinel keeps one Defense Evasion tactic where ATT&CK 20 has Stealth and
+        # Defense Impairment.
+        sentinel_name = {"Stealth": "DefenseEvasion", "Defense Impairment": "DefenseEvasion",
+                         "Command and Control": "CommandAndControl"}
+        catalogue = attack_catalogue()
+        pairs, wrong = 0, []
+        for doc in re.split(r"^---$", read_asset("sentinel-rules.yaml"), flags=re.M):
+            name = re.search(r"^name: (\S+)", doc, re.M)
+            if not name:
+                continue
+            tactics, techniques = (
+                re.findall(r"^- (\S+)$", re.search(rf"^{key}:\n((?:- \S+\n)+)", doc, re.M).group(1), re.M)
+                for key in ("tactics", "relevantTechniques"))
+            for tid in techniques:
+                own = {sentinel_name.get(t, t.replace(" ", "")) for t in catalogue[tid][1]}
+                pairs += 1
+                if not own & set(tactics):
+                    wrong.append(f"{name.group(1)}: {tid} is under {sorted(own)}")
+        self.assertEqual(wrong, [])
+        self.assertGreater(pairs, 50)
+
 
 class ReferenceDocTests(unittest.TestCase):
     def test_doc_names_every_framework_and_the_assets(self):

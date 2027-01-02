@@ -287,11 +287,12 @@ Field availability depends on Logpush field selection; treat as partial until ve
 Splunk Connect for Syslog parses the on-premises Proofpoint Protection Server's
 remote syslog and assigns the two sourcetypes below, under the keys
 `proofpoint_pps_filter` and `proofpoint_pps_sendmail`, into an `email` index.
-Its page links Splunkbase app 4327 as the add-on, and the Proofpoint on Demand
-section below cites that same listing for the hosted product; no page read for
-this catalogue settles which product the listing covers, so treat the add-on
-number as unconfirmed. The two sourcetype names, which are what a search needs,
-are confirmed by the page itself.
+The add-on is the
+[Proofpoint Email Security Add-On using Remote Syslog](https://splunkbase.splunk.com/app/3080)
+(Splunkbase app 3080, folder `TA_pps`), whose listing names Proofpoint
+Protection Server. SC4S's page links app 4327 instead, which by its own listing
+is for the hosted product below. The two sourcetype names, which are what a
+search needs, are confirmed by SC4S's page; neither listing names one.
 
 | Sourcetype | CIM data model | Key fields | Reference |
 | --- | --- | --- | --- |
@@ -304,10 +305,10 @@ be identifiable by a hostname glob or CIDR block.
 
 ### Proofpoint on Demand (PoD)
 
-The Proofpoint On Demand Email Security Add-on, listed on Splunkbase as app
-4327, covers the hosted service and assigns different names. Splunk Connect for
-Syslog links that same listing number from its on-premises page, so the number
-alone does not tell the two products apart; the sourcetype names do. Earlier versions of this catalogue listed
+The
+[Proofpoint On Demand Email Security Add-on](https://splunkbase.splunk.com/app/4327)
+(Splunkbase app 4327, folder `TA-pps_ondemand`) covers the hosted service and
+assigns different names. Earlier versions of this catalogue listed
 `pps_messagelog` under the PPS heading; it belongs here.
 
 | Sourcetype | CIM data model | Key fields | Reference |

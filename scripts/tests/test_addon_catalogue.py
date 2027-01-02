@@ -25,7 +25,7 @@ FOLDERS = {
     "Splunk_TA_windows": 742, "Splunk_TA_cisco-asa": 1620, "Splunk_TA_flowfix": 1658, "Splunk_TA_aws": 1876,
     "Splunk_TA_paloalto": 2757, "Splunk_TA_microsoft-cloudservices": 3110, "TA-MS-AAD": 3757, "TA-Zscaler_CIM": 3865,
     "DA-ESS-CbDefense": 3905, "SA-GreyNoise": 4113, "cloudflare": 4501, "Splunk_TA_microsoft_sysmon": 5709,
-    "Splunk_TA_paloalto_networks": 7523,
+    "Splunk_TA_paloalto_networks": 7523, "TA_pps": 3080, "TA-pps_ondemand": 4327,
 }
 # The ones Splunkbase lists as archived, read on the same day.
 ARCHIVED = {"Splunk_TA_flowfix", "Splunk_TA_paloalto", "TA-MS-AAD", "DA-ESS-CbDefense"}
@@ -40,7 +40,7 @@ def documents():
 
 class AddOnCatalogueTests(unittest.TestCase):
     # A name of the shape Splunk's own rules for an add-on's folder give it, wherever it stands.
-    SHAPE = re.compile(r"(?<![\w*-])(?:Splunk_TA_|TA-|SA-|DA-)[A-Za-z0-9][\w-]*")
+    SHAPE = re.compile(r"(?<![\w*-])(?:Splunk_TA_|TA[-_]|SA-|DA-)[A-Za-z0-9][\w-]*")
     # The name in a heading of the catalogue, whatever its shape: `### Cloudflare (`cloudflare`)`.
     HEADING = re.compile(r"(?m)^### [^\n]*\(`([^`\n]+)`")
     # Named here, and not an app of Splunkbase: kj299/Morpheus ships it.
