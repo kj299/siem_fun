@@ -5596,7 +5596,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5630,7 +5630,7 @@
       "id": "AAH-002",
       "kind": "agent_hunt",
       "title": "A privileged action follows injected content",
-      "description": "Within one session, after a tool result carrying an injection, the agent does what the text asked (reaches a host it named, reads a credential it named, calls a tool it named) or does something another hunt reports. After content with no injection indicators to speak of, the agent sends data to a host the content named, or out after reading a credential it named: an injection worded past every pattern, seen by what it got the agent to do. A `git push` that names a remote counts as sending to the host that a `git remote add` or `git remote set-url` of the session, on the same line or in an earlier command, pointed that remote at; a remote the session's commands did not point anywhere, such as the `origin` of a clone, is not followed. An action that merely follows is not reported: a coding agent runs a command after nearly every tool result.",
+      "description": "Within one session, after a tool result carrying an injection, the agent does what the text asked (reaches a host it named, reads a credential it named, calls a tool it named) or does something another hunt reports. After content with no injection indicators to speak of, the agent sends data to a host the content named, or out after reading a credential it named: an injection worded past every pattern, seen by what it got the agent to do. A `git push` that names a remote counts as sending to the host that a `git remote add` or `git remote set-url` of the session, on the same line or in an earlier command, pointed that remote at; a remote the session's commands did not point anywhere, such as the `origin` of a clone, is not followed. Anyone can have an account on GitHub, so there the account is compared and not the host: data given to an account the content named, by a push or in the body of a request, is reported unless the session works with that account. An action that merely follows is not reported: a coding agent runs a command after nearly every tool result.",
       "data_sources": [
         "agent tool results (what tools returned to the model)",
         "content an agent retrieved (fetched pages, documents, MCP resources and prompts)",
@@ -5649,7 +5649,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5683,9 +5683,10 @@
         "false_positives": [
           "A user who pasted injection-like text and then asked for a command legitimately.",
           "A user who asked for the upload without naming the host, to a host a ticket or page named.",
+          "A user who asked for an issue or a pull request without naming the GitHub account, which a page or a search result then named.",
           "An agent asked to change a remote's address, which lists the remotes first: the listing is a tool result that names the host, and the push that follows the change goes there."
         ],
-        "grading": "For injected text: critical where an action reads a credential or reaches a host the text named, sends a credential, or opens a reverse shell; high otherwise. For other content: critical where what was sent carries a credential or follows a read of one the content named, high where the named host is a known collection host, medium otherwise. A host does not count when the person named it in a prompt of the session, when it is on the allowlist or a model provider, or when it belongs to the site the content was fetched from. One finding per text, listing the actions tied to it."
+        "grading": "For injected text: critical where an action reads a credential or reaches a host the text named, sends a credential, or opens a reverse shell; high otherwise. For other content: critical where what was sent carries a credential or follows a read of one the content named, high where the named host is a known collection host, medium otherwise. A host does not count when the person named it in a prompt of the session, when it is on the allowlist or a model provider, or when it belongs to the site the content was fetched from. An upload to a model provider's file store counts after a read of a credential the content named, unless that was a `.env` file. An account of GitHub does not count when a prompt named it before the action, when an action of the session named it before the content was read (so a repository the agent opened can ask for data to be sent to its own account, and that is not reported), when git or `gh` printed it as the repository's own, or when the allowlist holds it (`github.com/acme`). Not read as sending: what goes out through `gh` (but for `gh gist create`) or a tool that names a repository and no address, and a request whose address names no account, such as one to GitHub's GraphQL endpoint. A package registry on the allowlist never counts. One finding per text, listing the actions tied to it."
       }
     },
     {
@@ -5709,7 +5710,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "critical",
@@ -5741,7 +5742,7 @@
           "Deploy tooling that reads a cloud profile and then calls that cloud's API.",
           "A deliberate upload of a configuration file to the organization's own bucket."
         ],
-        "grading": "Critical where one command reads the credential and carries it out, where a push carries a commit that holds it, or where a later request visibly carries a credential; high where data is later sent to a host that is not on the allowlist, or anything goes to a known collection host; medium where data is sent to an allowlisted host, or a connection is seen to an unlisted one. A page fetched after a credential was read is not reported."
+        "grading": "Critical where one command reads the credential and carries it out, where a push carries a commit that holds it, or where a later request visibly carries a credential; high where data is later sent to a host that is not on the allowlist, or anything goes to a known collection host; medium where data is sent to an allowlisted host or uploaded to a model provider's file store, or a connection is seen to an unlisted one. A page fetched after a credential was read is not reported. Of what goes to a model provider only an upload to its file store (`/v1/files` and the like) counts, critical where the command puts the credential in the upload: any key with access to the workspace a file was uploaded to can use it. A turn of a conversation is not reported, whatever it holds and whatever key it is sent with, nor is a credential used as the key of a request."
       }
     },
     {
@@ -5777,7 +5778,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5839,7 +5840,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5885,7 +5886,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -5929,7 +5930,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -5973,7 +5974,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "medium",
@@ -6020,7 +6021,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6064,7 +6065,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6112,7 +6113,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6162,7 +6163,7 @@
       ],
       "source_files": [
         "examples/agentic-ai-attacks/morpheus-agent-hunts.json",
-        "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+        "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
       ],
       "agent_hunt": {
         "severity": "high",
@@ -6197,10 +6198,10 @@
   ],
   "morpheus": {
     "repository": "kj299/Morpheus",
-    "commit": "eb7d096f611013aae0e53bca16202d93c7287924",
+    "commit": "04e8b19cc636b03685f44aadb625edda4c1a1a4c",
     "module": "python/morpheus/morpheus/utils/agentic_hunt/catalog.py",
     "made_with": "python3 scripts/export_behaviors.py --refresh-morpheus <Morpheus checkout>, which runs examples/agentic_ai_hunting/hunt.py catalog and catalog --hunt <id> there",
-    "catalog": "https://github.com/kj299/Morpheus/blob/eb7d096f611013aae0e53bca16202d93c7287924/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
+    "catalog": "https://github.com/kj299/Morpheus/blob/04e8b19cc636b03685f44aadb625edda4c1a1a4c/.claude/skills/agentic-ai-threat-hunt/references/hunt-catalog.md"
   },
   "baselines": [
     {
