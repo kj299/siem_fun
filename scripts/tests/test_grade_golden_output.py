@@ -195,6 +195,14 @@ class ReadingCostTests(unittest.TestCase):
         spent = self._spent(g.kql_tables, "union " * 4000)
         self.assertLess(spent, 1.0, "reading 4,000 unions took %.2fs of CPU" % spent)
 
+    def test_a_query_inside_another_costs_no_more_than_its_length(self):
+        for text in ("materialize(" * 20000, "(" * 200000, "( " * 100000, "(A " * 60000, "let f = " + "A " * 100000,
+                     "| join " * 30000, "| lookup kind=x " * 20000, "|" + " " * 200000, "search in (" * 20000,
+                     "find a=b " * 20000, "workspace(" * 20000, "workspace()" + " " * 200000, "(A" + " " * 200000,
+                     "materialize(" + " (" * 100000, "| join" + " " * 200000, "let f = A" + " " * 200000):
+            spent = self._spent(g.kql_tables, text)
+            self.assertLess(spent, 1.0, "reading %r... took %.2fs of CPU" % (text[:20], spent))
+
     def test_a_join_repeated_costs_no_more_than_its_length(self):
         for text in ("join " * 30000, "join (" * 30000):
             spent = self._spent(g.kql_tables, text)
@@ -673,6 +681,30 @@ class MissingTechniqueWordingTests(unittest.TestCase):
                 "If the source is not in the data model, no events return. The report shows nothing."):
             with self.subTest(sentence=sentence):
                 self.assertFalse(self.says_so(sentence))
+
+
+class SprayWordingTests(unittest.TestCase):
+    """Fixture 17 wants the thresholds taken from a baseline, and a reason where the summaries are not enough."""
+
+    BASELINE, SUMMARIES = ("Derive the thresholds from a baseline.", "It uses summariesonly=true.")
+
+    def says_so(self, *sentences):
+        specs = [f.spec for f in g.load_fixtures() if f.title == "Splunk detection for source-centric password spraying"]
+        self.assertEqual(len(specs), 1)
+        r = g.grade(fx(code_block=False, matches=specs[0]["matches"]), "\n".join(sentences) + "\n", DECLARED)
+        return r.success
+
+    def test_correct_wordings_that_once_failed_are_accepted(self):
+        # REGRESSION: the thirty-ninth run's answer said both of these, and neither was on the list.
+        self.assertTrue(self.says_so("Set them from two to four weeks of your own data.", self.SUMMARIES))
+        self.assertTrue(self.says_so(self.BASELINE, "summariesonly=false is deliberate: the newest events may not be in "
+                                                    "the acceleration summaries yet."))
+        self.assertTrue(self.says_so(self.BASELINE, "summariesonly=false: these may not be in the summaries yet."))
+
+    def test_an_answer_that_gives_neither_is_refused(self):
+        self.assertTrue(self.says_so(self.BASELINE, self.SUMMARIES))
+        self.assertFalse(self.says_so("Use 20 accounts and 10 failures on your own data.", self.SUMMARIES))
+        self.assertFalse(self.says_so(self.BASELINE, "It uses summariesonly=false."))
 
 
 class CliTests(unittest.TestCase):

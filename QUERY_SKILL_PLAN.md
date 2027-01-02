@@ -163,6 +163,7 @@ siem_fun/
 |   |   `-- requirements.txt
 |   `-- workflows/
 |       |-- golden-run.yml
+|       |-- morpheus-snapshot.yml
 |       `-- validate.yml
 |-- .gitignore
 |-- examples/
@@ -203,12 +204,14 @@ siem_fun/
 |-- CLAUDE.md
 |-- QUERY_SKILL_PLAN.md
 |-- README.md
+|-- SECURITY.md
 |-- scripts/
 |   |-- tests/
 |   |   |-- attack-enterprise-20.1.tsv
 |   |   |-- mutation-check.py
 |   |   |-- nonweb-hunt-log-lines.txt
 |   |   |-- shared-rule-cases.json
+|   |   |-- test_addon_catalogue.py
 |   |   |-- test_agentic_ai_attacks.py
 |   |   |-- test_check_agent_startup.py
 |   |   |-- test_export_agentic_hunts.py
@@ -438,6 +441,14 @@ docs.splunk.com. The four names that live only on docs.splunk.com (Squid,
 Blue Coat, Carbon Black EDR, the retired NetFlow add-on) were read from the
 Internet Archive's copy of the docs.splunk.com page and cite the
 docs.splunk.com URL.
+
+What that host does now, read 2027-01-02: every address on it sends the reader
+to the front page of help.splunk.com, so a link there shows nobody the page.
+Cisco ASA and Blue Coat now cite a splunk.github.io page that names the
+sourcetype, and Carbon Black EDR keeps its second link, which names it. No other
+page was found that names `squid:access` or the retired add-on's `netflow`:
+those two rows keep the old address and say that the page is gone and which copy
+was read. The Internet Archive could not be reached for a second look that day.
 
 Method: extract the sourcetypes the way the validator does (every backticked
 name in the column headed `Sourcetype`, 67 names), find a page that names
@@ -1628,7 +1639,28 @@ result on 450,000 random texts for the union pattern and on 600,000 random
 texts, every text of an exhaustive set of 1,921,600, and 3,372 texts cut
 from the kept answers for the fences.
 
-Sixteen fixture defects and three skill-content gaps across thirty-eight runs,
+Thirty-ninth run, 2027-01-02, by subagents, after the drift and supply-chain
+check of the three repositories changed three reference files that the query
+skills load. Twenty-one fixtures, five fresh subagents, one answer each. The
+input of fixture 10 is byte for byte what the thirty-eighth run was given, so
+its answer was kept and not asked for again. First grading: 20 of 22, and
+both failures were right answers.
+Fixture 17 wanted the word "baseline" and, for `summariesonly=false`, one of
+five words; the answer set its thresholds "from two to four weeks of your own
+data" and said that "the newest events may not be in the acceleration
+summaries yet". Both wordings are on its list now.
+Fixture 18 was failed for not reading `MicrosoftGraphActivityLogs`, the one
+table it read, because it read it inside `materialize( ... )`. Neither the
+grader nor the validator read a table inside another query, which also means
+that an invented table written there passed both. They now read the source of
+a query inside any bracket, a whole table handed to `materialize` or
+`toscalar`, a `join` or `lookup` operand without brackets, the list after
+`search in` and `find in`, and a table of another workspace; the shared
+corpus has sixteen cases for it. No query in the reference files or the hunts
+names a table the wider reader refuses. Second grading, with no answer
+changed: 22 of 22.
+
+Seventeen fixture defects and three skill-content gaps across thirty-nine runs,
 plus a fifth grader rule too strict for a real answer, which has now failed
 a correct one four times: on the noun "type" in the twenty-fourth run, on
 "share" in the sense of having in common in the twenty-sixth, on a hidden
@@ -1652,7 +1684,9 @@ evaluates a job's `if` only after every job it needs has finished, so on every
 pull request it waited for the whole `validate` job and was then skipped as
 designed. It is now its own workflow, `.github/workflows/golden-run.yml`,
 chained by `workflow_run` after a scheduled or dispatched validate run on the
-default branch that succeeded, and pull requests never show it. It now needs
+default branch that succeeded, and pull requests never show it. (Each pull
+request's run did start it, unseen, with its one job skipped, until a branch
+filter was added on 2027-01-02.) It now needs
 the whole validate run green, `waf-engines` included, and it runs only for
 the default branch: a manual dispatch on a topic branch used to check that
 branch out and push it, with the marker on top, to `main`.
@@ -1889,6 +1923,47 @@ readers do not see, git settings in a job's `env:`, and the trigger
 a mutation now. The harness has 18 more mutations of itself and 20 more of
 the workflow for all of this, 823 where it had 785; the 12 whose labels named
 the old choice stand under new labels, each putting back the defect it did.
+
+## The one download held to a name and a number, 2027-01-02
+
+CI installed `powershell-yaml` with `Install-Module -RequiredVersion 0.4.12`.
+A version number is a name: a registry hands out whatever it holds under it,
+and the module runs in every PowerShell job of the workflow, the one the
+branch rule asks for among them. It was the last download of a workflow here
+that nothing compared with what had been read: the actions are commits and the
+Python packages carry digests. `scripts/install-powershell-yaml.ps1` now takes
+the package from the gallery itself, compares it with the SHA-256 written in
+the script before it unpacks anything, and then imports the module and reads a
+line of YAML with it. The digest was taken from the package on 2027-01-02; the
+gallery publishes a SHA-512 of its own for the same file, and the two were
+compared then. A person installs it with the same script, since the command
+the README gave took the name and the number too. Three cases in the
+PowerShell suite run the script against packages made for the purpose: one
+with another digest, the right one, and one whose module loads and reads no
+YAML. A test of `scripts/tests` holds the workflow to the script and the
+script to its digest. The `apt-get` packages of the `waf-engines` job are
+still the runner image's distribution packages, whose signatures apt checks,
+and are still not pinned.
+
+## What a reader takes from here by a moving name, 2027-01-02
+
+The same question was then asked the other way: what does somebody else take
+from this repository by a name that moves? The README had a reader download the
+behavior list from `main` and link the skills from a clone that a `git pull`
+changes, so whatever was merged next would be read by their agent and run
+against their SIEM unseen. The download lines now read a commit first and keep
+the files under its name, and the clone is updated by a fetch, a diff to read
+and a merge. No digest of the list is kept here for a reader to compare with:
+whoever can change the list could change the digest in the same push. The
+loop the README shows for running the hunts stops at the commands Splunk
+classes as risky and at a macro; it is the last of the three bounds, after
+reading the change and after an account that may not write.
+
+What this repository takes by a moving name is the snapshot of Morpheus's agent
+hunts. Its test ran only where `MORPHEUS_DIR` was set, which was nowhere in CI,
+and the snapshot was 50 commits behind when somebody looked. The
+`morpheus-snapshot` workflow makes the comparison every week. It is a workflow
+of its own because a pull request here should not go red for a change there.
 
 ## For your own environment
 

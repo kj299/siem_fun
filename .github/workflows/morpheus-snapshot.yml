@@ -1,0 +1,63 @@
+name: Morpheus snapshot
+
+# Two things here are held to another repository, kj299/Morpheus: the agent
+# hunts of the behavior list, which are a snapshot of its catalog
+# (examples/agentic-ai-attacks/morpheus-agent-hunts.json), and the agent
+# folders that hunt H-AGT-097 reads, which its configuration audit reads too.
+# The tests that compare them need a Morpheus checkout and skip without one.
+# No job had one until 2027-01-02, and the snapshot had been behind since the
+# day before with every check green: a person found it.
+#
+# Every week and by hand, never for a pull request: what changes here is
+# Morpheus, and a change there must not hold up a change in this repository.
+# Nothing waits for this workflow. A red run means that Morpheus moved on. For
+# the agent hunts, take a new snapshot from a checkout of its main and open a
+# pull request with it (README.md, "Keeping the files current"):
+#
+#   python3 scripts/export_behaviors.py --refresh-morpheus /path/to/Morpheus
+on:
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+
+# The comparison runs the hunt.py of the Morpheus checkout. So the token can
+# read and do nothing else, and neither checkout leaves it on the disk.
+permissions:
+  contents: read
+
+jobs:
+  morpheus-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # With no `ref`, its default branch, which is main. Only the folders the
+      # two tests read, and no LFS file: the checkout fetches none unless told.
+      - name: Checkout Morpheus
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kj299/Morpheus
+          path: morpheus
+          persist-credentials: false
+          sparse-checkout: |
+            examples/agentic_ai_hunting
+            python/morpheus/morpheus/utils/agentic_hunt
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # MORPHEUS_REQUIRED turns "no Morpheus checkout" from a skip into a
+      # failure, as WAF_ENGINES_REQUIRED does for the WAF engines. The tests are
+      # named in full, because a name that no longer exists is then an error.
+      - name: Compare with Morpheus
+        working-directory: scripts/tests
+        env:
+          MORPHEUS_DIR: ${{ github.workspace }}/morpheus
+          MORPHEUS_REQUIRED: "1"
+        run: python -m unittest -v test_export_behaviors.MorpheusSnapshotTests.test_the_snapshot_is_the_checkout_s_catalog test_agentic_ai_attacks.TwinHuntTests.test_the_agent_folders_are_the_ones_the_morpheus_audit_reads

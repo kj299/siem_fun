@@ -124,6 +124,16 @@ behavior matches (R-B-AGT-008):
 - A credential added: `Add service principal credentials` for a service principal, and for an application the operation whose name ends `Certificates and secrets management`.
 - Ownership, roles and consent: `Add owner to application`, `Add owner to service principal`, `Add app role assignment to service principal`, `Add member to role`, `Consent to application`.
 
+`Add member to role` read as a phrase (`has`, `has_any`, a quoted term in
+Splunk) also matches what Privileged Identity Management writes. The names that
+end `(PIM activation)`, such as `Add member to role completed (PIM activation)`,
+are a person turning on a role that was granted before: R-B-AGT-008 leaves them
+out, and the chain R-C-AGT-002 reads them. An assignment made through PIM, such
+as `Add member to role in PIM completed (permanent)`, is a write and stays in.
+(The names are from Microsoft's
+[audit activity reference](https://learn.microsoft.com/en-us/entra/identity/monitoring-health/reference-audit-activities),
+read 2027-01-02.)
+
 Match the application credential operation by that ending, with `has` or
 `has_any`. Its full name is longer and carries a dash character that varies,
 so the full name typed with a plain hyphen, or an equality test against the
@@ -1713,7 +1723,8 @@ the ATT&CK 20.1 catalogue.
   data drives an ATT&CK Navigator layer at
   [examples/agentic-ai-attacks/attack-navigator-layer.json](../../examples/agentic-ai-attacks/attack-navigator-layer.json)
   (score = number of independent evidence rows). Built against ATT&CK v20;
-  `T1574.001` is what versions before v18 called DLL Side-Loading.
+  `T1574.001` also covers what versions before v17 called DLL Side-Loading
+  (T1574.002).
 - **IOCs** -- [examples/agentic-ai-attacks/iocs.csv](../../examples/agentic-ai-attacks/iocs.csv)
   carries every indicator with a `framework` column, a named source, a
   confidence, and a recommended action. Network, host-hash, user-agent and
@@ -1924,8 +1935,9 @@ the ATT&CK 20.1 catalogue.
   `aiplatform.googleapis.com` prediction calls; nothing here reads a Google
   Cloud log); and the source-control half of Wiz's CI cases (the branch and
   the workflow file themselves, which only a source-control audit log
-  shows; no table or sourcetype for one is catalogued here, so start from
-  a discovery query; H-AGT-048 reads the cloud half). Prevention records
+  shows; no table or sourcetype for GitHub's is catalogued here, so start
+  from a discovery query; for Azure DevOps read `AzureDevOpsAuditing`, as
+  H-AGT-027 does; H-AGT-048 reads the cloud half). Prevention records
   themselves (an endpoint product's block of a PwnKit attempt or a web
   tunnel) are not read either: they sit in each product's own log, and
   H-AGT-056 reads only what the agent did next.
@@ -1933,7 +1945,7 @@ the ATT&CK 20.1 catalogue.
   Lookups the rules read are
   in [examples/agentic-ai-attacks/lookups/](../../examples/agentic-ai-attacks/lookups/);
   the cloud-log and baseline indicators are deliberately kept out of the
-  auto-block sweep.
+  indicator sweep.
 - **Edge filtering** -- [examples/agentic-ai-attacks/waf/](../../examples/agentic-ai-attacks/waf/README.md)
   turns the edge-visible indicators into WAF rules for F5 BIG-IP, Akamai and
   ModSecurity in three tiers (fingerprints, exposure reduction, tempo
@@ -2066,7 +2078,7 @@ tactic is an intelligence gap, not an assurance.
 | T1053.005 | Scheduled Task | Execution | CyberStrikeAI | Scheduled tasks created, run and deleted as SYSTEM through a web shell (The Hunter's Ledger); the implant's own persistence option is an onlogon task named SystemUpdate (Elastic, from the source) | The Hunter's Ledger 2026-11-12; Elastic Security Labs 2026-11-13 |
 | T1059 | Command and Scripting Interpreter | Execution | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Native curl used to pull down dynamically generated PowerShell and batch scripts; custom Python, C# and PowerShell staged | CERT-In CIAD-2026-0058; GTIG 2026-10-30 |
 | T1059.001 | PowerShell | Execution | ARTEX, CyberStrikeAI, unattributed | PowerShell sent as -EncodedCommand through a web shell, and xp_cmdshell starting PowerShell on SQL Server (The Hunter's Ledger); ARTEX "runs shell, Python, and PowerShell commands on compromised servers" (Microsoft) | The Hunter's Ledger 2026-11-12; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-11-25 |
-| T1574.001 | DLL | Execution | ARTEX | Legitimate GameHook binary renamed svchost.exe loads graphics-hook-filter64.dll (BLOODALCHEMY loader); maps to T1574.002 DLL Side-Loading in ATT&CK... | CrowdStrike 2026-10-29 |
+| T1574.001 | DLL | Execution | ARTEX | Legitimate GameHook binary renamed svchost.exe loads graphics-hook-filter64.dll (BLOODALCHEMY loader); versions of ATT&CK before v17 called this T1574.002, DLL Side-Loading | CrowdStrike 2026-10-29 |
 | T1648 | Serverless Execution | Execution | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Lambda abused to run code and deploy files | CERT-In CIAD-2026-0058 |
 | T1651 | Cloud Administration Command | Execution | ARTEX, CAIRN, CyberStrikeAI, PentAGI | Cloud management services such as AWS Systems Manager and Lambda abused to execute commands and deploy malicious files, blending into legitimate ma... | CERT-In CIAD-2026-0058; Microsoft Threat Intelligence 2026-11-05; Microsoft Threat Intelligence 2026-11-25 |
 | T1059.006 | Python | Execution | ARTEX, CAIRN, unattributed | Reverse shell payload written in Python and executed by the application spawning a new interpreter; ARTEX "runs shell, Python, and PowerShell commands on compromised servers" (Microsoft) | Amazon Threat Intelligence 2026-11-20; Unit 42 2026-11-24; Microsoft Threat Intelligence 2026-11-25 |
@@ -2302,7 +2314,12 @@ tactic is an intelligence gap, not an assurance.
   phishing only as what the same capability could be abused for, so the row
   that mapped this to Internal Spearphishing (T1534) was removed on
   2026-11-28.
-- **ATT&CK has no software entry** for any of these frameworks as of v20.
+- **ATT&CK has a software entry for ARTEX and for no other framework here**:
+  [S9069](https://attack.mitre.org/software/S9069/), new in v20.2
+  ([December 2026](https://attack.mitre.org/resources/updates/updates-december-2026/)),
+  which also added VAPOR PANDA as the group
+  [G1060](https://attack.mitre.org/groups/G1060/). MITRE's software list was
+  read for the other five on 2027-01-02.
 - Secondary coverage attributing HexStrike-AI exploitation to a named group
   could not be verified against a primary source and is not used.
 - **HexStrike-AI**: GTIG (2026-10-30) says it observed HexStrike in incident

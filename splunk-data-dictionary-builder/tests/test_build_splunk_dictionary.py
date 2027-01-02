@@ -1736,6 +1736,21 @@ class TestDocumentedUsage(unittest.TestCase):
             for argument in ("--token", "--password", "--username"):
                 self.assertNotIn(argument, line, name)
 
+    def test_the_settings_template_asks_for_what_the_script_reads_and_sends(self) -> None:
+        """REGRESSION: .env.example asked for a "session or bearer token". The script sends whatever
+        it is given as `Authorization: Bearer`, which Splunk's manual gives for an authentication
+        token; a session key goes as `Authorization: Splunk`, which nothing here writes (read on
+        help.splunk.com 2027-01-02, not tried on a Splunk)."""
+        template = dict(re.findall(r"(?m)^(SPLUNK_[A-Z_]+)=(.*)$", self._text(".env.example")))
+        asked = []
+        with mock.patch.object(bsd.os, "getenv", lambda name, default=None: asked.append(name) or default), \
+                mock.patch.object(sys, "argv", ["build_splunk_dictionary.py"]):
+            bsd.parse_args()
+        self.assertEqual(set(template), set(asked))
+        script = self._text("splunk-data-dictionary-builder/scripts/build_splunk_dictionary.py")
+        self.assertEqual(re.findall(r'"Authorization", f"(\w+) ', script), ["Bearer", "Basic"])
+        self.assertEqual(template["SPLUNK_TOKEN"], "replace-with-splunk-authentication-token")
+
     def test_every_flag_the_skill_names_is_one_the_script_takes(self) -> None:
         said = io.StringIO()
         with mock.patch.object(sys, "argv", ["build_splunk_dictionary.py", "--help"]), \
@@ -1765,11 +1780,12 @@ class TestDocumentedUsage(unittest.TestCase):
 class MainEndToEndTests(unittest.TestCase):
     """Drive main() end to end against a stubbed transport.
 
-    Every other test here covers a parser in isolation. Nothing exercised the
-    path that actually runs: argument handling, the discover_* sequence, CIM
-    hint attachment, the sampling slice, and the assembled JSON document. A
-    break anywhere in that wiring was invisible to the suite, and the builder
-    is never executed in CI either -- it is only byte-compiled.
+    Most other tests here cover one function or one request. Until this class
+    was written nothing exercised the path that actually runs: argument
+    handling, the discover_* sequence, CIM hint attachment, the sampling slice,
+    and the assembled JSON document. A break anywhere in that wiring was
+    invisible to the suite. CI never runs the builder against a Splunk;
+    MainOverLoopbackTests below runs main() over HTTP against a local server.
 
     SplunkClient.request is the single network chokepoint (get() and
     search_oneshot() both funnel through it), so stubbing it covers every call

@@ -20,7 +20,7 @@ Four layers, each skipped when what it needs is absent:
 Set WAF_ENGINES_REQUIRED=1 to turn "engine not installed" from a skip into a failure. CI sets it:
 a suite that skips everything proves nothing, and would look exactly like a suite that passed.
 Set WAF_ENGINES_SKIP=1 to skip the engine suites even where the engines exist (the mutation
-harness does: it runs this directory once per mutation and needs only the static tests).
+harness does: it may run this module for each mutation and needs only the static tests).
 
 On Debian or Ubuntu:
     apt-get install apache2 libapache2-mod-security2 nginx libnginx-mod-http-modsecurity \\

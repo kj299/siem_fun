@@ -128,9 +128,9 @@ union isfuzzy=true
 
 // --- H-AGT-016  OAuth application user-agent drift (Huntress ConnectWise method) --------------
 // The compromised ConnectWise apps normally call Graph as kiota-dotnet; the operator's token loop
-// used Python-urllib/3.12, one request per tenant a few minutes apart. Baseline each watched app's
-// user-agent over the prior 14 days and alert when a new one appears in the last 24 hours. Needs
-// the Microsoft Graph activity logs connector. The watched list is every entra_app_id row of iocs.csv: the
+// used Python-urllib/3.12, one request per tenant a few minutes apart. Lists a user-agent seen in
+// the last 24 hours that the watched app did not send in the 13 days before them. Needs the
+// Microsoft Graph activity logs connector. The watched list is every entra_app_id row of iocs.csv: the
 // three ConnectWise applications Microsoft named and the five further ConnectWise/SkyKick ones Expel
 // listed (exposure, not compromise). A test keeps this list equal to those rows.
 // Tenants counts AadTenantId: TenantId in this table is the Log Analytics workspace ID, so it is
@@ -734,9 +734,9 @@ AWSCloudTrail
 // --- H-AGT-043  Stolen model access on Azure (Google GTIG 2026-11-02) ---------------------------
 // "Unauthorized creation of new instances via the Microsoft.CognitiveServices/accounts/
 // deployments/write operation", with diagnostic settings read, changed or deleted to hide it.
-// Model calls themselves are data-plane and need diagnostic logs. New deployments by a caller
-// who made none in the previous 30 days, and diagnostic settings changed or removed on such an
-// account by the same kind of caller.
+// Model calls themselves are data-plane and need diagnostic logs. New deployments in the last
+// day by a caller who made none in the 29 days before it, and diagnostic settings changed or
+// removed on such an account by the same kind of caller.
 let seen = AzureActivity
     | where TimeGenerated between (ago(30d) .. ago(1d)) and OperationNameValue =~ "Microsoft.CognitiveServices/accounts/deployments/write"
     | summarize by Caller;
@@ -777,11 +777,12 @@ requests
 // most of them used with stolen cloud or identity credentials, some marked "match may be a failed
 // attempt". Wiz gives no instruction to block and many sit in shared hosting, so this is a
 // look back, not a list to deny. It reads Wiz's own file, so it follows their corrections; a
-// workspace that cannot reach GitHub needs the list loaded as a watchlist instead. The values
-// are published with [.] in them and are restored here. A failed AWS console sign-in carries no
-// error code (the failure is in the response and the error message), so it is read as Failed,
-// and its record has no ARN, so the user name is shown instead. The union is fuzzy, so a
-// workspace that lacks one of the five tables still runs the others.
+// workspace that cannot reach GitHub needs the list loaded as a watchlist instead. Whoever can
+// change that file decides what this matches: run `published | count` on its own before you read
+// an empty result as clean. The values are published with [.] in them and are restored here. A
+// failed AWS console sign-in carries no error code (the failure is in the response and the error
+// message), so it is read as Failed, and its record has no ARN, so the user name is shown instead.
+// The union is fuzzy, so a workspace that lacks one of the five tables still runs the others.
 let published = externaldata(Type: string, Value: string, Description: string)
     [@"https://raw.githubusercontent.com/wiz-sec-public/wiz-research-iocs/main/reports/agentic_attacks_in_the_wild_iocs.csv"]
     with (format="csv", ignoreFirstRecord=true)
@@ -912,7 +913,8 @@ union
 // artex-, artx-, pentest- or csai- prefix. The label only sorts the rows and filters nothing, so
 // an i18next- branch is still listed, near the top. Every new feature branch that deploys is
 // a first appearance too: the role it reached is what to read. The branch and the workflow file
-// themselves are in the source-control audit log, for which no table is catalogued here.
+// themselves are in GitHub's audit log, for which no table is catalogued here. Azure DevOps has one
+// that is, AzureDevOpsAuditing, and H-AGT-027 reads it.
 let federated = AWSCloudTrail
     | where TimeGenerated > ago(30d) and EventName == "AssumeRoleWithWebIdentity"
     | extend Subject = coalesce(UserIdentityUserName, tostring(parse_json(ResponseElements).subjectFromWebIdentityToken), "(unknown)"),
@@ -1480,9 +1482,11 @@ contacts
 // allowing it) and only then as sources of traffic and sign-ins. Talos gives no instruction
 // beyond its repository's generic one, and most addresses sit in shared hosting, so this is a
 // look back, not a list to deny. It reads Talos's own file, so it follows their corrections; a
-// workspace that cannot reach GitHub needs the list loaded as a watchlist instead. Endpoint rows
-// carry the peer address of a connection in either direction; ActionType and the ports say
-// which. Up to 90 days of firewall data is large: shorten the range if it times out.
+// workspace that cannot reach GitHub needs the list loaded as a watchlist instead. Whoever can
+// change that file decides what this matches: run `talos | count` on its own before you read an
+// empty result as clean. Endpoint rows carry the peer address of a connection in either
+// direction; ActionType and the ports say which. Up to 90 days of firewall data is large: shorten
+// the range if it times out.
 let talos = externaldata(Line: string)
     [@"https://raw.githubusercontent.com/Cisco-Talos/IOCs/main/2026/11/artex-and-beyond.txt"]
     with (format="txt")

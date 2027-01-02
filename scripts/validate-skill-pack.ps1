@@ -20,7 +20,7 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 # skipping the parity checks would let real drift pass unnoticed.
 if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
     Write-Host "The powershell-yaml module is required. Install it with:" -ForegroundColor Red
-    Write-Host "  Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force" -ForegroundColor Red
+    Write-Host "  pwsh -NoProfile -File ./scripts/install-powershell-yaml.ps1" -ForegroundColor Red
     exit 1
 }
 Import-Module powershell-yaml -ErrorAction Stop
@@ -201,7 +201,7 @@ $script:fencedBlockRegex    = '(?ms)^[ \t]*```.*?^[ \t]*```[ \t]*\r?$'
 # Single-backtick spans. Query text in these docs lives in fenced blocks OR in
 # table cells written as inline code, and a scanner that reads only fences
 # silently skips whole files -- splunk-to-kql-mapping.md has no fenced block at
-# all, and examples-and-troubleshooting.md puts SPL in ```text.
+# all.
 $script:inlineCodeRegex     = '`([^`\r\n]+)`'
 # Deliberately unanchored and case-insensitive, and applied per code snippet
 # rather than to whole-file text. The previous '^\s*\| where' anchor missed
@@ -298,8 +298,9 @@ $script:sourcetypeRegistryFiles = @(
 # an invented name in that shape passed. This reads them by POSITION instead:
 # every value written after 'sourcetype=' or inside 'sourcetype IN (...)' must
 # be catalogued, whatever its shape, which is how the Sentinel table check
-# already works. Probed first: the docs contain 8 distinct such values, all of
-# which resolve once the legacy Sysmon channel-path sourcetype is catalogued.
+# already works. Probed first, on 2026-09-02: the docs then held 8 distinct such
+# values, all of which resolved once the legacy Sysmon channel-path sourcetype
+# was catalogued.
 $script:sourcetypeValueRegex = '(?i)\bsourcetype[ \t]*=[ \t]*"?([^\s"|),`\]]+)"?'
 $script:sourcetypeInRegex    = '(?i)\bsourcetype[ \t]+IN[ \t]*\(([^)]*)\)'
 # Catalogued names of ANY shape: every backticked name in the column the
@@ -561,6 +562,25 @@ $script:kqlOperandRegex   = [regex]'\G[ \t\r\n]*(\()?[ \t\r\n]*([A-Za-z_][A-Za-z
 # (?s) so 'join (' followed by the table on the NEXT line is still seen. The
 # line-at-a-time version missed every multiline join.
 $script:kqlJoinRefRegex   = [regex]'(?s)\bjoin\b[^(\r\n]*\([ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)'
+# A table inside a query, wherever that query stands. Only a tabular expression
+# can be followed by a pipe, so a name between an opening bracket and a pipe is
+# a source: 'materialize(T | ...)', 'where X in (T | ...)', '{ T | ... }'. Until
+# 2027-01-02 neither tool read one, and a model's answer that read its one table
+# inside materialize() failed its fixture for not reading it: an invented table
+# written that way would have passed.
+$script:kqlInnerSourceRegex = [regex]'[({][ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]*\|'
+# The two functions that take a query, given a whole table: 'materialize(T)'.
+$script:kqlTabularCallRegex = [regex]'\b(?:materialize|toscalar)[ \t\r\n]*\([ \t\r\n(]*([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(.:\["''])'
+# What a join or a lookup joins with, in brackets or bare.
+# The name must follow a blank or a bracket, or 'kind=inner' with no operand
+# gives its last letter up as one.
+$script:kqlJoinedRegex      = [regex]'\|[ \t\r\n]*(?:join|lookup)\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*[ \t\r\n(]*(?<=[ \t\r\n(])([A-Za-z_][A-Za-z0-9_]*)\b(?![ \t]*[=(])'
+# The tables 'search in (A, B)' and 'find in (A, B)' are told to read.
+$script:kqlSearchedRegex    = [regex]'\b(?:search|find)\b(?:[ \t\r\n]+[A-Za-z_][\w.]*[ \t]*=[ \t]*[^\s,()|;]+)*[ \t\r\n]+in[ \t\r\n]*\(([^()]*)\)'
+# A table of another workspace: 'workspace("name").T'.
+$script:kqlWorkspaceRegex   = [regex]'\bworkspace\([^()]*\)[ \t\r\n]*\.[ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)'
+# A function's parameter that is itself a table, '(T:(*)) { T | ... }': a local.
+$script:kqlTableParameterRegex = [regex]'\b([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]*:[ \t\r\n]*\('
 $script:knownKqlTables = New-Object 'System.Collections.Generic.HashSet[string]'
 $script:kqlRegistryFile = "splunk-sentinel-query-builder/references/sentinel-table-catalog.md"
 $script:requiredChecksFile = "scripts/required-checks.txt"
@@ -657,9 +677,31 @@ function Get-KqlUnionOperands {
     return , $names.ToArray()
 }
 
+# The tables a statement names past its first word: in a query inside it, or as
+# what an operator reads.
+function Get-KqlInnerTables {
+    param([string]$Text)
+
+    $names = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($pattern in @($script:kqlInnerSourceRegex, $script:kqlTabularCallRegex, $script:kqlJoinedRegex, $script:kqlWorkspaceRegex)) {
+        foreach ($m in $pattern.Matches($Text)) {
+            $names.Add($m.Groups[1].Value)
+        }
+    }
+    foreach ($m in $script:kqlSearchedRegex.Matches($Text)) {
+        foreach ($part in $m.Groups[1].Value.Split(',')) {
+            # A wildcard ('Security*') names no table.
+            if ($part.Trim() -cmatch '\A[A-Za-z_][A-Za-z0-9_]*\z') {
+                $names.Add($part.Trim())
+            }
+        }
+    }
+    return , $names.ToArray()
+}
+
 # Table references in a KQL block: the source of each statement, the value of
-# each let, and union and join operands. Returns names only; the caller decides
-# what is registered.
+# each let, union and join operands, and the source of every query inside
+# another. Returns names only; the caller decides what is registered.
 function Get-KqlTableReferences {
     param([string]$Body)
 
@@ -670,6 +712,9 @@ function Get-KqlTableReferences {
         $let = $script:kqlLetHeadRegex.Match($statement)
         if ($let.Success) {
             $null = $locals.Add($let.Groups[1].Value)
+            foreach ($m in $script:kqlTableParameterRegex.Matches($statement, $let.Index + $let.Length)) {
+                $null = $locals.Add($m.Groups[1].Value)
+            }
             $source = $script:kqlLetSourceRegex.Match($statement, $let.Index + $let.Length)
         } else {
             $source = $script:kqlLeadRegex.Match($statement)
@@ -684,6 +729,9 @@ function Get-KqlTableReferences {
         }
         foreach ($m in $script:kqlJoinRefRegex.Matches($statement)) {
             $null = $refs.Add($m.Groups[1].Value)
+        }
+        foreach ($name in (Get-KqlInnerTables $statement)) {
+            $null = $refs.Add($name)
         }
     }
     foreach ($local in $locals) {
@@ -1063,6 +1111,7 @@ $requiredFiles = @(
     "README.md",
     "CLAUDE.md",
     "QUERY_SKILL_PLAN.md",
+    "SECURITY.md",
     ".claude/settings.json",
     ".env.example",
     "splunk-sentinel-query-builder/SKILL.md",
@@ -1079,10 +1128,10 @@ $requiredFiles = @(
     "splunk-sentinel-query-builder/references/agentic-ai-attacks.md",
     "examples/agentic-ai-attacks/iocs.csv",
     "examples/agentic-ai-attacks/attack-navigator-layer.json",
-    # The query assets and the lookups they read. The four query files fail the
-    # Python suite if deleted; the Morpheus file and every lookup did not, and
-    # nothing links to a lookup. lookups/README.md says inputlookup errors on a
-    # missing seed file, so the three header-only seeds are listed too.
+    # The query assets and the lookups they read. Nothing links to a lookup, and
+    # lookups/README.md says inputlookup errors on a missing seed file, so the
+    # seeds that hold only a header or a placeholder row are listed too. A Python
+    # test holds this list to every file in lookups/.
     "examples/agentic-ai-attacks/hunting.kql",
     "examples/agentic-ai-attacks/sentinel-rules.yaml",
     "examples/agentic-ai-attacks/splunk-savedsearches.conf",
@@ -1090,8 +1139,12 @@ $requiredFiles = @(
     "examples/agentic-ai-attacks/splunk-morpheus-native.conf",
     "examples/agentic-ai-attacks/lookups/agt_iocs.csv",
     "examples/agentic-ai-attacks/lookups/sentinel_watchlist.csv",
+    "examples/agentic-ai-attacks/lookups/agt_asset_ip.csv",
     "examples/agentic-ai-attacks/lookups/agt_host_history.csv",
     "examples/agentic-ai-attacks/lookups/agt_host_llm_seen.csv",
+    "examples/agentic-ai-attacks/lookups/agt_host_roles.csv",
+    "examples/agentic-ai-attacks/lookups/agt_scheduled_clients.csv",
+    "examples/agentic-ai-attacks/lookups/agt_sp_change_actors.csv",
     "examples/agentic-ai-attacks/lookups/agt_web_proc_pairs.csv",
     "examples/agentic-ai-attacks/lookups/llm_api_domains.csv",
     "scripts/tests/test_agentic_ai_attacks.py",
@@ -1123,6 +1176,7 @@ $requiredFiles = @(
     "scripts/tests/test_export_agentic_hunts.py",
     "scripts/tests/test_export_behaviors.py",
     "scripts/tests/test_grade_golden_output.py",
+    "scripts/tests/test_addon_catalogue.py",
     # The cases both this validator and the grader are checked against. Losing
     # it would leave two implementations of one rule set with nothing comparing
     # them, which is the state that let three rules drift at once.

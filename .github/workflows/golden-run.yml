@@ -16,6 +16,13 @@ name: Golden run
 # workflow_run it never appears on a pull request at all. workflow_run uses this
 # file as it is on the default branch, whichever branch the validate run was on.
 #
+# `branches` below keeps the validate run of a topic branch from starting this
+# workflow. Until 2027-01-02 every pull request's run started one, whose only job
+# was then skipped: most of 68 skipped runs in two weeks. A push to main still
+# starts one that is skipped, and so would a pull request from a fork whose
+# branch is called main. So the job's own condition stays: it is what decides
+# whether the job with the key runs.
+#
 # The default-branch condition keeps the marker branch below honest: a manual
 # dispatch on a topic branch would otherwise check out that branch and propose
 # it, with the marker on top, for main.
@@ -44,6 +51,7 @@ on:
   workflow_run:
     workflows: ["Validate skill pack"]
     types: [completed]
+    branches: [main]
 
 jobs:
   golden-run:

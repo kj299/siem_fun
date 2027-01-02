@@ -7,7 +7,11 @@ correctness of the *content* matters as much as the code.
 ## Commands
 
 ```bash
-# Validator (needs the module once: Install-Module powershell-yaml -RequiredVersion 0.4.12 -Scope CurrentUser -Force)
+# Once, before the validator: the one PowerShell module it needs, downloaded
+# and held to the digest the script carries.
+pwsh -NoProfile -File ./scripts/install-powershell-yaml.ps1
+
+# Validator
 pwsh -NoProfile -File ./scripts/validate-skill-pack.ps1
 
 # Validator's own unit tests
@@ -21,8 +25,9 @@ python -m unittest discover -s splunk-data-dictionary-builder/tests
 # hunt exporter's tests (scripts/export_agentic_hunts.py hands the hunts to an
 # agent as JSON), the behavior list's tests (scripts/export_behaviors.py writes
 # behaviors.csv and behaviors.json), the mutation list's own test (every text
-# mutation still finds its text exactly once), and the WAF engine tests (which
-# skip unless the engines are installed; see below).
+# mutation still finds its text exactly once), the add-on folder names and the
+# links to docs.splunk.com in the skills, and the WAF engine tests (which skip
+# unless the engines are installed; see below).
 # The grader's tests also read scripts/tests/shared-rule-cases.json, the cases
 # the validator's suite checks against too, so a rule that drifts between the
 # two tools fails here.
@@ -46,19 +51,24 @@ python3 scripts/tests/mutation-check.py --list
 
 # The mutations that are judged by running PowerShell, alone: the ones the
 # validator must report (the checks and the freshness notices) and the ones of
-# the validator's own code that its PowerShell suite must catch, about an
-# eighth of the list, in the same parts by the same rule. CI runs these
-# on Windows, where checks of the validator have been silent while Linux was
-# green; on Linux they are already in the parts above. (Until 2027-01-01 the choice was --validator and took the
-# first group only; that name is refused now.)
+# the validator's own code and its module's installer that the PowerShell
+# suite must catch, about an eighth of the list, in the same parts by the same
+# rule. CI runs these on Windows, where checks of the validator have been
+# silent while Linux was green; on Linux they are already in the parts above.
+# (Until 2027-01-01 the choice was --validator and took the first group only;
+# that name is refused now.)
 python3 scripts/tests/mutation-check.py --powershell --part 0/4 --jobs auto
 
 # Behavioral half of the golden prompts: drives a model through every fixture
 # and grades the answers. Needs a credential in the environment, never on the
-# command line (pip install --require-hashes -r .github/golden-run/requirements.txt;
+# command line (pip install --only-binary :all: --require-hashes -r .github/golden-run/requirements.txt;
 # export ANTHROPIC_API_KEY=...).
 python3 scripts/run_golden_prompts.py
 python3 scripts/grade_golden_output.py --all out/golden
+
+# The two tests that compare something here with kj299/Morpheus skip without a
+# checkout of it. The weekly morpheus-snapshot workflow runs the two alone.
+MORPHEUS_DIR=/path/to/Morpheus python3 -m unittest discover -s scripts/tests -p "test_*.py"
 
 # After a model run by any other means (subagents, the weekly Routine), record
 # which content it saw. The validator then prints a NOTICE, not a failure,
@@ -99,8 +109,9 @@ The branch rule on `main` asks for three checks, `validate`, `python` and
   mutations that are judged by running PowerShell, by
   `mutation-check.py --powershell --part I/4 --jobs auto`. There are two
   groups: the ones the validator must report (67 checks and 4 freshness
-  notices on 2027-01-01) and the ones of the validator's own code that its
-  PowerShell suite must catch (30: `PS_MUTS` and the shared corpus emptied for
+  notices on 2027-01-01) and the ones of the validator's own code, and of the
+  script that installs its module, that the PowerShell suite must catch (34 on
+  2027-01-02: `PS_MUTS`, `INSTALLER_MUTS` and the shared corpus emptied for
   the PowerShell reader). It shows that each check of the validator fires
   under Windows, where three of its checks have been silent while Linux was
   green, and that the suite's tests catch there what
@@ -181,10 +192,13 @@ pull request 123's first run (commit 4e98979): the Windows legs 4 min 44 s to
 1 min 6 s, `windows` 2 min 39 s and the workflow 6 min 24 s.
 
 A second workflow, `golden-run` (`.github/workflows/golden-run.yml`), does
-call a model. It is chained by `workflow_run` after a scheduled or manually
-dispatched run of the validate workflow on the default branch, and runs only
-when that whole run succeeded; pull requests never trigger or show it. It runs
-every fixture against the `ANTHROPIC_API_KEY` repository secret. A full pass
+call a model. It is chained by `workflow_run` to the validate workflow's runs on
+`main`, and its one job runs only when such a run was scheduled or dispatched by
+hand and succeeded as a whole. The run of a pull request's branch does not start
+it, and it never shows on a pull request; after a push to `main` it starts and
+its job is skipped. (A fork's branch called `main` would pass the branch filter,
+by GitHub's description of it; the job's own condition then skips the job.) It
+runs every fixture against the `ANTHROPIC_API_KEY` repository secret. A full pass
 opens a pull request holding the refreshed marker, from the workflow's own
 branch `golden-run/marker`, so a stale NOTICE never has to wait on a person
 running `record_golden_run.py` by hand; a real fixture failure opens an issue
@@ -198,6 +212,18 @@ credential problem (the runner's exit 2) fails the job without an issue; until
 the secret is added, that is every week. This is a second, narrower path to
 the same mechanism the weekly Routine in issue #44 already drives with
 subagents, not a replacement for it.
+
+A third workflow, `morpheus-snapshot` (`.github/workflows/morpheus-snapshot.yml`),
+checks out kj299/Morpheus beside this repository once a week, or by hand, and
+runs the two tests that compare something here with it: the snapshot of its
+agent hunts (`examples/agentic-ai-attacks/morpheus-agent-hunts.json`) and the
+agent folders H-AGT-097 reads. Both skip without a Morpheus checkout, which no
+job had until 2027-01-02: the snapshot was behind Morpheus's main with every
+check green. `MORPHEUS_REQUIRED=1` turns that skip into a failure there. It
+runs on no pull request and nothing waits for it. When it is red, take a new
+snapshot as the README says under "Keeping the files current". **A new test
+that needs a Morpheus checkout goes into that workflow's `run` line**; a test
+compares the two lists.
 
 ## Hard rules
 
@@ -282,8 +308,14 @@ subagents, not a replacement for it.
   package's build script, digest or no digest. The `python` job installs the
   same file into a scratch
   environment, so an update that cannot be installed fails on its pull request
-  and not on a Monday. `powershell-yaml` is installed at one named version, and
-  a test holds every place that names it to the same number.
+  and not on a Monday. `powershell-yaml` is one file held to its SHA-256:
+  [scripts/install-powershell-yaml.ps1](scripts/install-powershell-yaml.ps1)
+  downloads the version it names and unpacks nothing unless the digest is the
+  one it carries. Until 2027-01-02 it was `Install-Module` with a version, in
+  four CI jobs and in the instructions here, and a version says what was asked
+  for and not what came. README.md, this file and the validator's hint name the
+  script, and a test fails on any place that tells a person or a job to take
+  the module from the Gallery by its name.
   [.github/dependabot.yml](.github/dependabot.yml) proposes updates to the
   actions and the packages once a release is seven days old; the PowerShell
   module moves by hand. The `apt-get` packages of the `waf-engines` job are the
@@ -372,9 +404,12 @@ subagents, not a replacement for it.
     That exact mistake was already in the docs.
 
     The check is positional, not shape-based: it reads the source of each
-    statement, the value of each `let`, and `union` and `join` operands,
-    statement by statement with comments and string contents dropped, wherever
-    the line breaks fall. CamelCase alone is far too common a shape -- field
+    statement, the value of each `let`, `union`, `join` and `lookup` operands,
+    and the source of a query inside another (`materialize(T | ...)`,
+    `in ((T | ...))`, the body of a function), statement by statement with
+    comments and string contents dropped, wherever the line breaks fall. Until
+    2027-01-02 it read no table inside another query, so an invented one
+    written there passed. CamelCase alone is far too common a shape -- field
     names, vendor names, and this repo's own class names all match it. Index names are deliberately not registered: they are
     customer-defined, so `index=firewall` is a placeholder, not a claim.
 
@@ -628,7 +663,7 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   job, so a text that is gone or doubled shows in seconds, not half an hour in.
 - A step that two jobs share is written once, in a script both call. A text
   mutation's text must stand exactly once in its file, and one names the line
-  that installs the PowerShell module. When the mutations moved to a second
+  that fetches the PowerShell module. When the mutations moved to a second
   job that needs the same module (2027-01-01), the step went into
   `scripts/install-powershell-yaml.ps1` and not into `validate.yml` a second
   time; `test_mutation_setups.py` named the mutation within a second of the
@@ -675,10 +710,11 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
 - Fix a bug in the validator or the dictionary builder, add a case.
 - `MainEndToEndTests` drives `main()` against a stubbed `SplunkClient.request`,
   which is the single network chokepoint (`get` and `search_oneshot` both funnel
-  through it). Every other test of the builder covers a parser in isolation; without
-  this one the path that actually runs -- argument handling, the `discover_*`
-  sequence, CIM hint attachment, the sampling slice, and the assembled JSON --
-  would be exercised nowhere: CI never runs the builder against a Splunk.
+  through it): argument handling, the `discover_*` sequence, CIM hint attachment,
+  the sampling slice, and the assembled JSON. `MainOverLoopbackTests` runs
+  `main()` with nothing stubbed, over HTTP against a server on 127.0.0.1. Most
+  other tests of the builder cover one function or one request. CI never runs the
+  builder against a Splunk.
 - Section `[E]` of the mutation script asserts that every `Add-Issue` message in
   the validator is reachable by some registered mutation. Section `[C]` is
   hand-maintained, so a new check could otherwise ship with nothing proving it
@@ -761,8 +797,9 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   whether it runs PowerShell). `--powershell` leaves out every mutation whose
   judge does not run PowerShell, and `--list` prints the judge. Two groups are
   left: the mutations of the repository that the validator must report, and
-  the mutations of the validator's own code that its PowerShell suite must
-  catch (`PS_MUTS`, and the shared corpus emptied for the PowerShell reader).
+  the mutations of the validator's own code and of the script that installs its
+  module, which the PowerShell suite must catch (`PS_MUTS`, `INSTALLER_MUTS`,
+  and the shared corpus emptied for the PowerShell reader).
   With `--part I/K` the rule is the same one, so the restricted part is the
   whole part with the other mutations taken out. Four things hold it, each
   with a mutation of the harness behind it. The count of what ran is held
@@ -843,7 +880,7 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   there. The tests themselves pass there at baseline, so a test that is green
   on Windows because it skips, or because what it compares does not change
   there, is not found by CI. One mutation of the validator's own file is of
-  that kind: the version in its install hint, which a test of `scripts/tests`
+  that kind: the command in its install hint, which a test of `scripts/tests`
   reads. A new test must still
   pass or skip on Windows: read it for a mode, a shell, a link, a file
   name, a path separator or a line end, since a text stream that is given no
@@ -854,7 +891,8 @@ Each of these shipped and had to be fixed. Test locally rather than assuming.
   the suite under the pure-Python `io` with the line separator set to CR LF.
   A new validator check needs nothing more than its `check_mutation`, and a
   new mutation of the validator's code nothing more than its place in
-  `PS_MUTS`: what judges it puts it in a Windows leg.
+  `PS_MUTS`, or `INSTALLER_MUTS` for the script that installs its module: what
+  judges it puts it in a Windows leg.
 - **What a suite mutation executes was read for Windows, since it cannot be
   run there first.** The 30 and the list they stand in are byte for byte what
   ran on Windows, in one process, on the last push of pull request 119 (all

@@ -1093,6 +1093,63 @@ try {
             Assert-Equal $c.language $blocks[0].Language "language for label $($c.label)"
         }
     }
+
+    # --- the installer of the module all of this needs ---
+    #
+    # Each case hands scripts/install-powershell-yaml.ps1 a package made here in
+    # place of the download, so none of them reads the network.
+
+    $installer = Join-Path $PSScriptRoot ".." "install-powershell-yaml.ps1"
+
+    function New-ModulePackage {
+        # A package shaped as the Gallery's: a zip file with the module at its top.
+        param([string]$Reader)
+        $at = Join-Path $fixtureRoot ("package-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Path $at -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $at "powershell-yaml.psm1") -Value "function ConvertFrom-Yaml { $Reader }"
+        Set-Content -LiteralPath (Join-Path $at "powershell-yaml.psd1") -Value (
+            "@{ ModuleVersion = '0.4.12'; RootModule = 'powershell-yaml.psm1'; FunctionsToExport = @('ConvertFrom-Yaml') }")
+        $zip = "$at.zip"
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($at, $zip)
+        return $zip
+    }
+
+    Write-Host "install-powershell-yaml.ps1" -ForegroundColor Cyan
+
+    Test-Case "REGRESSION: a package with another digest is not unpacked" {
+        # The module was installed by its version alone until 2027-01-02, so
+        # whatever the Gallery sent under that version was imported and run.
+        $zip = New-ModulePackage "@{ answer = @(1, 2) }"
+        $modules = Join-Path $fixtureRoot "modules-refused"
+        $said = ""
+        try { & $installer -Package $zip -ModuleRoot $modules } catch { $said = $_.Exception.Message }
+        Assert-True ($said -match "SHA-256") "the refusal names the digest: [$said]"
+        Assert-True (-not (Test-Path -LiteralPath $modules)) "nothing was written under the module folder"
+    }
+
+    Test-Case "the package with the digest replaces this version's folder" {
+        # In a process of its own: it imports a stand-in for the module these
+        # tests go on using.
+        $zip = New-ModulePackage "@{ answer = @(1, 2) }"
+        $modules = Join-Path $fixtureRoot "modules-installed"
+        $place = Join-Path $modules "powershell-yaml" "0.4.12"
+        New-Item -ItemType Directory -Path $place -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $place "left-over.txt") -Value "from an earlier install"
+        $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        $said = pwsh -NoProfile -File $installer -Package $zip -Sha256 $digest -ModuleRoot $modules 2>&1
+        Assert-Equal 0 $LASTEXITCODE "the installer's exit code; it said: $said"
+        Assert-True (Test-Path -LiteralPath (Join-Path $place "powershell-yaml.psd1")) "the module is in its folder"
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $place "left-over.txt"))) "nothing is left of the earlier install"
+    }
+
+    Test-Case "a module that loads and reads no YAML fails the install" {
+        $zip = New-ModulePackage "`$null"
+        $modules = Join-Path $fixtureRoot "modules-useless"
+        $digest = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        $said = pwsh -NoProfile -File $installer -Package $zip -Sha256 $digest -ModuleRoot $modules 2>&1
+        Assert-True ($LASTEXITCODE -ne 0) "the installer passed a module that does not parse: $said"
+        Assert-True ("$said" -match "does not parse YAML") "the reason is given: $said"
+    }
 }
 finally {
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue

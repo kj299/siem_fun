@@ -146,8 +146,9 @@ jobs:
   # suite's tests catch there what they are for. These legs show both: the
   # mutations that are judged by running PowerShell and no others
   # (--powershell: the checks and the freshness notices of section [C], which
-  # the validator must report, and the mutations of the validator's own code
-  # that its suite must catch, about an eighth of the list), in the same parts
+  # the validator must report, and the mutations of the validator's own code and
+  # its module's installer that the PowerShell suite must catch, about an
+  # eighth of the list), in the same parts
   # as the `mutations` job and by the same rule, so that the part a mutation is
   # in does not depend on the platform. What judges a mutation is recorded on
   # it where it is registered. Each leg says how many there are of each group
